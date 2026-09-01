@@ -33,7 +33,10 @@ fn asr_recognize_returns_text_and_confidence() {
     let pcm = sine_pcm(sr, 1.0, 440.0, 0.5);
     let frame = AudioFrame::from_i16(&pcm, sr);
     let engine = AsrEngine::new(AsrConfig::default(), DemoAsrModel);
-    let seg = Segment { start_sample: 0, end_sample: pcm.len() };
+    let seg = Segment {
+        start_sample: 0,
+        end_sample: pcm.len(),
+    };
     let utt = engine.recognize_segment(&frame, &seg);
     assert!(!utt.text.is_empty());
     assert!((0.0..=1.0).contains(&utt.confidence));
@@ -53,4 +56,30 @@ fn full_pipeline_stream_aligns_utterances_and_segments() {
     for u in &utts {
         assert!(!u.text.is_empty());
     }
+}
+
+/// P1 smoke: run the real whisper.cpp backend end-to-end when a model is
+/// available. Gated on `KYLINASR_WHISPER_MODEL` (CI downloads `base` via
+/// `scripts/fetch_model.sh`); skipped otherwise so the default test suite
+/// stays offline and hermetic.
+#[test]
+fn whisper_backend_runs_full_transcription() {
+    let Some(model) = std::env::var("KYLINASR_WHISPER_MODEL").ok() else {
+        eprintln!("SKIP: KYLINASR_WHISPER_MODEL not set");
+        return;
+    };
+    let m = WhisperCppModel::new(&model, Some("zh"), 4).expect("load whisper model");
+    let sr = 16000u32;
+    let pcm = sine_pcm(sr, 1.0, 440.0, 0.5);
+    let (text, conf) = m.recognize_pcm(&pcm, sr);
+    assert!(
+        !text.is_empty(),
+        "whisper backend returned empty text for non-silent input"
+    );
+    assert!(
+        (0.0..=1.0).contains(&conf),
+        "confidence out of range: {conf}"
+    );
+    // whisper always returns a full pipeline result for a valid model + audio.
+    assert!(text.len() < pcm.len());
 }

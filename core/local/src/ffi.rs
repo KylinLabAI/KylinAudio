@@ -8,7 +8,7 @@
 use std::ffi::{c_char, c_float, c_int, CStr};
 use std::ptr;
 
-use crate::asr::{AsrConfig, AsrEngine, DemoAsrModel, Utterance};
+use crate::asr::{AsrConfig, AsrEngine, AsrModel, DemoAsrModel, Utterance, WhisperCppModel};
 use crate::audio::AudioFrame;
 use crate::vad::{Vad, VadConfig};
 
@@ -18,10 +18,11 @@ pub struct KylinVadHandle {
     vad: Vad,
 }
 
-/// Opaque ASR engine handle.
+/// Opaque ASR engine handle. Holds either the deterministic `DemoAsrModel`
+/// (no `model_path`) or a real `WhisperCppModel` backend.
 #[repr(C)]
 pub struct KylinAsrHandle {
-    engine: AsrEngine<DemoAsrModel>,
+    engine: AsrEngine<Box<dyn AsrModel>>,
 }
 
 fn opt_str(p: *const c_char) -> Option<String> {
@@ -62,7 +63,11 @@ unsafe fn write_cstr(out: *mut c_char, cap: c_int, s: &str) -> c_int {
     let n = bytes.len().min(cap - 1);
     ptr::copy_nonoverlapping(bytes.as_ptr(), out as *mut u8, n);
     *out.add(n) = 0;
-    if n < bytes.len() { -1 } else { 0 }
+    if n < bytes.len() {
+        -1
+    } else {
+        0
+    }
 }
 
 // ----------------------------- VAD ---------------------------------------
@@ -118,6 +123,39 @@ pub extern "C" fn kylin_vad_detect(
     segs.len() as c_int
 }
 
+/// Minimal JSON extraction helpers for the optional ASR config fields.
+fn json_str_field(cfg: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{}\"", key);
+    let pos = cfg.find(&needle)?;
+    let rest = &cfg[pos + needle.len()..];
+    let colon = rest.find(':')?;
+    let trimmed = rest[colon + 1..].trim_start();
+    if trimmed.starts_with('"') {
+        let inner = &trimmed[1..];
+        let end = inner.find('"')?;
+        let raw = &inner[..end];
+        if raw.is_empty() {
+            None
+        } else {
+            Some(raw.to_string())
+        }
+    } else {
+        None
+    }
+}
+
+fn json_u32_field(cfg: &str, key: &str) -> Option<u32> {
+    let needle = format!("\"{}\"", key);
+    let pos = cfg.find(&needle)?;
+    let rest = &cfg[pos + needle.len()..];
+    let colon = rest.find(':')?;
+    let val = rest[colon + 1..].trim_start();
+    let end = val
+        .find(|ch: char| !ch.is_ascii_digit())
+        .unwrap_or(val.len());
+    val[..end].parse::<u32>().ok()
+}
+
 // ----------------------------- ASR ---------------------------------------
 
 #[no_mangle]
@@ -125,9 +163,29 @@ pub extern "C" fn kylin_asr_create(
     model_path: *const c_char,
     config_json: *const c_char,
 ) -> *mut KylinAsrHandle {
-    let _ = opt_str(model_path);
-    let _ = parse_energy(opt_str(config_json).as_deref());
-    let engine = AsrEngine::new(AsrConfig::default(), DemoAsrModel);
+    let model: Box<dyn AsrModel> = match opt_str(model_path) {
+        Some(path) if !path.is_empty() => {
+            let (language, n_threads) = match opt_str(config_json) {
+                Some(cfg) => (
+                    json_str_field(&cfg, "language"),
+                    json_u32_field(&cfg, "n_threads").unwrap_or(4),
+                ),
+                None => (None, 4),
+            };
+            match WhisperCppModel::new(&path, language.as_deref(), n_threads) {
+                Ok(m) => Box::new(m),
+                Err(e) => {
+                    eprintln!(
+                        "kylin_asr_create: failed to load whisper model '{}': {}",
+                        path, e
+                    );
+                    return ptr::null_mut();
+                }
+            }
+        }
+        _ => Box::new(DemoAsrModel),
+    };
+    let engine = AsrEngine::new(AsrConfig::default(), model);
     Box::into_raw(Box::new(KylinAsrHandle { engine }))
 }
 

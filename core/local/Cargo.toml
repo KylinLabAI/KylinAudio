@@ -11,3 +11,4 @@ name = "kylin_asr"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
+whisper-rs = "0.16.0"
