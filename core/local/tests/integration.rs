@@ -83,3 +83,91 @@ fn whisper_backend_runs_full_transcription() {
     // whisper always returns a full pipeline result for a valid model + audio.
     assert!(text.len() < pcm.len());
 }
+
+/// P2: the privacy-first default chain is `[Local]` only — never an automatic
+/// cloud fallback — and `Local` is the only currently-available backend.
+#[test]
+fn backend_probe_and_default_chain() {
+    let cfg = AsrConfig::default();
+    assert_eq!(
+        cfg.preferred,
+        vec![BackendKind::Local],
+        "privacy-first default chain must be [Local] with no cloud fallback"
+    );
+    assert_eq!(cfg.active_backend(), Some(BackendKind::Local));
+    assert_eq!(backend_status(BackendKind::Local), BackendStatus::Available);
+    assert_eq!(
+        backend_status(BackendKind::System),
+        BackendStatus::Unavailable
+    );
+    assert_eq!(
+        backend_status(BackendKind::Cloud),
+        BackendStatus::Unavailable
+    );
+
+    // A chain starting with an unavailable provider falls through to Local.
+    let cfg2 = AsrConfig {
+        preferred: vec![BackendKind::System, BackendKind::Cloud, BackendKind::Local],
+        ..AsrConfig::default()
+    };
+    assert_eq!(cfg2.active_backend(), Some(BackendKind::Local));
+}
+
+/// P2: `min_confidence` filters low-confidence segments out of the result.
+#[test]
+fn min_confidence_filters_low_confidence() {
+    let sr = 16000u32;
+    let pcm = sine_pcm(sr, 1.0, 440.0, 0.5);
+    let frame = AudioFrame::from_i16(&pcm, sr);
+
+    // Keep everything (default).
+    let engine = AsrEngine::new(AsrConfig::default(), DemoAsrModel);
+    let segs = engine.vad().detect(&frame);
+    let utts_all = engine.recognize(&frame, &segs);
+    assert!(!utts_all.is_empty());
+
+    // Filter everything (Demo confidence is < 1.0).
+    let engine_strict = AsrEngine::new(
+        AsrConfig {
+            min_confidence: 1.0,
+            ..AsrConfig::default()
+        },
+        DemoAsrModel,
+    );
+    let utts_none = engine_strict.recognize(&frame, &segs);
+    assert!(
+        utts_none.is_empty(),
+        "min_confidence=1.0 must filter all Demo segments"
+    );
+}
+
+/// P2: `Utterance` carries an `end_ms` (RecXia `AsrSegment.endSec` contract).
+#[test]
+fn utterance_reports_end_ms() {
+    let sr = 16000u32;
+    let pcm = sine_pcm(sr, 1.0, 440.0, 0.5);
+    let frame = AudioFrame::from_i16(&pcm, sr);
+    let engine = AsrEngine::new(AsrConfig::default(), DemoAsrModel);
+    let seg = Segment {
+        start_sample: 0,
+        end_sample: pcm.len(),
+    };
+    let utt = engine.recognize_segment(&frame, &seg);
+    assert!(utt.end_ms >= utt.start_ms);
+    assert_eq!(utt.end_ms, (pcm.len() as u64 * 1000) / sr as u64);
+}
+
+/// P2: `language()` reports the configured recognizer language ("auto" unset).
+#[test]
+fn language_reports_configured_or_auto() {
+    let engine = AsrEngine::new(AsrConfig::default(), DemoAsrModel);
+    assert_eq!(engine.language(), "auto");
+    let engine_zh = AsrEngine::new(
+        AsrConfig {
+            language: Some("zh".to_string()),
+            ..AsrConfig::default()
+        },
+        DemoAsrModel,
+    );
+    assert_eq!(engine_zh.language(), "zh");
+}

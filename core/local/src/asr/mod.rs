@@ -1,11 +1,13 @@
 //! Acoustic model + decoding: feature extraction → model → CTC-style decode.
 
+pub mod backend;
 pub mod decode;
 pub mod feature;
 pub mod model;
 
 use crate::audio::AudioFrame;
 use crate::vad::{Segment, Vad, VadConfig};
+pub use backend::{backend_status, BackendKind, BackendStatus};
 pub use model::{AsrModel, DemoAsrModel, WhisperCppModel};
 
 /// ASR engine configuration.
@@ -15,6 +17,14 @@ pub struct AsrConfig {
     pub n_mels: usize,
     pub frame_ms: usize,
     pub hop_ms: usize,
+    /// Recognizer language ("zh", "en", ...); `None` = auto-detect.
+    pub language: Option<String>,
+    /// Segments below this confidence are filtered from the result (RecXia
+    /// `AsrConfig.minConfidence`). Default 0.0 = keep everything.
+    pub min_confidence: f32,
+    /// Ordered provider fallback chain (RecXia `preferred`). Privacy-first
+    /// default is `[Local]` — never falls back to cloud automatically.
+    pub preferred: Vec<BackendKind>,
 }
 
 impl Default for AsrConfig {
@@ -24,7 +34,21 @@ impl Default for AsrConfig {
             n_mels: 80,
             frame_ms: 20,
             hop_ms: 10,
+            language: None,
+            min_confidence: 0.0,
+            preferred: vec![BackendKind::Local],
         }
+    }
+}
+
+impl AsrConfig {
+    /// First available backend in the `preferred` chain, or `None` if none
+    /// reports `Available`.
+    pub fn active_backend(&self) -> Option<BackendKind> {
+        self.preferred
+            .iter()
+            .copied()
+            .find(|&k| backend_status(k) == BackendStatus::Available)
     }
 }
 
@@ -34,6 +58,7 @@ pub struct Utterance {
     pub text: String,
     pub confidence: f32,
     pub start_ms: u64,
+    pub end_ms: u64,
 }
 
 /// The ASR engine: VAD + acoustic model + decode, in one reusable object.
@@ -58,6 +83,21 @@ impl<M: AsrModel> AsrEngine<M> {
         &self.vad
     }
 
+    /// Recognizer language as reported in the result ("auto" when unset).
+    pub fn language(&self) -> &str {
+        self.config.language.as_deref().unwrap_or("auto")
+    }
+
+    /// Backend availability (RecXia `availability()`), per kind.
+    pub fn probe(&self, kind: BackendKind) -> BackendStatus {
+        backend_status(kind)
+    }
+
+    /// First available backend in the `preferred` fallback chain.
+    pub fn active_backend(&self) -> Option<BackendKind> {
+        self.config.active_backend()
+    }
+
     /// Recognize a single segment (already bounded by VAD).
     pub fn recognize_segment(&self, frame: &AudioFrame, seg: &Segment) -> Utterance {
         let end = seg.end_sample.min(frame.pcm.len());
@@ -71,18 +111,22 @@ impl<M: AsrModel> AsrEngine<M> {
         // Use the frame's own sample rate so non-16 kHz input resamples correctly.
         let (text, conf) = self.model.recognize_pcm(slice, frame.sample_rate);
         let start_ms = seg.start_sample as u64 * 1000 / frame.sample_rate as u64;
+        let end_ms = end as u64 * 1000 / frame.sample_rate as u64;
         Utterance {
             text,
             confidence: conf,
             start_ms,
+            end_ms,
         }
     }
 
-    /// Recognize every segment, returning one `Utterance` per segment.
+    /// Recognize every segment, returning one `Utterance` per segment, with
+    /// segments below `config.min_confidence` filtered out (RecXia semantics).
     pub fn recognize(&self, frame: &AudioFrame, segments: &[Segment]) -> Vec<Utterance> {
         segments
             .iter()
             .map(|s| self.recognize_segment(frame, s))
+            .filter(|u| u.confidence >= self.config.min_confidence)
             .collect()
     }
 }
