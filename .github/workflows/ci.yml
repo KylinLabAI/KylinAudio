@@ -1,25 +1,88 @@
-name: CI
+name: CI — Internal Test Environment
+
+# Stage J (J-0) — INTERNAL TEST ENV.
+# Tag separation (critical):
+#   - test-* tags  -> build test packages + publish GitHub PRERELEASE (this file)
+#   - v* tags      -> official release via release.yml (Stage K) — never here
+# Tag-only (no branch-push, no PR) to save GitHub Free build minutes; a manual
+# workflow_dispatch off a branch is a no-op because every job guards with
+# `if: startsWith(github.ref, 'refs/tags/test-')`.
 
 on:
   push:
-    branches: [main, master]
     tags: ['test-*']
-  pull_request:
-    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      run_full_e2e:
+        description: 'Run full E2E suite (not just core)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build-test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  # ------------------------------------------------------------------
+  # Quality gate — runs only on test-* tag push (tag-only, saves build minutes).
+  # ------------------------------------------------------------------
+  lint:
+    name: Lint (fmt + clippy)
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/test-')
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build
-        run: cargo build --release
-      - name: Rust tests
+        with:
+          components: rustfmt, clippy
+      - name: cargo fmt --check
+        run: cargo fmt --all -- --check
+      - name: cargo clippy
+        run: cargo clippy --all-targets --release -- -D warnings
+
+  test:
+    name: Unit + Integration (${{ matrix.os }})
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    if: startsWith(github.ref, 'refs/tags/test-')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Unit tests
         run: cargo test --release
+      - name: Integration tests
+        run: cargo test --release --features integration
+
+  # ------------------------------------------------------------------
+  # E2E core gate — the production quality gate from ta_solution.md §8.
+  # ------------------------------------------------------------------
+  e2e-core:
+    name: E2E core gate (${{ matrix.os }})
+    needs: build-test-package
+    runs-on: ${{ matrix.os }}
+    if: startsWith(github.ref, 'refs/tags/test-')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact_suffix: linux-x64
+          - os: macos-latest
+            artifact_suffix: darwin-arm64
+          - os: windows-latest
+            artifact_suffix: windows-x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release-shaped binaries
+        run: cargo build --release
       - name: Stage for Python E2E
         shell: bash
         run: |
@@ -47,3 +110,99 @@ jobs:
           assert txt and len(ts) >= 1 and 0.0 <= conf <= 1.0
           print("PYTHON E2E PASSED")
           PY
+
+  # ------------------------------------------------------------------
+  # Test packages — only when a test-* tag is pushed.
+  # Builds release-shaped binaries and publishes them as a GitHub
+  # PRERELEASE (never latest). QA installs these.
+  # ------------------------------------------------------------------
+  build-test-package:
+    name: Build test package (${{ matrix.artifact_suffix }})
+    if: startsWith(github.ref, 'refs/tags/test-')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact_suffix: linux-x64
+          - os: macos-latest
+            artifact_suffix: darwin-x64
+          - os: macos-latest
+            artifact_suffix: darwin-arm64
+          - os: windows-latest
+            artifact_suffix: windows-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify version matches tag
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#test-}"
+          tag="${tag#v}"
+          version="$(cat kylin_asr.version 2>/dev/null | tr -d '[:space:]')"
+          if [ -z "$version" ]; then
+            echo "::error::version not found in kylin_asr.version"
+            exit 1
+          fi
+          if [ "$tag" != "$version" ]; then
+            echo "::error::tag $tag != version $version"
+            exit 1
+          fi
+      - name: Build release-shaped binaries
+        run: cargo build --release
+      - name: Stage package
+        shell: bash
+        run: |
+          mkdir -p pkg/lib pkg/include
+          cp target/release/*kylin_asr* pkg/lib/ 2>/dev/null || true
+          cp core/local/include/kylin_asr.h pkg/include/ 2>/dev/null || true
+          (cd pkg && zip -r "../kylin_asr-${{ matrix.artifact_suffix }}.zip" .)
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kylin_asr-${{ matrix.artifact_suffix }}
+          path: kylin_asr-${{ matrix.artifact_suffix }}.zip
+          retention-days: 1
+
+  publish-test-package:
+    name: Publish internal test packages (prerelease)
+    needs: build-test-package
+    if: startsWith(github.ref, 'refs/tags/test-')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: packages/
+      - name: Generate SHA256 checksums
+        shell: bash
+        run: |
+          cd packages
+          for f in kylin_asr-*; do [ -f "$f" ] && sha256sum "$f" > "$f.sha256"; done
+          ls -la
+      # Idempotent re-run (N8): if the same test-* tag is pushed again, delete
+      # the stale prerelease + tag first.
+      - name: Clean up stale prerelease with same tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete "${{ github.ref_name }}" --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
+      - name: Create GitHub prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "${{ github.ref_name }} (internal test)"
+          body: |
+            Internal test package — NOT for user distribution.
+            Install to the temp test dir per ta_plan.md:
+            ```
+            TEMP_DIR="${TMPDIR:-${TEMP:-/tmp}}/KylinASR"
+            gh release download ${{ github.ref_name }} \
+              --repo ${{ github.repository }} --dir "$TEMP_DIR"
+            ```
+          prerelease: true                 # NEVER latest — internal only
+          files: packages/kylin_asr-*
+      - name: Notify (optional)
+        run: echo "Internal test packages published for ${{ github.ref_name }}"

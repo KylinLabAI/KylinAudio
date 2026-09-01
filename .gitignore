@@ -21,6 +21,9 @@ __pycache__/
 *.egg-info/
 .venv/
 
+# Local build script output (tools/build.py default out-dir)
+/out/
+
 # Centralized distribution (build outputs)
 dist/packages/
 dist/build/
