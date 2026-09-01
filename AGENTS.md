@@ -1,0 +1,82 @@
+# AGENTS.md — KylinASR
+
+Behavioral guidelines and repo instructions for AI agents working in this SDK repo.
+
+> Behavioral guidelines adapted from Karpathy's CLAUDE.md template.
+
+## BLOCKING REQUIREMENT — READ THIS FIRST
+
+Before doing any work in any session, your FIRST action MUST be to read
+[README.md](README.md). README.md contains the project purpose, repository layout,
+common commands, and development workflow — all of which OVERRIDE your default
+assumptions about this repo. Do not skip this step.
+
+## BLOCKING REQUIREMENT — Read Engineering Docs First
+
+Before implementing ANY feature, read the design from the central draft
+(`kylin_app/draft/KylinASR/docs/`). Start at `docs/references.md`, then
+`engineering/solution.md` → `engineering/core_module_design.md` → `engineering/api.md`.
+
+| Task Type | Docs to Read |
+|-----------|--------------|
+| New feature | `engineering/requirement.md` → `engineering/solution.md` → `engineering/core_module_design.md` |
+| C ABI / core change | `engineering/core_module_design.md` → `engineering/api.md` |
+| Wrapper change | `engineering/core_module_design.md` (module boundary) → `engineering/solution.md` §wrappers |
+| Binary / distribution change | `engineering/binary-distribution.md` |
+| Architecture change | `engineering/solution.md` → `engineering/core_module_design.md` |
+
+## Behavioral Guidelines
+
+### 1. Think Before Coding
+*Don't assume. Don't hide confusion. Surface tradeoffs.*
+
+### 2. Simplicity First
+*Minimum code that solves the problem. Nothing speculative.*
+
+### 3. Surgical Changes
+*Touch only what you must.*
+
+### 4. Goal-Driven Execution
+*Define success criteria. Loop until verified.*
+
+### 5. Document First, Then Implement
+*Docs lead, code follows. Update the draft before implementing.*
+
+## Architecture Constraints (SDK)
+
+- **core/ MUST stay standalone** — it must NOT import or depend on any wrapper
+  framework (C ABI / prebuilt library only). This is a hard lint + AGENTS constraint.
+- **wrappers/ are thin bindings only** — channel registration + delegation to core/.
+  Do NOT reimplement speech-recognition logic in a wrapper.
+- **dist/ is the single distribution root** — all module build outputs redirect here
+  (`dist/packages/`, `dist/build/`, `dist/out/`). Do not scatter build output in source dirs.
+- **test/ is centralized** (core + wrappers layered) — not scattered per wrapper.
+- **docs/ is a pointer only** — `docs/references.md` points at the centralized draft;
+  `docs/architecture.md` / `docs/api.md` are the local copies. Do NOT add standalone
+  design docs that duplicate the draft.
+- Do **NOT** reorganize/rename/flatten this generated tree.
+
+## Editing Rules
+
+- Run the relevant tests after changes (`cargo test`; Python E2E in `wrappers/python`).
+- Preserve existing code style.
+- Core languages: `rust` (core), `python`/`c`/others (thin wrappers).
+
+## Quality Bar
+
+- All core + wrapper tests pass.
+- Lint clean (core has no wrapper includes; wrappers have no recognition reimplementation).
+- Public C ABI signatures are stable — do not break existing `kylin_vad_*` /
+  `kylin_asr_*` symbols without updating `engineering/api.md` and bumping the version
+  per `engineering/binary-distribution.md`.
+
+## Runtime & Temp Files (MANDATORY)
+
+Any runtime-generated artifact MUST be written to the system temp folder
+(`$TMPDIR` / `/tmp`), NEVER into the repository tree.
+
+## Runtime Dependencies (Toolchain)
+
+- **Rust toolchain** (edition 2021) for the core + examples.
+- **Python 3.8+** for the wrapper + E2E (`pytest` optional; inline validation works).
+- **C compiler** for `examples/c_example`.

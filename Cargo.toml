@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = [
+    "core/local",
+    "examples/core_only",
+]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/KylinLabAI/KylinASR"

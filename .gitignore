@@ -1,0 +1,31 @@
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+*.swp
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Rust
+/target/
+**/target/
+Cargo.lock
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+
+# Centralized distribution (build outputs)
+dist/packages/
+dist/build/
+dist/out/
+
+# Docs symlink (machine-specific absolute path)
+docs/engineering
+docs/production
