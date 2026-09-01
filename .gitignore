@@ -21,6 +21,11 @@ __pycache__/
 *.egg-info/
 .venv/
 
+# Dart / Flutter (generated artifacts, not source)
+.dart_tool/
+build/
+.packages
+
 # Local build script output (tools/build.py default out-dir)
 /out/
 

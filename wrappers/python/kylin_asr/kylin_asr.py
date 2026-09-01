@@ -2,12 +2,24 @@
 
 Thin binding only: it registers nothing and reimplements no recognition logic —
 every call delegates to the compiled `kylin_asr_*` / `kylin_vad_*` symbols.
+
+Also hosts the high-level, consumer-facing surface:
+  * `WhisperASR` — XiangXia-compatible facade (`transcribe(audio: bytes) -> str`)
+  * `CloudAsrProvider` — opt-in HTTP cloud provider (RecXia `/inference` contract)
 """
 import ctypes
+import json
+import logging
 import os
 import struct
 import sys
+import tempfile
+import uuid
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
+
+_logger = logging.getLogger("kylin_asr")
 
 _LIB_BASENAME = {
     "darwin": "libkylin_asr.dylib",
@@ -231,36 +243,37 @@ def probe(backend):
     return rc
 
 
-def read_wav_pcm(path):
-    """Parse a PCM WAV file -> (sample_rate, list[int16]).
+def parse_wav_bytes(data):
+    """Parse raw WAV bytes -> (sample_rate, list[int16]).
 
     Supports 16-bit PCM, mono or stereo (stereo is averaged to mono). Any
     sample rate is accepted — the core resamples to 16 kHz internally.
     """
-    with open(path, "rb") as f:
-        data = f.read()
     if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
-        raise ValueError("not a WAV file: %s" % path)
+        raise ValueError("not a WAV file")
     pos = 12
     fmt = None
     pcm = None
     while pos + 8 <= len(data):
         cid = data[pos:pos + 4]
         csz = struct.unpack("<I", data[pos + 4:pos + 8])[0]
+        if pos + 8 + csz > len(data):
+            raise ValueError("malformed WAV: truncated chunk")
         body = data[pos + 8:pos + 8 + csz]
         if cid == b"fmt ":
+            if len(body) < 16:
+                raise ValueError("malformed WAV: short fmt chunk")
             fmt = struct.unpack("<HHIIHH", body[:16])
         elif cid == b"data":
             pcm = body
         pos += 8 + csz + (csz & 1)  # chunks are word-aligned
     if fmt is None or pcm is None:
-        raise ValueError("malformed WAV: %s" % path)
+        raise ValueError("malformed WAV")
     audio_format, channels, sample_rate, _ = fmt[0], fmt[1], fmt[2], fmt[3]
     bits = fmt[5]
     if audio_format != 1 or bits != 16:
         raise ValueError(
-            "only 16-bit PCM WAV supported (got fmt=%d bits=%d): %s"
-            % (audio_format, bits, path)
+            "only 16-bit PCM WAV supported (got fmt=%d bits=%d)" % (audio_format, bits)
         )
     vals = struct.unpack("<%dh" % (len(pcm) // 2), pcm)
     if channels == 1:
@@ -268,8 +281,17 @@ def read_wav_pcm(path):
     elif channels == 2:
         out = [(vals[i] + vals[i + 1]) // 2 for i in range(0, len(vals), 2)]
     else:
-        raise ValueError("only mono/stereo WAV supported (channels=%d): %s" % (channels, path))
+        raise ValueError("only mono/stereo WAV supported (channels=%d)" % channels)
     return sample_rate, out
+
+
+def read_wav_pcm(path):
+    """Parse a WAV file -> (sample_rate, list[int16]).
+
+    See `parse_wav_bytes` for the supported format.
+    """
+    with open(path, "rb") as f:
+        return parse_wav_bytes(f.read())
 
 
 def recognize_wav(wav_path, model_path=None, config_json=None):
@@ -290,3 +312,255 @@ def recognize_wav_v2(wav_path, model_path=None, config_json=None):
     """
     sr, pcm = read_wav_pcm(wav_path)
     return Asr(model_path=model_path, config_json=config_json).recognize_v2(pcm, sr)
+
+
+# ----------------------------- High-level facade --------------------------
+
+# Valid ggml model sizes (whisper.cpp) and their file names, matching
+# `scripts/fetch_model.sh` (models are NOT committed to git).
+_WHISPER_VARIANTS = ("tiny", "base", "small", "medium", "large-v3")
+_GGML_VARIANT = {
+    "tiny": "ggml-tiny.bin",
+    "base": "ggml-base.bin",
+    "small": "ggml-small.bin",
+    "medium": "ggml-medium.bin",
+    "large-v3": "ggml-large-v3.bin",
+}
+
+
+class WhisperASR:
+    """High-level facade matching XiangXia's `WhisperASR(ASREngine)`.
+
+    ``transcribe(audio: bytes) -> str`` — feed WAV bytes, get the transcript.
+    Internally: WAV parse -> (optional VAD) -> whisper.cpp via the C ABI
+    (VAD + per-segment recognition + text join all happen in the core).
+
+    Parameter semantics aligned with XiangXia `src/app/core/asr.py`:
+      model_size : tiny/base/small/medium/large-v3 (ggml variant)
+      language   : "zh" / "en" / "auto" (default "zh")
+      vad_filter : True -> core VAD segments the audio before recognition
+                   (whisper.cpp gets speech-only slices); False -> recognize
+                   the whole clip in one pass.
+
+    Model resolution: an explicit ``model_path`` wins; otherwise the SDK
+    convention ``<repo>/models/whisper/ggml-{model_size}.bin`` is used (download
+    via ``scripts/fetch_model.sh``). Missing models raise ``FileNotFoundError``
+    with a hint.
+    """
+
+    def __init__(
+        self,
+        model_size="",
+        language="zh",
+        vad_filter=True,
+        model_path=None,
+        config_json=None,
+    ):
+        self._model_size = model_size or os.environ.get("WHISPER_MODEL", "base")
+        if self._model_size not in _WHISPER_VARIANTS:
+            _logger.warning(
+                "Unknown WHISPER_MODEL '%s', falling back to 'base'. "
+                "Valid options: %s",
+                self._model_size,
+                ", ".join(_WHISPER_VARIANTS),
+            )
+            self._model_size = "base"
+        self._language = language
+        self._vad_filter = bool(vad_filter)
+        self._model_path = model_path
+        self._config_json = config_json
+        # Lazily-created engine — the whisper model is loaded ONCE per facade
+        # instance (XiangXia `load()`-once semantics), not per `transcribe`.
+        self._asr = None
+
+    @property
+    def model_size(self):
+        return self._model_size
+
+    @property
+    def language(self):
+        return self._language
+
+    @property
+    def vad_filter(self):
+        return self._vad_filter
+
+    def _resolve_model_path(self):
+        if self._model_path:
+            return self._model_path
+        here = os.path.dirname(os.path.abspath(__file__))
+        repo = os.path.abspath(os.path.join(here, "..", "..", ".."))
+        candidate = os.path.join(repo, "models", "whisper", _GGML_VARIANT[self._model_size])
+        if os.path.exists(candidate):
+            return candidate
+        raise FileNotFoundError(
+            "whisper.cpp model not found at %s — run `scripts/fetch_model.sh %s` "
+            "or pass model_path=... to WhisperASR" % (candidate, self._model_size)
+        )
+
+    def _config(self):
+        if self._config_json is not None:
+            return self._config_json
+        if self._language and self._language != "auto":
+            return '{"language": "%s"}' % self._language
+        return None
+
+    def _asr_engine(self):
+        """Lazily create and reuse the engine (model loaded once)."""
+        if self._asr is None:
+            self._asr = Asr(
+                model_path=self._resolve_model_path(),
+                config_json=self._config(),
+            )
+        return self._asr
+
+    def transcribe(self, audio):
+        """Transcribe WAV bytes -> transcript string (XiangXia contract)."""
+        sample_rate, pcm = parse_wav_bytes(audio)
+        if not pcm:
+            return ""
+        asr = self._asr_engine()
+        if self._vad_filter:
+            return asr.recognize_v2(pcm, sample_rate).fullText
+        text, _conf = asr.recognize(pcm, sample_rate)
+        return text
+
+
+# ------------------------------- Cloud provider ---------------------------
+# Opt-in HTTP ASR provider (RecXia `/inference` contract, G4). Uses only the
+# stdlib so the package stays dependency-free.
+
+def _escape_disposition(v):
+    """Escape a value for a `Content-Disposition` header field.
+
+    Quotes and CR/LF are neutralized so a caller-supplied filename/field name
+    cannot break out of the header (header-injection hardening).
+    """
+    return (
+        str(v)
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", "%0D")
+        .replace("\n", "%0A")
+    )
+
+
+def _build_multipart(fields, files, boundary):
+    """Build a `multipart/form-data` body (stdlib-only).
+
+    ``fields`` is ``[(name, value), ...]``; ``files`` is
+    ``[(name, filename, data), ...]``. Returns ``(body, content_type)``.
+    """
+    chunks = []
+    for name, value in fields:
+        chunks.append(("--%s" % boundary).encode())
+        chunks.append(
+            ('Content-Disposition: form-data; name="%s"' % _escape_disposition(name)).encode()
+        )
+        chunks.append(b"")
+        chunks.append(str(value).encode("utf-8"))
+    for name, filename, data in files:
+        chunks.append(("--%s" % boundary).encode())
+        chunks.append(
+            ('Content-Disposition: form-data; name="%s"; filename="%s"'
+             % (_escape_disposition(name), _escape_disposition(filename))).encode()
+        )
+        chunks.append(b"Content-Type: audio/wav")
+        chunks.append(b"")
+        chunks.append(data)
+    chunks.append(("--%s--" % boundary).encode())
+    body = b"\r\n".join(chunks)
+    return body, "multipart/form-data; boundary=%s" % boundary
+
+
+def _result_from_verbose_json(payload):
+    """Map a whisper-compatible `verbose_json` payload -> `AsrResult`."""
+    text = payload.get("text", "")
+    language = payload.get("language", "auto")
+    duration = payload.get("duration")
+    duration_ms = int(round(duration * 1000)) if isinstance(duration, (int, float)) else 0
+    segments = []
+    for s in payload.get("segments", []) or []:
+        start = s.get("start", 0) or 0
+        end = s.get("end", 0) or 0
+        segments.append(
+            AsrSegment(
+                text=s.get("text", ""),
+                start_ms=int(round(start * 1000)),
+                end_ms=int(round(end * 1000)),
+                confidence=float(s.get("confidence", 1.0)),
+            )
+        )
+    return AsrResult(
+        fullText=text,
+        language=language,
+        durationMs=duration_ms,
+        segments=segments,
+    )
+
+
+class CloudAsrProvider:
+    """Opt-in HTTP cloud ASR provider (RecXia `/inference` contract).
+
+    **PRIVACY**: this uploads the original audio to a remote server — never
+    use it for confidential material. OFF by default: it only activates when
+    an ``endpoint`` is configured (RecXia ``AsrConfig.cloudEndpoint``), which
+    is opt-in and never part of the privacy-first default chain.
+    """
+
+    def __init__(self, endpoint=None, api_key=None, language="auto", timeout=60.0):
+        self._endpoint = (endpoint or "").rstrip("/")
+        self._api_key = api_key
+        self._language = language
+        self._timeout = timeout
+
+    @property
+    def endpoint(self):
+        return self._endpoint
+
+    def is_available(self):
+        """`GET {endpoint}/health` -> bool. False when unconfigured."""
+        if not self._endpoint:
+            return False
+        try:
+            with urllib.request.urlopen(self._endpoint + "/health", timeout=3.0) as r:
+                return r.status == 200
+        except Exception:
+            return False
+
+    def recognize(self, wav_path):
+        """`POST {endpoint}/inference` -> `AsrResult` (whisper verbose_json)."""
+        if not self._endpoint:
+            raise RuntimeError("CloudAsrProvider: endpoint is not configured")
+        with open(wav_path, "rb") as f:
+            audio = f.read()
+        boundary = "----kylinasr" + uuid.uuid4().hex
+        body, content_type = _build_multipart(
+            [("language", self._language), ("response_format", "verbose_json")],
+            [("file", os.path.basename(wav_path), audio)],
+            boundary,
+        )
+        req = urllib.request.Request(
+            self._endpoint + "/inference", data=body, method="POST"
+        )
+        req.add_header("Content-Type", content_type)
+        if self._api_key:
+            req.add_header("Authorization", "Bearer " + self._api_key)
+        try:
+            with urllib.request.urlopen(req, timeout=self._timeout) as r:
+                payload = json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(
+                "Cloud ASR failed: %d %s" % (e.code, e.read().decode("utf-8", "replace"))
+            ) from e
+        return _result_from_verbose_json(payload)
+
+    def transcribe(self, audio):
+        """Transcribe WAV bytes -> transcript string (facade convenience)."""
+        fd, tmp = tempfile.mkstemp(suffix=".wav")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(audio)
+            return self.recognize(tmp).fullText
+        finally:
+            os.unlink(tmp)
