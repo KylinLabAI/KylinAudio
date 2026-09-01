@@ -11,6 +11,28 @@ extern "C" {
 typedef struct KylinVadHandle KylinVadHandle;
 typedef struct KylinAsrHandle KylinAsrHandle;
 
+/* Backend kinds (RecXia AsrConfig.preferred chain) */
+enum {
+    KYLIN_BACKEND_SYSTEM = 0,
+    KYLIN_BACKEND_LOCAL = 1,
+    KYLIN_BACKEND_CLOUD = 2,
+};
+
+/* Backend availability (RecXia availability()) */
+enum {
+    KYLIN_BACKEND_AVAILABLE = 0,
+    KYLIN_BACKEND_UNAVAILABLE = 1,
+};
+
+/* A single recognized segment (RecXia AsrSegment) */
+#define KYLIN_SEGMENT_TEXT_CAP 256
+typedef struct KylinSegment {
+    char text[KYLIN_SEGMENT_TEXT_CAP];
+    long long start_ms;
+    long long end_ms;
+    float confidence;
+} KylinSegment;
+
 /* ----------------------------- VAD ----------------------------- */
 
 /** Create a VAD engine. `model_path` may be NULL for the built-in detector.
@@ -52,6 +74,22 @@ int kylin_asr_recognize_stream(KylinAsrHandle* h,
                                char* out_text, int text_capacity,
                                long long* timestamps_ms, int max_segments,
                                float* out_conf);
+
+/** Probe backend availability. `backend` is a KYLIN_BACKEND_* value.
+ *  Returns KYLIN_BACKEND_AVAILABLE / KYLIN_BACKEND_UNAVAILABLE, -2 on invalid. */
+int kylin_asr_probe(int backend);
+
+/** V2 (RecXia AsrResult contract): VAD -> recognize each segment -> segments.
+ *  Fills `out_language` ("zh"/"en"/"auto"), `out_duration_ms` (total audio ms),
+ *  and up to `max_segments` KylinSegment entries. Segments below the engine's
+ *  `min_confidence` are filtered out.
+ *  Returns the number of segments written (0..max_segments); -1 truncated
+ *  language, -2 invalid arg. */
+int kylin_asr_recognize_v2(KylinAsrHandle* h,
+                           const int16_t* pcm, int num_samples, int sample_rate,
+                           char* out_language, int language_capacity,
+                           long long* out_duration_ms,
+                           KylinSegment* segments, int max_segments);
 
 #ifdef __cplusplus
 }

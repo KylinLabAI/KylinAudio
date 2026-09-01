@@ -7,12 +7,22 @@ import ctypes
 import os
 import struct
 import sys
+from dataclasses import dataclass, field
 
 _LIB_BASENAME = {
     "darwin": "libkylin_asr.dylib",
     "linux": "libkylin_asr.so",
     "win32": "kylin_asr.dll",
 }
+
+# Backend kinds (RecXia AsrConfig.preferred chain) / availability status.
+BACKEND_SYSTEM = 0
+BACKEND_LOCAL = 1
+BACKEND_CLOUD = 2
+BACKEND_AVAILABLE = 0
+BACKEND_UNAVAILABLE = 1
+
+_KYLIN_SEGMENT_TEXT_CAP = 256
 
 
 def _find_library():
@@ -63,6 +73,44 @@ _LIB.kylin_asr_recognize_stream.argtypes = [
     ctypes.POINTER(ctypes.c_float),
 ]
 _LIB.kylin_asr_recognize_stream.restype = ctypes.c_int
+
+_LIB.kylin_asr_probe.argtypes = [ctypes.c_int]
+_LIB.kylin_asr_probe.restype = ctypes.c_int
+
+
+class _C_KylinSegment(ctypes.Structure):
+    _fields_ = [
+        ("text", ctypes.c_char * _KYLIN_SEGMENT_TEXT_CAP),
+        ("start_ms", ctypes.c_int64),
+        ("end_ms", ctypes.c_int64),
+        ("confidence", ctypes.c_float),
+    ]
+
+
+_LIB.kylin_asr_recognize_v2.argtypes = [
+    ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_int, ctypes.c_int,
+    ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int64),
+    ctypes.POINTER(_C_KylinSegment), ctypes.c_int,
+]
+_LIB.kylin_asr_recognize_v2.restype = ctypes.c_int
+
+
+@dataclass
+class AsrSegment:
+    """One recognized segment (RecXia AsrSegment)."""
+    text: str
+    start_ms: int
+    end_ms: int
+    confidence: float
+
+
+@dataclass
+class AsrResult:
+    """Full recognition result (RecXia AsrResult)."""
+    fullText: str
+    language: str
+    durationMs: int
+    segments: list = field(default_factory=list)
 
 
 class Vad:
@@ -137,6 +185,51 @@ class Asr:
         timestamps = [int(ts[i]) for i in range(min(nseg, max_segments))]
         return text, timestamps, conf.value
 
+    def recognize_v2(self, pcm, sample_rate, max_segments=1024):
+        """V2 recognize -> `AsrResult` (RecXia contract: language/durationMs/segments).
+
+        Segments below the engine's `min_confidence` are already filtered
+        core-side; `fullText` is re-joined from the returned segments.
+        """
+        n = len(pcm)
+        arr = (ctypes.c_int16 * n)(*pcm)
+        lang = ctypes.create_string_buffer(64)
+        dur = ctypes.c_int64(0)
+        segs = (_C_KylinSegment * max_segments)()
+        cnt = _LIB.kylin_asr_recognize_v2(
+            self._h, arr, n, sample_rate, lang, 64, ctypes.byref(dur), segs, max_segments
+        )
+        if cnt < 0:
+            raise RuntimeError("kylin_asr_recognize_v2 error %d" % cnt)
+        segments = [
+            AsrSegment(
+                text=segs[i].text.decode("utf-8"),
+                start_ms=int(segs[i].start_ms),
+                end_ms=int(segs[i].end_ms),
+                confidence=float(segs[i].confidence),
+            )
+            for i in range(cnt)
+        ]
+        full_text = " ".join(s.text for s in segments)
+        return AsrResult(
+            fullText=full_text,
+            language=lang.value.decode("utf-8"),
+            durationMs=int(dur.value),
+            segments=segments,
+        )
+
+
+def probe(backend):
+    """Query a backend's availability (RecXia availability()).
+
+    Returns `BACKEND_AVAILABLE` / `BACKEND_UNAVAILABLE`. Raises `ValueError`
+    for an unknown backend kind.
+    """
+    rc = _LIB.kylin_asr_probe(backend)
+    if rc < 0:
+        raise ValueError("unknown backend kind: %d" % backend)
+    return rc
+
 
 def read_wav_pcm(path):
     """Parse a PCM WAV file -> (sample_rate, list[int16]).
@@ -187,3 +280,13 @@ def recognize_wav(wav_path, model_path=None, config_json=None):
     """
     sr, pcm = read_wav_pcm(wav_path)
     return Asr(model_path=model_path, config_json=config_json).recognize(pcm, sr)
+
+
+def recognize_wav_v2(wav_path, model_path=None, config_json=None):
+    """End-to-end v2: read a WAV file -> `AsrResult` (RecXia contract).
+
+    Returns a ``AsrResult`` with ``fullText``/``language``/``durationMs``/
+    ``segments``, mirroring RecXia's ``AsrResult`` field-for-field.
+    """
+    sr, pcm = read_wav_pcm(wav_path)
+    return Asr(model_path=model_path, config_json=config_json).recognize_v2(pcm, sr)

@@ -9,7 +9,10 @@ pub mod audio;
 pub mod ffi;
 pub mod vad;
 
-pub use asr::{AsrConfig, AsrEngine, AsrModel, DemoAsrModel, Utterance, WhisperCppModel};
+pub use asr::{
+    backend_status, AsrConfig, AsrEngine, AsrModel, BackendKind, BackendStatus, DemoAsrModel,
+    Utterance, WhisperCppModel,
+};
 pub use audio::AudioFrame;
 pub use vad::{Segment, Vad, VadConfig};
 
