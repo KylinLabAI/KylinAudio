@@ -17,6 +17,10 @@ on:
         description: 'Run full E2E suite (not just core)'
         type: boolean
         default: false
+      run_whisper_smoke:
+        description: 'Download base model and run whisper.cpp core smoke (P1)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -110,6 +114,25 @@ jobs:
           assert txt and len(ts) >= 1 and 0.0 <= conf <= 1.0
           print("PYTHON E2E PASSED")
           PY
+
+  # ------------------------------------------------------------------
+  # P1 whisper.cpp smoke — manual workflow_dispatch only (downloads ~142MB
+  # base model). Kept out of the default matrix so the offline/hermetic
+  # gates never depend on HuggingFace reachability.
+  # ------------------------------------------------------------------
+  whisper-smoke:
+    name: Whisper core smoke (base model)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && inputs.run_whisper_smoke
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Fetch base model
+        run: bash scripts/fetch_model.sh base
+      - name: Core whisper smoke
+        # Integration tests run with cwd = package root (core/local/), so use an
+        # absolute path to the model fetched into the repo root.
+        run: KYLINASR_WHISPER_MODEL=$GITHUB_WORKSPACE/models/whisper/ggml-base.bin cargo test --release --test integration whisper_backend_runs_full_transcription
 
   # ------------------------------------------------------------------
   # Test packages — only when a test-* tag is pushed.

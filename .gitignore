@@ -24,6 +24,9 @@ __pycache__/
 # Local build script output (tools/build.py default out-dir)
 /out/
 
+# Whisper ggml models (downloaded via scripts/fetch_model.sh, never committed)
+/models/
+
 # Centralized distribution (build outputs)
 dist/packages/
 dist/build/

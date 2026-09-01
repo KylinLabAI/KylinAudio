@@ -1,12 +1,12 @@
 //! Acoustic model + decoding: feature extraction → model → CTC-style decode.
 
+pub mod decode;
 pub mod feature;
 pub mod model;
-pub mod decode;
 
 use crate::audio::AudioFrame;
 use crate::vad::{Segment, Vad, VadConfig};
-pub use model::{AsrModel, DemoAsrModel};
+pub use model::{AsrModel, DemoAsrModel, WhisperCppModel};
 
 /// ASR engine configuration.
 #[derive(Clone, Debug)]
@@ -66,10 +66,16 @@ impl<M: AsrModel> AsrEngine<M> {
         } else {
             &frame.pcm[..]
         };
-        let feats = feature::frame_energy(slice, self.config.sample_rate);
-        let (text, conf) = self.model.recognize(&feats);
-        let start_ms = seg.start_sample as u64 * 1000 / self.config.sample_rate as u64;
-        Utterance { text, confidence: conf, start_ms }
+        // Real models consume raw PCM directly (whisper.cpp); the Demo model's
+        // default `recognize_pcm` still routes through `feature::frame_energy`.
+        // Use the frame's own sample rate so non-16 kHz input resamples correctly.
+        let (text, conf) = self.model.recognize_pcm(slice, frame.sample_rate);
+        let start_ms = seg.start_sample as u64 * 1000 / frame.sample_rate as u64;
+        Utterance {
+            text,
+            confidence: conf,
+            start_ms,
+        }
     }
 
     /// Recognize every segment, returning one `Utterance` per segment.

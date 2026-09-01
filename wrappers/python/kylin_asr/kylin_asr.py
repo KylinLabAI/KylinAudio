@@ -5,6 +5,7 @@ every call delegates to the compiled `kylin_asr_*` / `kylin_vad_*` symbols.
 """
 import ctypes
 import os
+import struct
 import sys
 
 _LIB_BASENAME = {
@@ -135,3 +136,54 @@ class Asr:
         nseg = text.count(" ") + 1 if text else 0
         timestamps = [int(ts[i]) for i in range(min(nseg, max_segments))]
         return text, timestamps, conf.value
+
+
+def read_wav_pcm(path):
+    """Parse a PCM WAV file -> (sample_rate, list[int16]).
+
+    Supports 16-bit PCM, mono or stereo (stereo is averaged to mono). Any
+    sample rate is accepted — the core resamples to 16 kHz internally.
+    """
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise ValueError("not a WAV file: %s" % path)
+    pos = 12
+    fmt = None
+    pcm = None
+    while pos + 8 <= len(data):
+        cid = data[pos:pos + 4]
+        csz = struct.unpack("<I", data[pos + 4:pos + 8])[0]
+        body = data[pos + 8:pos + 8 + csz]
+        if cid == b"fmt ":
+            fmt = struct.unpack("<HHIIHH", body[:16])
+        elif cid == b"data":
+            pcm = body
+        pos += 8 + csz + (csz & 1)  # chunks are word-aligned
+    if fmt is None or pcm is None:
+        raise ValueError("malformed WAV: %s" % path)
+    audio_format, channels, sample_rate, _ = fmt[0], fmt[1], fmt[2], fmt[3]
+    bits = fmt[5]
+    if audio_format != 1 or bits != 16:
+        raise ValueError(
+            "only 16-bit PCM WAV supported (got fmt=%d bits=%d): %s"
+            % (audio_format, bits, path)
+        )
+    vals = struct.unpack("<%dh" % (len(pcm) // 2), pcm)
+    if channels == 1:
+        out = list(vals)
+    elif channels == 2:
+        out = [(vals[i] + vals[i + 1]) // 2 for i in range(0, len(vals), 2)]
+    else:
+        raise ValueError("only mono/stereo WAV supported (channels=%d): %s" % (channels, path))
+    return sample_rate, out
+
+
+def recognize_wav(wav_path, model_path=None, config_json=None):
+    """End-to-end: read a WAV file and recognize it in one call.
+
+    Returns ``(text, confidence)``. With a ``model_path`` the real whisper.cpp
+    backend is used; otherwise the deterministic Demo backend runs.
+    """
+    sr, pcm = read_wav_pcm(wav_path)
+    return Asr(model_path=model_path, config_json=config_json).recognize(pcm, sr)
