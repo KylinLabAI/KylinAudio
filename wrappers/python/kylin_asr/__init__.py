@@ -1,4 +1,9 @@
-"""KylinASR Python wrapper — thin ctypes binding over the C-ABI core."""
+"""KylinASR Python wrapper — ctypes binding + high-level facades.
+
+Low level: `Vad` / `Asr` / `probe` (thin ctypes over the C-ABI core).
+High level: `WhisperASR` (XiangXia `transcribe(bytes) -> str` contract) and
+`CloudAsrProvider` (opt-in HTTP cloud backend).
+"""
 
 from .kylin_asr import (
     BACKEND_AVAILABLE,
@@ -9,7 +14,10 @@ from .kylin_asr import (
     Asr,
     AsrResult,
     AsrSegment,
+    CloudAsrProvider,
     Vad,
+    WhisperASR,
+    parse_wav_bytes,
     probe,
     read_wav_pcm,
     recognize_wav,
@@ -21,7 +29,10 @@ __all__ = [
     "Asr",
     "AsrResult",
     "AsrSegment",
+    "WhisperASR",
+    "CloudAsrProvider",
     "probe",
+    "parse_wav_bytes",
     "read_wav_pcm",
     "recognize_wav",
     "recognize_wav_v2",
