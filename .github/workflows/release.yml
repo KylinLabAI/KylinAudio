@@ -20,11 +20,23 @@ jobs:
         run: cargo build --release
       - name: Package
         shell: bash
+        env:
+          ZIPNAME: kylin_asr_${{ matrix.os }}.zip
         run: |
           mkdir -p pkg/lib pkg/include
           cp target/release/*kylin_asr* pkg/lib/ 2>/dev/null || true
           cp core/local/include/kylin_asr.h pkg/include/
-          cd pkg && zip -r ../kylin_asr_${{ matrix.os }}.zip .
+          python3 - <<'PY'
+          import os, zipfile
+          name = os.environ['ZIPNAME']
+          os.chdir('pkg')
+          with zipfile.ZipFile('../' + name, 'w', zipfile.ZIP_DEFLATED) as z:
+              for root, _, files in os.walk('.'):
+                  for f in files:
+                      p = os.path.join(root, f)
+                      z.write(p, p)
+          print('created', name)
+          PY
       - name: Upload Release Asset
         uses: softprops/action-gh-release@v2
         with:
