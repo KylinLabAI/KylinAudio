@@ -29,5 +29,21 @@ jobs:
       - name: Python E2E
         shell: bash
         run: |
-          python3 -m pip install -q pytest
-          cd wrappers/python && python3 -m pytest tests/ -q
+          cd wrappers/python
+          python3 - <<'PY'
+          import math, sys
+          sys.path.insert(0, '.')
+          from kylin_asr import Vad, Asr
+          def sine(sr, sec, freq, amp):
+              n = int(sr * sec)
+              return [int(amp * math.sin(2 * math.pi * freq * i / sr) * 32767) for i in range(n)]
+          sr = 16000
+          segs = Vad().detect([0] * sr + sine(sr, 1.0, 440.0, 0.5) + [0] * sr, sr)
+          assert len(segs) >= 1 and all(e > s for s, e in segs), segs
+          t, c = Asr().recognize(sine(sr, 1.0, 440.0, 0.5), sr)
+          assert t and 0.0 <= c <= 1.0
+          txt, ts, conf = Asr().recognize_stream(
+              [0] * sr + sine(sr, 0.6, 440.0, 0.5) + [0] * (sr // 2), sr)
+          assert txt and len(ts) >= 1 and 0.0 <= conf <= 1.0
+          print("PYTHON E2E PASSED")
+          PY
