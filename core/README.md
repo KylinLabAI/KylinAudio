@@ -1,4 +1,12 @@
 # core/
 
-Standalone OCR core package (zero wrapper dependency). Integrate via C ABI
-or prebuilt libraries. See docs/architecture.md.
+The standalone compute layer of KylinASR. It has **zero wrapper dependency** and is
+exposed only through the C ABI / prebuilt library (`core/local`) or per-platform FFI
+glue (`core/native`). `core/cloud` is a placeholder for a future cloud ASR channel.
+
+- `local/` — cross-platform Rust shared core (VAD + ASR). **This is the source of truth.**
+- `native/` — per-platform FFI glue (iOS/macOS C interop, Android JNI, Windows P/Invoke, OHOS NAPI).
+- `cloud/` — cloud ASR (placeholder, v0.1.0 not implemented).
+
+Consumers may take `core/local` (C ABI / prebuilt library) directly, with **no** wrapper
+dependency. See `docs/architecture.md`.
