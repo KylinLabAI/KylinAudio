@@ -39,6 +39,11 @@ dist/out/
 dist/android/
 dist/apple/
 
+# Packed publish artifacts (scripts/publish.py output, uploaded to KylinArtifacts)
+dist/*.zip
+dist/*.whl
+dist/*.tar.gz
+
 # Docs symlink (machine-specific absolute path)
 docs/engineering
 docs/production
