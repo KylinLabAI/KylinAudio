@@ -121,6 +121,46 @@ jobs:
             -o "$out"
           "$out"
 
+  # GC-P2 real-speech accuracy gate — tag-only like the other gates.
+  # Scores the committed real-speech TTS fixtures (test/fixtures/real/,
+  # generated once via gen_speech_fixtures.sh on macOS) with a real
+  # whisper.cpp ggml-base model and enforces the per-fixture thresholds
+  # from test/fixtures/real_manifest.json. The synthetic fixtures above
+  # stay hermetic; this job alone depends on HuggingFace reachability.
+  # The baseline JSON is archived as a workflow artifact for traceability.
+  # ------------------------------------------------------------------
+  accuracy-gate:
+    name: Accuracy gate (real speech, ggml-base)
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/test-')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Build native lib
+        run: cargo build --release
+      - name: Install pytest
+        run: python3 -m pip install --quiet pytest
+      - name: Test-infra unit tests (incl. real-suite gate logic)
+        run: python3 -m pytest test/test_infra.py -q
+      - name: Fetch whisper.cpp base model
+        run: bash scripts/fetch_model.sh base
+      - name: Real-speech accuracy gate (real_manifest.json thresholds)
+        shell: bash
+        run: |
+          python3 test/run_test.py benchmark --suite real \
+            --model models/whisper/ggml-base.bin \
+            --out "$RUNNER_TEMP/accuracy_baseline.json"
+      - name: Upload baseline JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: accuracy-baseline
+          path: ${{ runner.temp }}/accuracy_baseline.json
+          retention-days: 30
+          if-no-files-found: ignore
+
   # ------------------------------------------------------------------
   # E2E core gate — the production quality gate from ta_solution.md §8.
   # ------------------------------------------------------------------
