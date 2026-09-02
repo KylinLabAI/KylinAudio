@@ -65,6 +65,36 @@ jobs:
         run: cargo test --release --features integration
 
   # ------------------------------------------------------------------
+  # P6 test infrastructure — run the fixture harness (test/run_test.py)
+  # in hermetic Demo mode on every supported OS. Builds the native lib
+  # first (run_test.py needs it, like the Python wrapper) and runs the
+  # P6 infra unit tests.
+  # ------------------------------------------------------------------
+  test-infra:
+    name: Test infra (fixtures/run_test) ${{ matrix.os }}
+    if: startsWith(github.ref, 'refs/tags/test-')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build native lib
+        run: cargo build --release
+      - name: Install pytest
+        run: python3 -m pip install --quiet pytest
+      - name: Test-infra unit tests
+        run: python3 -m pytest test/test_infra.py -q
+      - name: Hermetic regression (demo backend)
+        shell: bash
+        run: python3 test/run_test.py regression
+      - name: Hermetic benchmark (demo backend)
+        shell: bash
+        run: python3 test/run_test.py benchmark --out "$RUNNER_TEMP/kylin_bench.json"
+
+  # ------------------------------------------------------------------
   # E2E core gate — the production quality gate from ta_solution.md §8.
   # ------------------------------------------------------------------
   e2e-core:
