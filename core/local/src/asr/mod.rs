@@ -4,11 +4,13 @@ pub mod backend;
 pub mod decode;
 pub mod feature;
 pub mod model;
+pub mod stream;
 
 use crate::audio::AudioFrame;
 use crate::vad::{Segment, Vad, VadConfig};
 pub use backend::{backend_status, BackendKind, BackendStatus};
 pub use model::{AsrModel, DemoAsrModel, WhisperCppModel};
+pub use stream::{StreamConfig, StreamResult, StreamSegment, WhisperStream};
 
 /// ASR engine configuration.
 #[derive(Clone, Debug)]

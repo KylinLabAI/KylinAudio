@@ -11,10 +11,10 @@ pub mod vad;
 
 pub use asr::{
     backend_status, AsrConfig, AsrEngine, AsrModel, BackendKind, BackendStatus, DemoAsrModel,
-    Utterance, WhisperCppModel,
+    StreamConfig, StreamResult, StreamSegment, Utterance, WhisperCppModel, WhisperStream,
 };
 pub use audio::AudioFrame;
-pub use vad::{Segment, Vad, VadConfig};
+pub use vad::{Segment, Vad, VadConfig, VadEvent, VadStream};
 
 /// SDK version (mirrors git tag `vX.Y.Z`).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

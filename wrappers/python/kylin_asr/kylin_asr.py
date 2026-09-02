@@ -106,6 +106,34 @@ _LIB.kylin_asr_recognize_v2.argtypes = [
 ]
 _LIB.kylin_asr_recognize_v2.restype = ctypes.c_int
 
+# Streaming API (P4: true streaming / incremental recognition).
+_LIB.kylin_vad_stream_create.argtypes = [ctypes.c_char_p]
+_LIB.kylin_vad_stream_create.restype = ctypes.c_void_p
+_LIB.kylin_vad_stream_destroy.argtypes = [ctypes.c_void_p]
+_LIB.kylin_vad_stream_destroy.restype = None
+_LIB.kylin_vad_stream_feed.argtypes = [
+    ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_int, ctypes.c_int,
+    ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64), ctypes.c_int,
+]
+_LIB.kylin_vad_stream_feed.restype = ctypes.c_int
+
+_LIB.kylin_asr_stream_create.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+_LIB.kylin_asr_stream_create.restype = ctypes.c_void_p
+_LIB.kylin_asr_stream_destroy.argtypes = [ctypes.c_void_p]
+_LIB.kylin_asr_stream_destroy.restype = None
+_LIB.kylin_asr_stream_feed.argtypes = [
+    ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_int, ctypes.c_int,
+    ctypes.c_char_p, ctypes.c_int,
+]
+_LIB.kylin_asr_stream_feed.restype = ctypes.c_int
+_LIB.kylin_asr_stream_partial.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+_LIB.kylin_asr_stream_partial.restype = ctypes.c_int
+_LIB.kylin_asr_stream_finalize.argtypes = [
+    ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int64),
+    ctypes.POINTER(_C_KylinSegment), ctypes.c_int,
+]
+_LIB.kylin_asr_stream_finalize.restype = ctypes.c_int
+
 
 @dataclass
 class AsrSegment:
@@ -213,6 +241,113 @@ class Asr:
         )
         if cnt < 0:
             raise RuntimeError("kylin_asr_recognize_v2 error %d" % cnt)
+        segments = [
+            AsrSegment(
+                text=segs[i].text.decode("utf-8"),
+                start_ms=int(segs[i].start_ms),
+                end_ms=int(segs[i].end_ms),
+                confidence=float(segs[i].confidence),
+            )
+            for i in range(cnt)
+        ]
+        full_text = " ".join(s.text for s in segments)
+        return AsrResult(
+            fullText=full_text,
+            language=lang.value.decode("utf-8"),
+            durationMs=int(dur.value),
+            segments=segments,
+        )
+
+
+class VadStream:
+    """Online VAD (P4): feed PCM chunks, receive speech start/end events.
+
+    Sample offsets are stream-global, starting at 0. An event with
+    ``end == -1`` marks a still-open (still-speaking) segment — the value
+    is the segment's start offset.
+    """
+
+    def __init__(self, energy_threshold=None):
+        cfg = None
+        if energy_threshold is not None:
+            cfg = '{"energy_threshold": %s}' % float(energy_threshold)
+        self._h = _LIB.kylin_vad_stream_create(cfg.encode() if cfg else None)
+        if not self._h:
+            raise RuntimeError("kylin_vad_stream_create failed")
+
+    def __del__(self):
+        if getattr(self, "_h", None):
+            _LIB.kylin_vad_stream_destroy(self._h)
+            self._h = None
+
+    def feed(self, pcm, sample_rate, max_events=1024):
+        """Feed a PCM chunk; returns ``[(start_sample, end_sample), ...]``.
+
+        ``end_sample == -1`` marks an open (still-speaking) segment.
+        """
+        n = len(pcm)
+        arr = (ctypes.c_int16 * n)(*pcm)
+        starts = (ctypes.c_int64 * max_events)()
+        ends = (ctypes.c_int64 * max_events)()
+        cnt = _LIB.kylin_vad_stream_feed(self._h, arr, n, sample_rate, starts, ends, max_events)
+        if cnt < 0:
+            raise RuntimeError("kylin_vad_stream_feed error %d" % cnt)
+        return [(int(starts[i]), int(ends[i])) for i in range(cnt)]
+
+
+class AsrStream:
+    """Incremental recognizer (P4: true streaming).
+
+    Feed PCM chunks, read partial transcripts, then ``finalize()`` for the
+    final ``AsrResult`` (RecXia contract). Each partial re-runs whisper.cpp on
+    everything heard so far (fixed hop, default 480 ms); ``finalize()`` resets
+    the stream so it can be reused for the next utterance.
+
+    An empty ``model_path`` selects the deterministic Demo stream (no weights,
+    hermetic); a real path loads a whisper.cpp ggml model.
+    """
+
+    def __init__(self, model_path=None, config_json=None):
+        self._h = _LIB.kylin_asr_stream_create(
+            model_path.encode() if model_path else None,
+            config_json.encode() if config_json else None,
+        )
+        if not self._h:
+            raise RuntimeError("kylin_asr_stream_create failed")
+
+    def __del__(self):
+        if getattr(self, "_h", None):
+            _LIB.kylin_asr_stream_destroy(self._h)
+            self._h = None
+
+    def feed(self, pcm, sample_rate):
+        """Feed a PCM chunk; returns the current partial transcript (str)."""
+        n = len(pcm)
+        arr = (ctypes.c_int16 * n)(*pcm)
+        buf = ctypes.create_string_buffer(16384)
+        rc = _LIB.kylin_asr_stream_feed(self._h, arr, n, sample_rate, buf, 16384)
+        if rc != 0:
+            raise RuntimeError("kylin_asr_stream_feed error %d" % rc)
+        return buf.value.decode("utf-8")
+
+    def partial(self):
+        """Force a partial refresh; returns the current partial transcript (str)."""
+        buf = ctypes.create_string_buffer(16384)
+        rc = _LIB.kylin_asr_stream_partial(self._h, buf, 16384)
+        if rc != 0:
+            raise RuntimeError("kylin_asr_stream_partial error %d" % rc)
+        return buf.value.decode("utf-8")
+
+    def finalize(self, max_segments=1024):
+        """Finalize the stream -> ``AsrResult``; resets the stream for reuse."""
+        lang = ctypes.create_string_buffer(64)
+        dur = ctypes.c_int64(0)
+        segs = (_C_KylinSegment * max_segments)()
+        cnt = _LIB.kylin_asr_stream_finalize(
+            self._h, lang, 64, ctypes.byref(dur), segs, max_segments
+        )
+        if cnt < 0:
+            raise RuntimeError("kylin_asr_stream_finalize error %d" % cnt)
         segments = [
             AsrSegment(
                 text=segs[i].text.decode("utf-8"),

@@ -158,7 +158,7 @@ impl AsrModel for WhisperCppModel {
 
 /// Linear resampler used to normalize any input sample rate to whisper.cpp's
 /// 16 kHz mono contract (server-side heavy lifting stays with ffmpeg).
-fn resample_linear(pcm: &[i16], src_sr: u32, dst_sr: u32) -> Vec<i16> {
+pub(crate) fn resample_linear(pcm: &[i16], src_sr: u32, dst_sr: u32) -> Vec<i16> {
     if src_sr == dst_sr || pcm.is_empty() {
         return pcm.to_vec();
     }

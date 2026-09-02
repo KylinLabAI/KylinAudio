@@ -37,6 +37,9 @@ export 'src/asr_provider.dart';
 export 'src/asr_config.dart';
 export 'src/asr_segment.dart';
 export 'src/wav.dart';
+// `KylinSegment` (the FFI struct) is defined in both stream.dart and
+// local_ai_asr_provider.dart; it is an internal dart:ffi detail, not public API.
+export 'src/stream.dart' hide KylinSegment;
 export 'src/providers/system_asr_provider.dart';
 export 'src/providers/local_ai_asr_provider.dart';
 export 'src/providers/cloud_asr_provider.dart';
