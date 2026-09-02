@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kylin_asr/kylin_asr.dart';
 
@@ -356,6 +357,80 @@ void main() {
       // Under flutter_test, no native channel is registered.
       final provider = SystemAsrProvider();
       expect(await provider.isAvailable(), false);
+    });
+
+    test('SystemAsrProvider.isAvailable honors the native answer', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel('asr/system');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        return call.method == 'isAvailable';
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      expect(await SystemAsrProvider().isAvailable(), isTrue);
+    });
+
+    test('SystemAsrProvider.isAvailable false when native reports unavailable', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel('asr/system');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'isAvailable') return false;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      expect(await SystemAsrProvider().isAvailable(), false);
+    });
+
+    test('SystemAsrProvider.recognize maps the native segment payload', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      const channel = MethodChannel('asr/system');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+      // Real temp WAV (never in the repo tree) for the duration hint.
+      final wavPath =
+          '${Directory.systemTemp.path}/kylin_asr_system_channel_test.wav';
+      File(wavPath).writeAsBytesSync(_makeWav(16000, _sine(16000, 1.0, 440, 0.5)));
+      addTearDown(() {
+        if (File(wavPath).existsSync()) File(wavPath).deleteSync();
+      });
+
+      Object? args;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'recognize') {
+          args = call.arguments;
+          return {
+            'text': '你好 世界',
+            'language': 'zh',
+            'durationMs': 1500,
+            'segments': [
+              {'text': '你好', 'startSec': 0.0, 'endSec': 0.7, 'confidence': 1.0},
+              {'text': '世界', 'startSec': 0.7, 'endSec': 1.5, 'confidence': 1.0},
+            ],
+          };
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final result = await SystemAsrProvider(language: 'zh').recognize(wavPath);
+
+      // Payload mapped through AsrResult.fromJson (contract shape).
+      expect(result.fullText, '你好 世界');
+      expect(result.language, 'zh');
+      expect(result.durationMs, 1500);
+      expect(result.segments, hasLength(2));
+      expect(result.segments.first.startSec, 0.0);
+      expect(result.segments.last.endSec, 1.5);
+
+      // Channel arguments carry path + language + WAV-derived duration hint
+      // for the mic-based native backends (Android / Windows).
+      final callArgs = args! as Map;
+      expect(callArgs['path'], wavPath);
+      expect(callArgs['language'], 'zh');
+      expect(callArgs['durationMs'], 1000);
     });
   });
 

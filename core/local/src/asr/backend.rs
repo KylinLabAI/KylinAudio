@@ -77,7 +77,11 @@ impl AsrBackend for LocalBackend {
     }
 }
 
-/// Reserved system backend (P6): platform SpeechKit/SpeechRecognizer glue.
+/// Reserved system backend (P6/GC-P1): platform SpeechKit/SpeechRecognizer
+/// glue. The real recognizers are platform-native code in `core/native/`
+/// (outside this Rust core), so the core-side probe reports `Unavailable` by
+/// design — callers ask the platform layer (e.g. the Dart `asr/system`
+/// channel) for true system availability.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemBackend;
 

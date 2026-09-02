@@ -12,13 +12,28 @@ lives in `core/local` (do not reimplement recognition here).
 All platforms call the **same** `kylin_vad_*` / `kylin_asr_*` symbols, guaranteeing
 identical behavior.
 
-## System ASR backends (P6)
+## System ASR backends (P6 → GC-P1)
 
-Each platform's *system* recognizer (RecXia's privacy-first preferred backend) is
-scaffolded here: `SYSTEM_BACKEND_CONTRACT.md` defines the unified `KylinSegment`
-output (text/startSec/endSec/confidence, default confidence 1.0) and the
-`create / recognize / availability()` surface; `ios_macos/`, `android/`,
-`harmonyos/`, `windows/` hold language scaffolds. They are **scaffolds** — the
-real SpeechKit / SpeechRecognizer / CoreSpeechKit / WinRT calls need their target
-toolchain (Xcode / Android SDK / DevEco / .NET) to compile and were not exercised
-on a macOS host.
+Each platform's *system* recognizer (RecXia's privacy-first preferred backend)
+is implemented here against `SYSTEM_BACKEND_CONTRACT.md`, which defines the
+unified `KylinSegment` output (text/startSec/endSec/confidence, default
+confidence 1.0) and the `create / recognize / availability()` surface:
+
+- **iOS / macOS** — `SpeechKitBackend.swift`: PCM is wrapped into a temp 16 kHz
+  mono WAV and transcribed via `SFSpeechURLRecognitionRequest` (file-based,
+  works on both OSes). Compile-checked on macOS (`xcrun swiftc -typecheck`) and
+  unit-tested via the `SpeechKitRecognizing` fake-recognizer seam
+  (`SpeechKitBackendTests.swift`, `-DSELFTEST`).
+- **Android** — `SpeechRecognizerBackend.kt`: real `RecognitionListener` wiring.
+  Mic-based: `android.speech.SpeechRecognizer` cannot accept arbitrary PCM, so
+  `pcm16_16kMono` is only a duration/validity hint. Needs the Android SDK.
+- **HarmonyOS NEXT** — `CoreSpeechKitBackend.ets`: `@kit.CoreSpeechKit`
+  (`createEngine` → `startListening`/`writeAudio`/`finish`). Needs DevEco;
+  not compiled locally.
+- **Windows** — `WinRTBackend.cs`: `Windows.Media.SpeechRecognition`
+  (`SpeechRecognizer`, `CompileConstraintsAsync`, continuous session).
+  Mic-based like Android; needs the Windows SDK; not compiled locally.
+
+The Rust core cannot reach these OS services, so `kylin_asr_probe(SYSTEM)`
+stays `Unavailable` by design — real system availability comes from the
+platform layer (Dart `asr/system` MethodChannel, wired to these backends).

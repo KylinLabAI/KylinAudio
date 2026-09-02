@@ -375,6 +375,13 @@ def probe(backend):
 
     Returns `BACKEND_AVAILABLE` / `BACKEND_UNAVAILABLE`. Raises `ValueError`
     for an unknown backend kind.
+
+    NOTE (GC-P1): `BACKEND_SYSTEM` always reports UNAVAILABLE through the C
+    core — system recognizers are platform-native code outside the Rust core
+    (see core/native/SYSTEM_BACKEND_CONTRACT.md), so the core can never reach
+    them. Real system availability is per-platform-native: ask the platform
+    backend (Dart `asr/system` channel / native backend classes), not this
+    probe. `BACKEND_LOCAL` availability through the core is unaffected.
     """
     rc = _LIB.kylin_asr_probe(backend)
     if rc < 0:
