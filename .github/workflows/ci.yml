@@ -285,6 +285,30 @@ jobs:
           path: kylin_asr-${{ matrix.artifact_suffix }}.zip
           retention-days: 1
 
+  # ------------------------------------------------------------------
+  # P3 mobile deployment — macOS slice of the Apple xcframework. Proves
+  # scripts/package_apple.sh on a clean macos runner and stages the
+  # universal dylib/static + xcframework as a build artifact. iOS slices
+  # are device-verification territory and stay off CI to keep it light.
+  # ------------------------------------------------------------------
+  apple-xcframework:
+    name: Apple xcframework (macOS slice)
+    runs-on: macos-latest
+    if: startsWith(github.ref, 'refs/tags/test-')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Package macOS slices + xcframework
+        run: ./scripts/package_apple.sh --macos-only
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kylin_asr-apple-xcframework
+          path: dist/apple
+          retention-days: 1
+
   publish-test-package:
     name: Publish internal test packages (prerelease)
     needs: build-test-package
