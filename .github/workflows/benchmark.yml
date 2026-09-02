@@ -1,0 +1,47 @@
+name: Benchmark (weekly)
+
+# P6 — periodic ASR throughput benchmark on the hermetic fixture set. Runs the
+# deterministic Demo backend on a schedule so latency regression is caught
+# between migrations (a real-model benchmark is a dispatch-only option, since
+# downloading a ggml model on a schedule costs minutes; see run_test.py --model).
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'   # Mon 03:00 UTC
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'Optional ggml model path baked into the runner (leave empty for demo)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Benchmark (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build native lib
+        run: cargo build --release
+      - name: Run benchmark
+        shell: bash
+        run: |
+          python test/run_test.py benchmark \
+            ${MODEL:+--model "$MODEL"} \
+            --out "$RUNNER_TEMP/kylin_bench_${{ matrix.os }}.json"
+        env:
+          MODEL: ${{ inputs.model }}
+      - name: Archive benchmark
+        uses: actions/upload-artifact@v4
+        with:
+          name: kylin_benchmark_${{ matrix.os }}
+          path: ${{ runner.temp }}/kylin_bench_${{ matrix.os }}.json
+          retention-days: 14
