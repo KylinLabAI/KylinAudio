@@ -171,3 +171,130 @@ fn language_reports_configured_or_auto() {
     );
     assert_eq!(engine_zh.language(), "zh");
 }
+
+// ----------------------------- P4 streaming ------------------------------
+
+/// P4: streaming is chunk-invariant — feeding in small chunks (PlaybackCapture
+/// 1024-frame blocks) produces the same finalize result as feeding the whole
+/// buffer at once, and partials fire before finalize.
+#[test]
+fn stream_finalize_is_chunk_invariant() {
+    let sr = 16000u32;
+    let mut pcm = vec![0i16; sr as usize / 2];
+    pcm.extend(sine_pcm(sr, 1.0, 440.0, 0.5));
+    pcm.extend(vec![0i16; sr as usize / 2]);
+
+    // Whole-buffer feed + finalize.
+    let mut whole = WhisperStream::new("", StreamConfig::default()).unwrap();
+    whole.feed(&pcm, sr);
+    let whole_res = whole.finalize();
+
+    // Chunked feed (1024-sample blocks) + finalize.
+    let mut chunked = WhisperStream::new("", StreamConfig::default()).unwrap();
+    let mut saw_partial = false;
+    for chunk in pcm.chunks(1024) {
+        let (partial, _conf) = chunked.feed(chunk, sr);
+        if !partial.is_empty() {
+            saw_partial = true;
+        }
+    }
+    assert!(saw_partial, "expected at least one partial before finalize");
+    let chunked_res = chunked.finalize();
+
+    assert_eq!(whole_res.full_text(), chunked_res.full_text());
+    assert_eq!(whole_res.segments.len(), chunked_res.segments.len());
+    assert!(
+        chunked_res.full_text().starts_with("kylin-asr-demo-stream://tokens/"),
+        "unexpected demo stream text: {:?}",
+        chunked_res.full_text()
+    );
+}
+
+/// P4: a stream can be reused — after finalize, feeding new audio starts a
+/// fresh utterance (the old buffer is cleared).
+#[test]
+fn stream_finalize_resets_for_reuse() {
+    let sr = 16000u32;
+    let mut stream = WhisperStream::new("", StreamConfig::default()).unwrap();
+    let first = sine_pcm(sr, 0.8, 440.0, 0.5);
+    stream.feed(&first, sr);
+    let r1 = stream.finalize();
+    assert!(!r1.full_text().is_empty());
+
+    // Finalize cleared the buffer; a second utterance produces its own result.
+    let second = sine_pcm(sr, 0.6, 440.0, 0.5);
+    stream.feed(&second, sr);
+    let r2 = stream.finalize();
+    assert!(!r2.full_text().is_empty());
+    assert_eq!(
+        r2.duration_ms,
+        (second.len() as u64 * 1000) / sr as u64,
+        "second utterance must reflect only the newly-fed audio"
+    );
+}
+
+/// P4 regression: partials refresh on the fixed hop only. A sub-hop chunk fed
+/// after a run must NOT re-run the recognizer (that would grow the demo token
+/// count and change the partial text); a new full hop must refresh it.
+#[test]
+fn stream_partial_refreshes_on_hop_only() {
+    let sr = 16000u32;
+    let mut stream = WhisperStream::new("", StreamConfig::default()).unwrap();
+    // Default hop = 480 ms = 7680 samples at 16 kHz.
+    let hop = (480 * sr as usize) / 1000;
+
+    // First chunk reaches the hop -> run -> partial becomes non-empty.
+    let full_hop = sine_pcm(sr, (hop as f32 + 400.0) / sr as f32, 440.0, 0.5);
+    let (p1, _) = stream.feed(&full_hop, sr);
+    assert!(!p1.is_empty(), "first hop must produce a partial");
+
+    // A sub-hop chunk of active audio must NOT re-run; re-running would grow
+    // the token count and change the text.
+    let sub_hop = sine_pcm(sr, 2000.0 / sr as f32, 440.0, 0.5);
+    let (p2, _) = stream.feed(&sub_hop, sr);
+    assert_eq!(p2, p1, "sub-hop feed must not refresh the partial");
+
+    // After another full hop the partial refreshes (more audio -> more tokens).
+    let (p3, _) = stream.feed(&full_hop, sr);
+    assert_ne!(p3, p1, "a new hop must refresh the partial");
+
+    let _ = stream.finalize();
+}
+
+/// P4: the online VAD stream detects the same speech region as the batch Vad.
+#[test]
+fn vad_stream_online_matches_batch_segments() {
+    let sr = 16000u32;
+    let mut pcm = vec![0i16; sr as usize / 2];
+    pcm.extend(sine_pcm(sr, 1.0, 440.0, 0.5));
+    pcm.extend(vec![0i16; sr as usize / 2]);
+
+    let frame = AudioFrame::from_i16(&pcm, sr);
+    let batch = Vad::new(VadConfig::default()).detect(&frame);
+    assert!(!batch.is_empty());
+
+    let mut online = VadStream::new(VadConfig::default());
+    let mut events = Vec::new();
+    for chunk in pcm.chunks(1024) {
+        events.extend(online.feed(chunk, sr));
+    }
+    let closed: Vec<_> = events
+        .iter()
+        .filter(|e| e.end_sample >= 0)
+        .copied()
+        .collect();
+    assert!(
+        !closed.is_empty(),
+        "online VAD must report a speech event: {events:?}"
+    );
+    // The online span must overlap the batch-detected speech region.
+    let first = closed[0];
+    let batch_start = batch[0].start_sample as i64;
+    let batch_end = batch.last().unwrap().end_sample as i64;
+    assert!(
+        first.start_sample < batch_end && first.end_sample > batch_start,
+        "online span [{}, {}] must overlap batch [{batch_start}, {batch_end}]",
+        first.start_sample,
+        first.end_sample
+    );
+}

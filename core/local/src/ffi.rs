@@ -9,11 +9,11 @@ use std::ffi::{c_char, c_float, c_int, CStr};
 use std::ptr;
 
 use crate::asr::{
-    backend_status, AsrConfig, AsrEngine, AsrModel, BackendKind, DemoAsrModel, Utterance,
-    WhisperCppModel,
+    backend_status, AsrConfig, AsrEngine, AsrModel, BackendKind, DemoAsrModel, StreamConfig,
+    Utterance, WhisperCppModel, WhisperStream,
 };
 use crate::audio::AudioFrame;
-use crate::vad::{Vad, VadConfig};
+use crate::vad::{Vad, VadConfig, VadStream};
 
 /// Opaque VAD engine handle.
 #[repr(C)]
@@ -137,6 +137,62 @@ pub extern "C" fn kylin_vad_detect(
         }
     }
     segs.len() as c_int
+}
+
+/// Opaque online-VAD handle (frame-level speech start/end events).
+#[repr(C)]
+pub struct KylinVadStreamHandle {
+    vad: VadStream,
+}
+
+#[no_mangle]
+pub extern "C" fn kylin_vad_stream_create(config_json: *const c_char) -> *mut KylinVadStreamHandle {
+    let thr = parse_energy(opt_str(config_json).as_deref());
+    let vad = VadStream::new(VadConfig {
+        energy_threshold: thr,
+        ..Default::default()
+    });
+    Box::into_raw(Box::new(KylinVadStreamHandle { vad }))
+}
+
+#[no_mangle]
+pub extern "C" fn kylin_vad_stream_destroy(h: *mut KylinVadStreamHandle) {
+    if !h.is_null() {
+        unsafe { drop(Box::from_raw(h)) };
+    }
+}
+
+/// Feed a PCM chunk to the online VAD. Emits speech start/end events as
+/// `(start_sample, end_sample)` pairs; an in-progress segment is reported with
+/// `end_sample == -1`. Returns the number of events written (capped by
+/// `max_events`), or -2 on invalid arguments.
+#[no_mangle]
+pub extern "C" fn kylin_vad_stream_feed(
+    h: *mut KylinVadStreamHandle,
+    pcm: *const i16,
+    num_samples: c_int,
+    sample_rate: c_int,
+    out_starts: *mut i64,
+    out_ends: *mut i64,
+    max_events: c_int,
+) -> c_int {
+    if h.is_null() || pcm.is_null() || num_samples < 0 || sample_rate <= 0 || max_events < 0 {
+        return -2;
+    }
+    let vad = unsafe { &mut (*h).vad };
+    let slice = unsafe { std::slice::from_raw_parts(pcm, num_samples as usize) };
+    let events = vad.feed(slice, sample_rate as u32);
+    let max = max_events as usize;
+    let n = events.len().min(max);
+    if !out_starts.is_null() && !out_ends.is_null() {
+        for (i, e) in events.iter().take(n).enumerate() {
+            unsafe {
+                *out_starts.add(i) = e.start_sample;
+                *out_ends.add(i) = e.end_sample;
+            }
+        }
+    }
+    n as c_int
 }
 
 /// Minimal JSON extraction helpers for the optional ASR config fields.
@@ -415,6 +471,144 @@ pub extern "C" fn kylin_asr_recognize_v2(
     n as c_int
 }
 
+// ----------------------------- Streaming ASR ------------------------------
+
+/// Opaque incremental recognizer handle (P4: true streaming).
+#[repr(C)]
+pub struct KylinStreamHandle {
+    stream: WhisperStream,
+}
+
+fn stream_config(cfg: Option<&str>) -> StreamConfig {
+    let language = cfg.and_then(|c| json_str_field(c, "language"));
+    let n_threads = cfg
+        .and_then(|c| json_u32_field(c, "n_threads"))
+        .unwrap_or(4);
+    let hop_ms = cfg.and_then(|c| json_u32_field(c, "hop_ms")).unwrap_or(480);
+    StreamConfig {
+        language,
+        n_threads,
+        hop_ms,
+    }
+}
+
+/// Create an incremental recognizer. `model_path` NULL/empty selects the
+/// deterministic Demo stream (no weights); otherwise loads a whisper.cpp ggml
+/// model. `config_json` supports {"language","n_threads","hop_ms"}.
+#[no_mangle]
+pub extern "C" fn kylin_asr_stream_create(
+    model_path: *const c_char,
+    config_json: *const c_char,
+) -> *mut KylinStreamHandle {
+    let path = opt_str(model_path).unwrap_or_default();
+    let config = stream_config(opt_str(config_json).as_deref());
+    match WhisperStream::new(&path, config) {
+        Ok(stream) => Box::into_raw(Box::new(KylinStreamHandle { stream })),
+        Err(e) => {
+            eprintln!("kylin_asr_stream_create: failed to load whisper model '{}': {}", path, e);
+            ptr::null_mut()
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kylin_asr_stream_destroy(h: *mut KylinStreamHandle) {
+    if !h.is_null() {
+        unsafe { drop(Box::from_raw(h)) };
+    }
+}
+
+/// Feed a PCM chunk. Writes the current partial transcript into `out_text`
+/// (refreshed when `hop_ms` of new audio has accumulated). Returns 0 on
+/// success, -2 on invalid arguments.
+#[no_mangle]
+pub extern "C" fn kylin_asr_stream_feed(
+    h: *mut KylinStreamHandle,
+    pcm: *const i16,
+    num_samples: c_int,
+    sample_rate: c_int,
+    out_text: *mut c_char,
+    text_capacity: c_int,
+) -> c_int {
+    if h.is_null() || pcm.is_null() || num_samples < 0 || sample_rate <= 0 {
+        return -2;
+    }
+    let stream = unsafe { &mut (*h).stream };
+    let slice = unsafe { std::slice::from_raw_parts(pcm, num_samples as usize) };
+    let (text, _conf) = stream.feed(slice, sample_rate as u32);
+    unsafe { write_cstr(out_text, text_capacity, &text) }
+}
+
+/// Force a partial refresh without feeding audio. Writes the current partial
+/// transcript into `out_text`. Returns 0 on success, -2 on invalid arguments.
+#[no_mangle]
+pub extern "C" fn kylin_asr_stream_partial(
+    h: *mut KylinStreamHandle,
+    out_text: *mut c_char,
+    text_capacity: c_int,
+) -> c_int {
+    if h.is_null() {
+        return -2;
+    }
+    let stream = unsafe { &mut (*h).stream };
+    let (text, _conf) = stream.partial();
+    unsafe { write_cstr(out_text, text_capacity, &text) }
+}
+
+/// Finalize the stream: returns the final segments (RecXia `AsrSegment`
+/// shape) and resets the stream for reuse. Same contract as
+/// `kylin_asr_recognize_v2`: returns the number of segments written (>= 0),
+/// -1 if the language was truncated, -2 on invalid arguments.
+#[no_mangle]
+pub extern "C" fn kylin_asr_stream_finalize(
+    h: *mut KylinStreamHandle,
+    out_language: *mut c_char,
+    language_capacity: c_int,
+    out_duration_ms: *mut i64,
+    segments: *mut KylinSegment,
+    max_segments: c_int,
+) -> c_int {
+    if h.is_null() || max_segments < 0 {
+        return -2;
+    }
+    let stream = unsafe { &mut (*h).stream };
+    let result = stream.finalize();
+
+    if !out_language.is_null() {
+        let code = unsafe { write_cstr(out_language, language_capacity, &result.language) };
+        if code != 0 {
+            return code;
+        }
+    }
+    if !out_duration_ms.is_null() {
+        unsafe { *out_duration_ms = result.duration_ms as i64 };
+    }
+
+    let max = max_segments as usize;
+    let n = result.segments.len().min(max);
+    if !segments.is_null() {
+        for (i, seg) in result.segments.iter().take(n).enumerate() {
+            let out = unsafe { &mut *segments.add(i) };
+            let mut nbytes = seg.text.len().min(KYLIN_SEGMENT_TEXT_CAP - 1);
+            while nbytes > 0 && !seg.text.is_char_boundary(nbytes) {
+                nbytes -= 1;
+            }
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    seg.text.as_ptr(),
+                    out.text.as_mut_ptr() as *mut u8,
+                    nbytes,
+                );
+                *out.text.as_mut_ptr().add(nbytes) = 0;
+            }
+            out.start_ms = seg.start_ms as i64;
+            out.end_ms = seg.end_ms as i64;
+            out.confidence = seg.confidence;
+        }
+    }
+    n as c_int
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,6 +779,135 @@ mod tests {
             -1,
         );
         assert_eq!(bad, -2);
+        unsafe { drop(Box::from_raw(h)) };
+    }
+
+    // ----------------------------- P4 streaming --------------------------
+
+    /// P4: the online VAD stream emits speech start/end events through the C
+    /// ABI when fed silence + tone + silence.
+    #[test]
+    fn vad_stream_feed_emits_speech_events() {
+        let h = kylin_vad_stream_create(ptr::null());
+        assert!(!h.is_null());
+        let sr = 16000u32;
+        let mut pcm = vec![0i16; sr as usize / 2];
+        pcm.extend(tone_pcm(sr, 1.0, 440.0, 0.5));
+        pcm.extend(vec![0i16; sr as usize / 2]);
+        let max = 32usize;
+        let mut starts = vec![0i64; max];
+        let mut ends = vec![0i64; max];
+        let mut total = 0;
+        for chunk in pcm.chunks(1024) {
+            let n = kylin_vad_stream_feed(
+                h,
+                chunk.as_ptr(),
+                chunk.len() as c_int,
+                sr as c_int,
+                starts.as_mut_ptr(),
+                ends.as_mut_ptr(),
+                max as c_int,
+            );
+            assert!(n >= 0, "feed returned error {n}");
+            total += n;
+        }
+        assert!(total > 0, "expected at least one VAD stream event");
+        assert!(
+            starts.iter().take(total as usize).any(|&s| s >= 0),
+            "expected a non-negative speech start"
+        );
+        unsafe { drop(Box::from_raw(h)) };
+    }
+
+    /// P4: a Demo stream (no model) returns partial transcripts after the hop
+    /// and a final segment list on finalize, matching the batch path.
+    #[test]
+    fn stream_demo_partials_and_finalize() {
+        let h = kylin_asr_stream_create(ptr::null(), ptr::null());
+        assert!(!h.is_null());
+        let sr = 16000u32;
+        let pcm = tone_pcm(sr, 1.0, 440.0, 0.5);
+
+        // Feed the whole buffer (>= default 480ms hop) -> partial should fire.
+        let mut partial_buf = [0i8; 512];
+        let rc = kylin_asr_stream_feed(
+            h,
+            pcm.as_ptr(),
+            pcm.len() as c_int,
+            sr as c_int,
+            partial_buf.as_mut_ptr(),
+            partial_buf.len() as c_int,
+        );
+        assert_eq!(rc, 0, "stream_feed returned {rc}");
+        let partial = unsafe { CStr::from_ptr(partial_buf.as_ptr()) }
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(
+            partial.starts_with("kylin-asr-demo-stream://tokens/"),
+            "unexpected partial: {partial:?}"
+        );
+
+        // Finalize -> one segment with text, language and duration.
+        let mut lang = [0i8; 16];
+        let mut dur: i64 = 0;
+        let mut segs = [KylinSegment {
+            text: [0; KYLIN_SEGMENT_TEXT_CAP],
+            start_ms: 0,
+            end_ms: 0,
+            confidence: 0.0,
+        }; 8];
+        let n = kylin_asr_stream_finalize(
+            h,
+            lang.as_mut_ptr(),
+            lang.len() as c_int,
+            &mut dur,
+            segs.as_mut_ptr(),
+            segs.len() as c_int,
+        );
+        assert!(n > 0, "finalize returned no segments: {n}");
+        assert!(dur > 0);
+        let lang_str = unsafe { CStr::from_ptr(lang.as_ptr()) }.to_str().unwrap();
+        assert!(!lang_str.is_empty());
+        for i in 0..n as usize {
+            let text = unsafe { CStr::from_ptr(segs[i].text.as_ptr()) }
+                .to_str()
+                .unwrap()
+                .to_string();
+            assert!(!text.is_empty());
+            assert!(segs[i].end_ms >= segs[i].start_ms);
+        }
+        unsafe { drop(Box::from_raw(h)) };
+    }
+
+    /// P4: streaming FFI symbols reject invalid arguments (-2), never crash.
+    #[test]
+    fn stream_symbols_reject_bad_args() {
+        let mut buf = [0i8; 64];
+        assert_eq!(
+            kylin_asr_stream_feed(ptr::null_mut(), ptr::null(), 0, 16000, buf.as_mut_ptr(), 64),
+            -2
+        );
+        assert_eq!(kylin_asr_stream_partial(ptr::null_mut(), buf.as_mut_ptr(), 64), -2);
+        let mut lang = [0i8; 16];
+        let mut dur: i64 = 0;
+        assert_eq!(
+            kylin_asr_stream_finalize(
+                ptr::null_mut(),
+                lang.as_mut_ptr(),
+                lang.len() as c_int,
+                &mut dur,
+                ptr::null_mut(),
+                0
+            ),
+            -2
+        );
+        let h = kylin_vad_stream_create(ptr::null());
+        assert!(!h.is_null());
+        assert_eq!(
+            kylin_vad_stream_feed(h, ptr::null(), 0, 16000, ptr::null_mut(), ptr::null_mut(), 0),
+            -2
+        );
         unsafe { drop(Box::from_raw(h)) };
     }
 }

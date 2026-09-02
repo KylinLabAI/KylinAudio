@@ -14,8 +14,10 @@ from .kylin_asr import (
     Asr,
     AsrResult,
     AsrSegment,
+    AsrStream,
     CloudAsrProvider,
     Vad,
+    VadStream,
     WhisperASR,
     parse_wav_bytes,
     probe,
@@ -26,7 +28,9 @@ from .kylin_asr import (
 
 __all__ = [
     "Vad",
+    "VadStream",
     "Asr",
+    "AsrStream",
     "AsrResult",
     "AsrSegment",
     "WhisperASR",

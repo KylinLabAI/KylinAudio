@@ -10,6 +10,8 @@ extern "C" {
 /* Opaque handles */
 typedef struct KylinVadHandle KylinVadHandle;
 typedef struct KylinAsrHandle KylinAsrHandle;
+typedef struct KylinVadStreamHandle KylinVadStreamHandle;
+typedef struct KylinStreamHandle KylinStreamHandle;
 
 /* Backend kinds (RecXia AsrConfig.preferred chain) */
 enum {
@@ -90,6 +92,63 @@ int kylin_asr_recognize_v2(KylinAsrHandle* h,
                            char* out_language, int language_capacity,
                            long long* out_duration_ms,
                            KylinSegment* segments, int max_segments);
+
+/* -------------------- Streaming ASR (P4: true streaming) -------------------- */
+
+/* Online VAD — frame-level state machine emitting speech start/end events.
+ * Sample offsets are stream-global, starting at 0; an in-progress segment is
+ * reported with end_sample == -1. */
+
+/** Create an online VAD stream. `config_json` may be NULL; supports
+ *  {"energy_threshold": <float>}. */
+KylinVadStreamHandle* kylin_vad_stream_create(const char* config_json);
+
+/** Destroy an online VAD stream. */
+void kylin_vad_stream_destroy(KylinVadStreamHandle* h);
+
+/** Feed a PCM chunk. Writes up to `max_events` (start,end) sample pairs into
+ *  `out_starts`/`out_ends`; an open (still-speaking) segment is written with
+ *  end_sample == -1. Returns the number of events (capped by `max_events`),
+ *  -2 on invalid arguments. */
+int kylin_vad_stream_feed(KylinVadStreamHandle* h,
+                          const int16_t* pcm, int num_samples, int sample_rate,
+                          long long* out_starts, long long* out_ends, int max_events);
+
+/* Incremental recognizer — feed PCM chunks, read partials, then finalize.
+ * Each partial re-runs whisper.cpp on everything heard so far (fixed hop,
+ * default 480ms); finalize returns the final segments. NULL/empty model_path
+ * selects the deterministic Demo stream (no weights). */
+
+/** Create an incremental recognizer. `model_path` NULL/empty -> Demo stream;
+ *  otherwise loads a whisper.cpp ggml model. `config_json` may be NULL;
+ *  supports {"language","n_threads","hop_ms"}. Returns NULL if the model
+ *  cannot be loaded. */
+KylinStreamHandle* kylin_asr_stream_create(const char* model_path, const char* config_json);
+
+/** Destroy an incremental recognizer. */
+void kylin_asr_stream_destroy(KylinStreamHandle* h);
+
+/** Feed a PCM chunk. Writes the current partial transcript into `out_text`
+ *  (refreshed when `hop_ms` of new audio has accumulated). Returns 0 on
+ *  success, -2 on invalid arguments. */
+int kylin_asr_stream_feed(KylinStreamHandle* h,
+                          const int16_t* pcm, int num_samples, int sample_rate,
+                          char* out_text, int text_capacity);
+
+/** Force a partial refresh without feeding audio. Writes the current partial
+ *  transcript into `out_text`. Returns 0 on success, -2 on invalid arguments. */
+int kylin_asr_stream_partial(KylinStreamHandle* h,
+                             char* out_text, int text_capacity);
+
+/** Finalize the stream: returns the final segments (RecXia `AsrSegment`
+ *  shape) and resets the stream for reuse. Same contract as
+ *  `kylin_asr_recognize_v2`: fills `out_language`, `out_duration_ms` and up to
+ *  `max_segments` KylinSegment entries. Returns the number of segments written
+ *  (0..max_segments); -1 truncated language, -2 invalid argument. */
+int kylin_asr_stream_finalize(KylinStreamHandle* h,
+                              char* out_language, int language_capacity,
+                              long long* out_duration_ms,
+                              KylinSegment* segments, int max_segments);
 
 #ifdef __cplusplus
 }
