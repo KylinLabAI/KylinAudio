@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# package_apple.sh — build Apple slices and assemble dist/apple/KylinASR.xcframework (GC-P3).
+#
+# Artifacts:
+#   dist/apple/macos/libkylin_asr.dylib      universal (arm64 + x86_64) — for FFI/dlopen
+#   dist/apple/macos/libkylin_asr.a          universal static — xcframework macOS slice
+#   dist/apple/ios-device/libkylin_asr.a     aarch64-apple-ios (static; iOS links static)
+#   dist/apple/ios-simulator/libkylin_asr.a  aarch64-apple-ios-sim (static)
+#   dist/apple/KylinASR.xcframework          assembled via xcodebuild -create-xcframework
+#
+# iOS slices are skipped gracefully (with instructions) when the toolchain or
+# SDK is missing — a macOS-only xcframework is still produced as proof.
+# Usage:
+#   ./scripts/package_apple.sh                # macOS + iOS (best effort)
+#   ./scripts/package_apple.sh --macos-only   # macOS slices only (CI job)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+CRATE="kylin-asr-core"                       # workspace member (core/local)
+OUT="dist/apple"
+MACOS_TARGETS="aarch64-apple-darwin x86_64-apple-darwin"
+IOS_DEVICE_TARGET="aarch64-apple-ios"
+IOS_SIM_TARGET="aarch64-apple-ios-sim"
+HEADER="core/local/include/kylin_asr.h"
+MACOS_ONLY=0
+[ "${1:-}" = "--macos-only" ] && MACOS_ONLY=1
+
+log() { echo "==> $*"; }
+
+require_rustup_target() {
+  local triple="$1"
+  if rustup target list --installed 2>/dev/null | grep -qx "$triple"; then
+    return 0
+  fi
+  if command -v rustup >/dev/null 2>&1; then
+    log "Installing missing rust target: $triple"
+    rustup target add "$triple"
+  else
+    echo "error: rust target '$triple' missing and rustup not on PATH." >&2
+    return 1
+  fi
+}
+
+build_target() {
+  local triple="$1"
+  # Align deployment targets across rustc and CMake. The aarch64-apple-ios
+  # triple defaults to min iOS 10.0, while modern SDKs emit objects that call
+  # version-gated symbols (___chkstk_darwin, added in iOS 12) — the link then
+  # fails with "symbol(s) not found". rustc honors IPHONEOS_DEPLOYMENT_TARGET;
+  # whisper-rs-sys forwards CMAKE_* env vars into its CMake invocation.
+  case "$triple" in
+    *ios*)
+      export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-13.0}"
+      export CMAKE_OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET:-13.0}"
+      ;;
+    *darwin*)
+      export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
+      export CMAKE_OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET:-11.0}"
+      ;;
+  esac
+  log "cargo build --release --target $triple"
+  cargo build --release --target "$triple" -p "$CRATE"
+}
+
+# --- macOS slices (always built; this is the part CI exercises) -----------
+build_macos() {
+  local t
+  for t in $MACOS_TARGETS; do
+    require_rustup_target "$t"
+    build_target "$t"
+  done
+
+  mkdir -p "$OUT/macos" "$OUT/include"
+  cp -f "$HEADER" "$OUT/include/"
+
+  # Universal dynamic library (dlopen consumers: Python wrapper, bench hosts).
+  lipo -create \
+    "target/aarch64-apple-darwin/release/libkylin_asr.dylib" \
+    "target/x86_64-apple-darwin/release/libkylin_asr.dylib" \
+    -output "$OUT/macos/libkylin_asr.dylib"
+
+  # Universal static library (xcframework macOS slice; iOS links static only).
+  lipo -create \
+    "target/aarch64-apple-darwin/release/libkylin_asr.a" \
+    "target/x86_64-apple-darwin/release/libkylin_asr.a" \
+    -output "$OUT/macos/libkylin_asr.a"
+
+  log "universal macOS dylib: lipo -info"
+  lipo -info "$OUT/macos/libkylin_asr.dylib"
+  lipo -info "$OUT/macos/libkylin_asr.a"
+}
+
+# --- iOS slices (best effort) ----------------------------------------------
+ios_available() {
+  if ! command -v xcrun >/dev/null 2>&1; then
+    echo "skip iOS: xcrun not available (Xcode command line tools missing)"
+    return 1
+  fi
+  if ! xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
+    echo "skip iOS: iPhoneOS SDK not found. Install Xcode and run:"
+    echo "  xcodebuild -runFirstLaunch   # then: xcodebuild -downloadPlatform iOS"
+    return 1
+  fi
+  return 0
+}
+
+build_ios() {
+  if ! require_rustup_target "$IOS_DEVICE_TARGET" \
+     || ! require_rustup_target "$IOS_SIM_TARGET"; then
+    echo "skip iOS: could not install rust targets. Run:"
+    echo "  rustup target add $IOS_DEVICE_TARGET $IOS_SIM_TARGET"
+    return 1
+  fi
+  # Explicit per-slice failure handling: a failed device build must not leave
+  # a stale .a for xcframework assembly (set -e is suppressed by `|| true`).
+  if ! build_target "$IOS_DEVICE_TARGET"; then
+    echo "skip iOS device slice: build failed (see log above)"
+    return 1
+  fi
+  if ! build_target "$IOS_SIM_TARGET"; then
+    echo "skip iOS simulator slice: build failed (see log above)"
+    return 1
+  fi
+
+  mkdir -p "$OUT/ios-device" "$OUT/ios-simulator"
+  # iOS apps link static libraries — use the staticlib artifact.
+  cp -f "target/$IOS_DEVICE_TARGET/release/libkylin_asr.a" "$OUT/ios-device/"
+  cp -f "target/$IOS_SIM_TARGET/release/libkylin_asr.a" "$OUT/ios-simulator/"
+  file "$OUT/ios-device/libkylin_asr.a" "$OUT/ios-simulator/libkylin_asr.a"
+  return 0
+}
+
+# --- xcframework assembly ---------------------------------------------------
+create_xcframework() {
+  log "xcodebuild -create-xcframework -> $OUT/KylinASR.xcframework"
+  rm -rf "$OUT/KylinASR.xcframework"          # idempotent: xcodebuild fails on existing output
+  local args=(-library "$OUT/macos/libkylin_asr.a" -headers "$OUT/include")
+  if [ -f "$OUT/ios-device/libkylin_asr.a" ]; then
+    args+=(-library "$OUT/ios-device/libkylin_asr.a" -headers "$OUT/include")
+  fi
+  if [ -f "$OUT/ios-simulator/libkylin_asr.a" ]; then
+    args+=(-library "$OUT/ios-simulator/libkylin_asr.a" -headers "$OUT/include")
+  fi
+  xcodebuild -create-xcframework "${args[@]}" -output "$OUT/KylinASR.xcframework"
+}
+
+main() {
+  build_macos
+
+  if [ "$MACOS_ONLY" -eq 1 ]; then
+    log "--macos-only: skipping iOS slices"
+  else
+    # Best-effort iOS; failures degrade to a macOS-only xcframework.
+    build_ios || true
+  fi
+
+  create_xcframework
+
+  log "dist/apple contents:"
+  ls -la "$OUT" "$OUT"/KylinASR.xcframework
+  log "OK: $OUT/KylinASR.xcframework"
+}
+
+main "$@"

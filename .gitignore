@@ -36,6 +36,8 @@ build/
 dist/packages/
 dist/build/
 dist/out/
+dist/android/
+dist/apple/
 
 # Docs symlink (machine-specific absolute path)
 docs/engineering
