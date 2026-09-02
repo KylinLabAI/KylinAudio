@@ -36,6 +36,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -77,6 +78,11 @@ _INFER_LOCK = threading.Lock()
 
 # Reject multi-hundred-MB uploads up front (413) to bound memory/disk usage.
 _MAX_UPLOAD_BYTES = int(os.environ.get("KYLIN_ASR_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024)))
+
+# Language-hint allowlist (the documented /inference contract). Bounding the
+# input also bounds the per-language engine cache — an unvalidated string would
+# let any request trigger a full model load (RAM/VRAM exhaustion with large-v3).
+_ALLOWED_LANGS = ("zh", "en", "auto")
 
 app = FastAPI(title="KylinASR inference server", version="0.1.0")
 
@@ -121,7 +127,7 @@ def get_engine(language: Optional[str] = None) -> WhisperASR:
 @app.get("/health")
 def health() -> dict:
     """Readiness probe — 200 once the server can serve requests."""
-    return {"status": "ok"}
+    return {"status": "ok", "model": _MODEL_PATH or "demo"}
 
 
 @app.post("/inference")
@@ -150,6 +156,12 @@ def inference(
 
     suffix = Path(file.filename or "audio.wav").suffix.lower() or ".wav"
     lang = (language or "").strip() or _DEFAULT_LANG
+    if lang not in _ALLOWED_LANGS:
+        return JSONResponse(
+            {"error": "Unsupported language '%s' (expected one of: %s)"
+                      % (lang, ", ".join(_ALLOWED_LANGS))},
+            status_code=400,
+        )
 
     try:
         engine = get_engine(lang)
@@ -205,7 +217,8 @@ def _normalize(raw_path: Path, out_path: Path, upload_bytes: bytes) -> None:
         return
     try:
         sample_rate, _pcm = parse_wav_bytes(upload_bytes)
-    except ValueError as e:
+    except (ValueError, struct.error) as e:
+        # struct.error: truncated/odd-size data chunk (still a malformed upload).
         raise _UnsupportedFormat(
             "ffmpeg is required to decode non-WAV uploads (not found on PATH)"
         ) from e
