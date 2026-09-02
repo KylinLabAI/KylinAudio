@@ -1,0 +1,1 @@
+Speech recognition turns audio into text. The model runs fully offline on device. Every word stays private.
