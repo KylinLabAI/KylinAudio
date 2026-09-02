@@ -95,6 +95,33 @@ jobs:
         run: python3 test/run_test.py benchmark --out "$RUNNER_TEMP/kylin_bench.json"
 
   # ------------------------------------------------------------------
+  # GC-P1 — native system backends compile gate.
+  # Swift is compile-checked AND unit-tested (fake-recognizer seam) on the
+  # macOS runner. The other system backends (Android/HarmonyOS/Windows) are
+  # NOT compile-checked here: a one-file kotlinc check needs the Android SDK
+  # jar (SpeechRecognizer/RecognizerIntent are android.*, not JVM), a ets
+  # check needs DevEco/@kit.CoreSpeechKit typings, and a C# check needs the
+  # WinRT projections (.NET + Windows SDK) — all too heavy for this tag-only
+  # CI; see core/native/README.md.
+  # ------------------------------------------------------------------
+  swift-native:
+    name: Swift system backend (typecheck + selftest)
+    runs-on: macos-latest
+    if: startsWith(github.ref, 'refs/tags/test-')
+    steps:
+      - uses: actions/checkout@v4
+      - name: Typecheck backend
+        run: xcrun swiftc -typecheck core/native/ios_macos/SpeechKitBackend.swift
+      - name: Unit selftest (fake recognizer seam)
+        run: |
+          out="$RUNNER_TEMP/kylin_swift_selftest"
+          xcrun swiftc -DSELFTEST \
+            core/native/ios_macos/SpeechKitBackend.swift \
+            core/native/ios_macos/SpeechKitBackendTests.swift \
+            -o "$out"
+          "$out"
+
+  # ------------------------------------------------------------------
   # E2E core gate — the production quality gate from ta_solution.md §8.
   # ------------------------------------------------------------------
   e2e-core:

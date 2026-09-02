@@ -38,11 +38,18 @@ adapter):
 - The **local whisper.cpp backend stays the SDK's offline fallback**; `system` is
   `preferred` in RecXia's privacy-first chain. Both are interchangeable behind the
   same `AsrBackend` seam (P2).
-- These files are **scaffolds**: real platform SDK calls (SpeechRecognizer perms,
-  partial-result events, on-device language availability) require the target
-  toolchain (Xcode / Android SDK / DevEco / .NET) and were **not compiled or
-  exercised on this (macOS) host**. They document the surface; platform engineers
-  fill the SDK-specific calls when their runner/CI lands.
+- Availability is **per-platform-native**: the Rust core cannot reach the OS
+  speech services, so `kylin_asr_probe(SYSTEM)` reports `Unavailable` by design.
+  Real availability is asked at the platform layer (Dart `asr/system`
+  MethodChannel → the backends below).
+- Implementations (GC-P1): the files below contain **real** platform calls.
+  Platform caveats: iOS/macOS is file-based (`SFSpeechURLRecognitionRequest`
+  over a temp 16 kHz mono WAV) and compile-checked on macOS; Android/Windows
+  recognizers are **mic-only** (they cannot accept PCM — the buffer is used as
+  a duration/validity hint); HarmonyOS follows the public CoreSpeechKit docs.
+  Android / HarmonyOS / Windows still require their target toolchain
+  (Android SDK / DevEco / .NET + Windows SDK) to compile and were **not
+  exercised on this (macOS) host**.
 
 ## Per-platform files
 
