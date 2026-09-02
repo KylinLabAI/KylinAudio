@@ -12,6 +12,7 @@ Also hosts the high-level, consumer-facing surface:
 """
 import abc
 import ctypes
+import ctypes.util
 import json
 import logging
 import os
@@ -56,6 +57,11 @@ def _find_library():
     for c in candidates:
         if c and os.path.exists(c):
             return c
+    # System dirs (e.g. /usr/local/lib) are invisible to os.path.exists — ask
+    # the dynamic linker (ldconfig cache) before giving up.
+    found = ctypes.util.find_library("kylin_asr")
+    if found:
+        return found
     raise RuntimeError(
         "Could not find %s. Build the SDK first: `cargo build --release` "
         "or run `scripts/package.sh`." % name

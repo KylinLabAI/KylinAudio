@@ -26,7 +26,7 @@ ARG BUILDER_BASE=rust:1.85
 # GPU=1 -> a CUDA devel base so nvcc is present (rust image has no CUDA toolkit).
 FROM ${BUILDER_BASE} AS builder
 ARG GPU
-RUN apt-get update && apt-get install -y --no-install-recommends cmake build-essential \
+RUN apt-get update && apt-get install -y --no-install-recommends cmake build-essential libclang-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY Cargo.toml ./
@@ -48,6 +48,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libstdc+
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=builder /out/libkylin_asr.so* /usr/local/lib/
+# Refresh the ldconfig cache — dlopen("libkylin_asr.so") in the Python wrapper
+# consults /etc/ld.so.cache, which predates the COPY above without this.
+RUN ldconfig
 COPY tools/server/requirements.txt /app/tools/server/requirements.txt
 RUN pip install --no-cache-dir -r /app/tools/server/requirements.txt
 COPY tools/server/ /app/tools/server/
