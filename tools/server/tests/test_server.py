@@ -48,7 +48,10 @@ def _tone_wav():
 def test_health(client):
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok"}
+    body = r.json()
+    assert body["status"] == "ok"
+    # Model status: which backend is being served (demo when no model set).
+    assert body["model"] == "demo"
 
 
 def test_inference_demo_verbose_json(client):
@@ -93,6 +96,34 @@ def test_inference_bad_audio_returns_415(client):
     )
     assert r.status_code == 415
     assert r.json()["error"]
+
+
+def test_inference_unsupported_language_returns_400(client):
+    # An unvalidated language string would grow the engine cache unboundedly
+    # (each distinct value triggers a full model load) — must be rejected.
+    r = client.post(
+        "/inference",
+        files={"file": ("tone.wav", _tone_wav(), "audio/wav")},
+        data={"language": "zz"},
+    )
+    assert r.status_code == 400
+    assert "unsupported language" in r.json()["error"].lower()
+
+
+def test_engine_failure_returns_503(client, monkeypatch):
+    # Engine construction failure (e.g. unloadable model) -> 503, not a crash.
+    def _boom(_language):
+        raise RuntimeError("simulated engine failure")
+
+    monkeypatch.setattr(asr_server, "_build_engine", _boom)
+    monkeypatch.setattr(asr_server, "_ENGINES", {})  # drop cached engines
+    r = client.post(
+        "/inference",
+        files={"file": ("tone.wav", _tone_wav(), "audio/wav")},
+        data={"language": "zh"},
+    )
+    assert r.status_code == 503
+    assert "unavailable" in r.json()["error"].lower()
 
 
 def test_per_language_engines_are_cached_separately():
