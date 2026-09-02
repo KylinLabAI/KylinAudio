@@ -5,8 +5,12 @@ every call delegates to the compiled `kylin_asr_*` / `kylin_vad_*` symbols.
 
 Also hosts the high-level, consumer-facing surface:
   * `WhisperASR` — XiangXia-compatible facade (`transcribe(audio: bytes) -> str`)
+  * `AsrEngine` + `WhisperCppEngine` / `FasterWhisperEngine` — injectable engine
+    implementations (D3: 收口接口而非收口实现; whisper.cpp is the default,
+    faster-whisper is an optional CUDA-capable drop-in)
   * `CloudAsrProvider` — opt-in HTTP cloud provider (RecXia `/inference` contract)
 """
+import abc
 import ctypes
 import json
 import logging
@@ -463,6 +467,141 @@ _GGML_VARIANT = {
 }
 
 
+# ----------------------------- Injectable engines (D3) --------------------
+
+class AsrEngine(metaclass=abc.ABCMeta):
+    """Engine implementation contract (decision D3).
+
+    The facade accepts any object implementing this interface, so the engine is
+    swappable (whisper.cpp default, faster-whisper optional) without touching
+    call sites — 收口接口而非收口实现.
+    """
+
+    @abc.abstractmethod
+    def transcribe(self, audio):
+        """Transcribe WAV bytes -> transcript string (XiangXia ASREngine contract)."""
+        raise NotImplementedError
+
+    def recognize(self, audio):
+        """Transcribe WAV bytes -> `AsrResult` (structured; used by the HTTP server)."""
+        return AsrResult(fullText=self.transcribe(audio), language="auto", durationMs=0)
+
+    def close(self):
+        """Release any long-lived engine resources. Optional; default no-op."""
+
+
+class WhisperCppEngine(AsrEngine):
+    """Default engine: whisper.cpp via the KylinASR C ABI (ctypes `Asr`).
+
+    ``model_path=None`` selects the deterministic Demo backend (no weights,
+    hermetic — used by tests and by a model-less HTTP server). ``language`` /
+    ``vad_filter`` mirror the `WhisperASR` facade semantics.
+    """
+
+    def __init__(self, model_path=None, language="zh", vad_filter=True, config_json=None):
+        self._model_path = model_path
+        self._language = language
+        self._vad_filter = bool(vad_filter)
+        self._config_json = config_json
+        self._asr = None
+
+    def _engine(self):
+        if self._asr is None:
+            cfg = self._config_json
+            if cfg is None and self._language and self._language != "auto":
+                cfg = '{"language": "%s"}' % self._language
+            self._asr = Asr(model_path=self._model_path, config_json=cfg)
+        return self._asr
+
+    def recognize(self, audio):
+        sample_rate, pcm = parse_wav_bytes(audio)
+        if not pcm:
+            return AsrResult(fullText="", language=self._language, durationMs=0)
+        return self._engine().recognize_v2(pcm, sample_rate)
+
+    def transcribe(self, audio):
+        sample_rate, pcm = parse_wav_bytes(audio)
+        if not pcm:
+            return ""
+        asr = self._engine()
+        if self._vad_filter:
+            return asr.recognize_v2(pcm, sample_rate).fullText
+        text, _conf = asr.recognize(pcm, sample_rate)
+        return text
+
+    def close(self):
+        self._asr = None
+
+
+class FasterWhisperEngine(AsrEngine):
+    """Optional CUDA-capable backend: faster-whisper (decision D3).
+
+    A drop-in for `WhisperCppEngine` on GPU production hosts (XiangXia RTX-class
+    machines) — same `AsrEngine` interface, so the facade, the HTTP server, and
+    `pipeline.py` call sites never change. Requires ``pip install faster-whisper``
+    (GPU: ``faster-whisper[cuda]``) plus numpy; both imports are lazy so the SDK
+    stays dependency-free when this engine is unused.
+    """
+
+    _VALID_SIZES = _WHISPER_VARIANTS
+
+    def __init__(self, model_size="base", device="auto", compute_type="float16", language="zh"):
+        if model_size not in self._VALID_SIZES:
+            model_size = "base"
+        self._model_size = model_size
+        self._device = device
+        self._compute_type = compute_type
+        self._language = language
+        self._model = None
+
+    def _ensure(self):
+        if self._model is not None:
+            return
+        try:
+            import numpy  # noqa: F401
+            from faster_whisper import WhisperModel
+        except ImportError as e:
+            raise RuntimeError(
+                "FasterWhisperEngine requires `pip install faster-whisper` "
+                "(GPU: `pip install faster-whisper[cuda]`); numpy is also required"
+            ) from e
+        self._model = WhisperModel(
+            self._model_size, device=self._device, compute_type=self._compute_type
+        )
+
+    def recognize(self, audio):
+        sample_rate, pcm = parse_wav_bytes(audio)
+        if not pcm:
+            return AsrResult(fullText="", language=self._language, durationMs=0)
+        self._ensure()
+        import numpy
+        samples = numpy.asarray(pcm, dtype=numpy.float32) / 32768.0
+        segments_iter, info = self._model.transcribe(
+            samples, language=(self._language or None), beam_size=5
+        )
+        segments = [
+            AsrSegment(
+                text=seg.text,
+                start_ms=int(round(seg.start * 1000)),
+                end_ms=int(round(seg.end * 1000)),
+                confidence=1.0,  # faster-whisper exposes no per-segment score here
+            )
+            for seg in segments_iter
+        ]
+        full_text = " ".join(s.text for s in segments)
+        language = getattr(info, "language", None) or self._language
+        duration_ms = int(round(getattr(info, "duration", 0.0) * 1000))
+        return AsrResult(
+            fullText=full_text, language=language, durationMs=duration_ms, segments=segments
+        )
+
+    def transcribe(self, audio):
+        return self.recognize(audio).fullText
+
+    def close(self):
+        self._model = None
+
+
 class WhisperASR:
     """High-level facade matching XiangXia's `WhisperASR(ASREngine)`.
 
@@ -481,6 +620,10 @@ class WhisperASR:
     convention ``<repo>/models/whisper/ggml-{model_size}.bin`` is used (download
     via ``scripts/fetch_model.sh``). Missing models raise ``FileNotFoundError``
     with a hint.
+
+    Engine injection (D3): pass an `AsrEngine` (e.g. `WhisperCppEngine` or
+    `FasterWhisperEngine`) to override the default whisper.cpp engine — the
+    facade then delegates to it and skips model-size/path resolution entirely.
     """
 
     def __init__(
@@ -490,6 +633,7 @@ class WhisperASR:
         vad_filter=True,
         model_path=None,
         config_json=None,
+        engine=None,
     ):
         self._model_size = model_size or os.environ.get("WHISPER_MODEL", "base")
         if self._model_size not in _WHISPER_VARIANTS:
@@ -504,8 +648,10 @@ class WhisperASR:
         self._vad_filter = bool(vad_filter)
         self._model_path = model_path
         self._config_json = config_json
-        # Lazily-created engine — the whisper model is loaded ONCE per facade
-        # instance (XiangXia `load()`-once semantics), not per `transcribe`.
+        # D3: injected engine implementation (wins over the defaults below).
+        self._engine = engine
+        # Lazily-created default engine — the whisper model is loaded ONCE per
+        # facade instance (XiangXia `load()`-once semantics), not per transcribe.
         self._asr = None
 
     @property
@@ -541,24 +687,41 @@ class WhisperASR:
         return None
 
     def _asr_engine(self):
-        """Lazily create and reuse the engine (model loaded once)."""
+        """Lazily create and reuse the engine (model loaded once).
+
+        An injected `engine` (D3) wins over the default whisper.cpp engine
+        built from ``model_size``/``model_path``/``language``.
+        """
+        if self._engine is not None:
+            return self._engine
         if self._asr is None:
-            self._asr = Asr(
+            self._asr = WhisperCppEngine(
                 model_path=self._resolve_model_path(),
+                language=self._language,
+                vad_filter=self._vad_filter,
                 config_json=self._config(),
             )
         return self._asr
 
     def transcribe(self, audio):
         """Transcribe WAV bytes -> transcript string (XiangXia contract)."""
-        sample_rate, pcm = parse_wav_bytes(audio)
-        if not pcm:
-            return ""
-        asr = self._asr_engine()
-        if self._vad_filter:
-            return asr.recognize_v2(pcm, sample_rate).fullText
-        text, _conf = asr.recognize(pcm, sample_rate)
-        return text
+        return self._asr_engine().transcribe(audio)
+
+    def recognize(self, audio):
+        """Transcribe WAV bytes -> `AsrResult` (structured; used by the HTTP server)."""
+        return self._asr_engine().recognize(audio)
+
+    def close(self):
+        """Release the underlying engine (model handle).
+
+        Only closes an engine that was actually created (an injected `engine` or a
+        lazily-built default) — it never builds a new engine just to release it.
+        """
+        eng = self._engine or self._asr
+        closer = getattr(eng, "close", None)
+        if closer:
+            closer()
+        self._asr = None
 
 
 # ------------------------------- Cloud provider ---------------------------

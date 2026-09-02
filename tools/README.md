@@ -11,6 +11,13 @@ runner 即可完成构建、测试与 E2E 验收。
 > **命名约定（重要）：** `build.py` 的 `APP_NAME`（产物前缀）为 `kylin_asr`，
 > 无空白单一 token。
 
+## GPU（CUDA）构建（D2）
+
+`--gpu` 为 Linux/Windows 专用选项，等价于
+`cargo build --release -p kylin-asr-core --features cuda`（启用 whisper.cpp CUDA
+后端）。macOS 主机不支持 CUDA，`--gpu` 会直接报错退出；默认（不带 `--gpu`）
+构建命令与 CI 完全一致，不受影响。
+
 ## 一致性约定（重要）
 
 `build.py` 中的构建命令**必须**与以下 workflow 中的构建步骤保持完全一致：
@@ -71,6 +78,9 @@ python tools/build.py --test --e2e
 # 自定义输出目录 / 跳过 SHA256 校验和
 python tools/build.py --all --out-dir dist
 python tools/build.py --no-checksums
+
+# GPU（CUDA）后端（D2）——仅 Linux/Windows，需 CUDA 工具链
+python tools/build.py --gpu
 ```
 
 ## 产物
