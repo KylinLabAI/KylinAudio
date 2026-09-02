@@ -27,6 +27,7 @@ Usage:
     python tools/build.py --test                        # build host target + unit tests
     python tools/build.py --e2e                         # build host target + E2E core
     python tools/build.py --all --out-dir dist          # custom output dir
+    python tools/build.py --gpu                          # whisper.cpp CUDA backend (Linux/Windows only)
 
 Requirements:
     - Python 3.8+ (stdlib only, no pip installs)
@@ -177,14 +178,20 @@ def check_toolchain() -> None:
 # =====================================================================
 # Build commands — MUST stay identical to ci.yml / release.yml.
 # =====================================================================
-def build_cmd(target: dict, version: str, out_dir: Path) -> Path:
+def build_cmd(target: dict, version: str, out_dir: Path, gpu: bool = False) -> Path:
     """cargo build --release, then stage pkg/lib + pkg/include and zip.
 
     Mirrors .github/workflows/release.yml / ci.yml exactly (release-shaped,
-    host-native since CROSS_COMPILABLE=False).
+    host-native since CROSS_COMPILABLE=False). With `gpu`, the whisper.cpp CUDA
+    backend is enabled (`--features cuda`) — a Linux/Windows-only variant.
     """
-    print(f"\n==> cargo build --release ({target['name']})")
-    subprocess.run(["cargo", "build", "--release"], cwd=REPO_ROOT, check=True)
+    label = f" ({target['name']})" + (" [CUDA]" if gpu else "")
+    print(f"\n==> cargo build --release{label}")
+    cmd = ["cargo", "build", "--release"]
+    if gpu:
+        # Virtual-workspace root: scope the feature to the core crate only.
+        cmd += ["-p", "kylin-asr-core", "--features", "cuda"]
+    subprocess.run(cmd, cwd=REPO_ROOT, check=True)
 
     pkg = out_dir / "pkg"
     lib_dir = pkg / "lib"
@@ -215,9 +222,9 @@ def build_cmd(target: dict, version: str, out_dir: Path) -> Path:
     return out_file
 
 
-def build_target(target: dict, version: str, out_dir: Path) -> Path:
+def build_target(target: dict, version: str, out_dir: Path, gpu: bool = False) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
-    return build_cmd(target, version, out_dir)
+    return build_cmd(target, version, out_dir, gpu=gpu)
 
 
 # =====================================================================
@@ -280,6 +287,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--arch", action="append", choices=["x64", "arm64"], help="filter by arch (repeatable)")
     p.add_argument("--version", help="version to inject (default: <APP>_VERSION env > kylin_asr.version > git describe > 'dev')")
     p.add_argument("--out-dir", help="output directory (default: <repo>/out)")
+    p.add_argument("--gpu", action="store_true",
+                   help="enable the whisper.cpp CUDA backend (Linux/Windows only; builds with --features cuda)")
     p.add_argument("--test", action="store_true", help="also run unit tests after building")
     p.add_argument("--integration", action="store_true", help="also run integration tests")
     p.add_argument("--e2e", action="store_true", help="stage native lib and run the Python E2E core suite")
@@ -304,14 +313,21 @@ def main() -> None:
         print_matrix()
         return
     check_toolchain()
+    if args.gpu and host_os() == "darwin":
+        sys.exit(
+            "error: --gpu (CUDA) is not supported on macOS — whisper-rs's CUDA "
+            "backend requires nvcc + a CUDA toolkit (Linux/Windows only)."
+        )
     targets = select_targets(args)
     version = resolve_version(args)
     out_dir = (REPO_ROOT / args.out_dir) if args.out_dir else (REPO_ROOT / "out")
 
     print(f"==> {APP_NAME_TITLE} local build (version: {version})")
     print(f"==> Targets: {', '.join(t['name'] for t in targets)}")
+    if args.gpu:
+        print("==> GPU: whisper.cpp CUDA backend enabled (--features cuda)")
 
-    built = [build_target(t, version, out_dir) for t in targets]
+    built = [build_target(t, version, out_dir, gpu=args.gpu) for t in targets]
 
     if not args.no_checksums:
         print("\n==> SHA256 checksums")

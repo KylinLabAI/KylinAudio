@@ -10,5 +10,12 @@ repository = "https://github.com/KylinLabAI/KylinASR"
 name = "kylin_asr"
 crate-type = ["lib", "cdylib", "staticlib"]
 
+[features]
+default = []
+# D2 (GPU): enable whisper.cpp's CUDA backend (whisper-rs-sys). Requires a CUDA
+# toolkit + nvcc; supported on Linux/Windows hosts only (not macOS). Build with
+# `cargo build --release --features cuda` or `tools/build.py --gpu`.
+cuda = ["whisper-rs/cuda"]
+
 [dependencies]
 whisper-rs = "0.16.0"

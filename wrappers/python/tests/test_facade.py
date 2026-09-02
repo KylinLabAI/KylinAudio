@@ -20,6 +20,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from kylin_asr import (  # noqa: E402
     AsrResult,
+    AsrSegment,
     CloudAsrProvider,
     WhisperASR,
     parse_wav_bytes,
@@ -132,6 +133,79 @@ def test_whisper_asr_vad_filter_off_still_transcribes():
     pcm = [0] * sr + sine_pcm(sr, 0.6, 440.0, 0.5) + [0] * (sr // 2)
     asr = WhisperASR(model_size="base", language="zh", vad_filter=False, model_path=MODEL)
     assert isinstance(asr.transcribe(build_wav_bytes(sr, pcm)), str)
+
+
+# ------------------------- D3: injectable engines -------------------------
+
+class _FakeEngine(kylin_asr.AsrEngine):
+    """Deterministic engine stub — no audio parsing, no native model."""
+
+    def __init__(self, text="fake transcript"):
+        self.text = text
+        self.closed = False
+        self.calls = 0
+
+    def transcribe(self, audio):
+        self.calls += 1
+        return self.text
+
+    def recognize(self, audio):
+        self.calls += 1
+        return AsrResult(
+            fullText=self.text,
+            language="zh",
+            durationMs=1000,
+            segments=[AsrSegment(text=self.text, start_ms=0, end_ms=1000, confidence=1.0)],
+        )
+
+    def close(self):
+        self.closed = True
+
+
+def test_whisper_asr_injected_engine_bypasses_model_resolution():
+    # D3: an injected engine wins — no model file is needed and no resolution runs.
+    fake = _FakeEngine("你好世界")
+    asr = WhisperASR(model_size="base", engine=fake)  # default base model absent
+    try:
+        assert asr.transcribe(b"not even a wav") == "你好世界"
+        res = asr.recognize(b"not even a wav")
+        assert res.fullText == "你好世界"
+        assert res.segments and res.segments[0].text == "你好世界"
+        assert fake.calls == 2
+    finally:
+        asr.close()
+    assert fake.closed is True
+
+
+def test_whisper_cpp_engine_demo_transcribe_and_recognize():
+    # model_path=None -> deterministic Demo backend (no weights, hermetic).
+    sr = 16000
+    wav = build_wav_bytes(sr, [0] * sr + sine_pcm(sr, 0.5, 440.0, 0.5) + [0] * (sr // 2))
+    engine = kylin_asr.WhisperCppEngine()
+    try:
+        text = engine.transcribe(wav)
+        assert text.startswith("kylin-asr-demo://tokens/")
+        res = engine.recognize(wav)
+        assert res.fullText.startswith("kylin-asr-demo://tokens/")
+        assert res.durationMs > 0
+        assert res.segments and res.segments[0].text
+        assert 0.0 <= res.segments[0].confidence <= 1.0
+    finally:
+        engine.close()
+
+
+def test_faster_whisper_engine_reports_missing_dependency():
+    try:
+        import faster_whisper  # noqa: F401
+    except ImportError:
+        engine = kylin_asr.FasterWhisperEngine()
+        try:
+            with pytest.raises(RuntimeError, match="faster-whisper"):
+                engine.transcribe(build_wav_bytes(16000, [0] * 160))
+        finally:
+            engine.close()
+        return
+    pytest.skip("faster-whisper installed; missing-dependency guard not exercisable")
 
 
 # ---------------------------- CloudAsrProvider ----------------------------
