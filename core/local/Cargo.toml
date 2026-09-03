@@ -2,7 +2,7 @@
 name = "kylin-asr-core"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license-file = "LICENSE"
 description = "KylinASR offline speech recognition core (VAD + ASR) — Rust lib + C-ABI cdylib/staticlib"
 repository = "https://github.com/KylinLabAI/KylinASR"
 

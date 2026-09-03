@@ -7,7 +7,7 @@ name = "kylin_asr"
 version = "0.1.0"
 description = "Python wrapper for the KylinASR offline speech-recognition SDK (ctypes over C-ABI)"
 requires-python = ">=3.8"
-license = { text = "MIT" }
+license = { file = "LICENSE" }
 
 [project.optional-dependencies]
 test = ["pytest"]
