@@ -13,10 +13,17 @@ Python/Go/Java/C++/TS). The "build" is `cargo build --release`, then the native
 artifacts + the C header are staged into a zip — identical to ci.yml /
 release.yml.
 
-Arch matrix (identical to the CI workflows):
-    macOS   -> x64 AND arm64 (two artifacts)
-    Windows -> x64 only
-    Linux   -> x64 only
+Arch matrix (a SUPERSET of the CI workflows — CI builds one OS per runner, while
+this script supports every platform a local host may be asked to build):
+    darwin-x64, darwin-arm64, ios-arm64, android-arm64, linux-x64, windows-x64,
+    ohos-arm64
+
+KylinASR is a native Rust SDK (CROSS_COMPILABLE=False): only the host OS builds
+locally. The extra rows (iOS/android/ohos/linux/windows) are a capability superset
+so the release/pre-release local-build workflow can select the per-host set via
+--os; targets whose toolchain/SDK is missing are SKIPPED with a warning (they need
+that OS's host or cross toolchain). macOS host -> --os darwin --os android --os
+linux; Windows host -> --os windows --os ohos.
 
 Usage:
     python tools/build.py --list                       # show the target matrix
@@ -59,14 +66,16 @@ AUTO_INSTALL_TOOLCHAIN = True
 CROSS_COMPILABLE = False             # native libs: host-OS build only by default
 VERSION_FILE = "kylin_asr.version"   # canonical version source (matches ci.yml)
 HEADER_SRC = "core/local/include/kylin_asr.h"
-NATIVE_GLOB = "target/release/*kylin_asr*"  # cdylib / staticlib / exe artifacts
 
 # Fixed matrix — MUST match ci.yml / release.yml artifact_suffix naming.
 TARGETS = [
-    {"name": "linux-x64",    "goos": "linux",   "goarch": "amd64", "ext": ""},
-    {"name": "darwin-x64",   "goos": "darwin",  "goarch": "amd64", "ext": ""},
-    {"name": "darwin-arm64", "goos": "darwin",  "goarch": "arm64", "ext": ""},
-    {"name": "windows-x64",  "goos": "windows", "goarch": "amd64", "ext": ".exe"},
+    {"name": "linux-x64",    "goos": "linux",   "goarch": "amd64", "ext": "",  "triple": "x86_64-unknown-linux-gnu"},
+    {"name": "darwin-x64",   "goos": "darwin",  "goarch": "amd64", "ext": "",  "triple": "x86_64-apple-darwin"},
+    {"name": "darwin-arm64", "goos": "darwin",  "goarch": "arm64", "ext": "",  "triple": "aarch64-apple-darwin"},
+    {"name": "ios-arm64",    "goos": "darwin",  "goarch": "arm64", "ext": "",  "triple": "aarch64-apple-ios"},       # mobile (needs rust target + iOS SDK)
+    {"name": "android-arm64","goos": "android", "goarch": "arm64", "ext": "",  "triple": "aarch64-linux-android"},    # mobile (needs rust target + NDK)
+    {"name": "windows-x64",  "goos": "windows", "goarch": "amd64", "ext": ".exe", "triple": "x86_64-pc-windows-msvc"},
+    {"name": "ohos-arm64",   "goos": "ohos",    "goarch": "arm64", "ext": "",  "triple": "aarch64-unknown-linux-ohos"}, # mobile (needs rust target + OpenHarmony SDK)
 ]
 
 # E2E contract (must match the CI e2e-core job).
@@ -104,26 +113,30 @@ def select_targets(args: argparse.Namespace) -> list[dict]:
             continue
         selected.append(t)
 
-    if not selected:
-        selected = list(TARGETS)
-
-    if not args.all:
+    user_filtered = bool(os_filter) or bool(arch_filter)
+    if not user_filtered and not args.all:
+        # Default (no --os/--arch/--all): host-native target(s) only. On macOS that is
+        # BOTH darwin arches AND ios-arm64 (ios shares goos=darwin). When the caller
+        # passes --os/--arch (or --all), honor that selection instead. This is how the
+        # release/pre-release local-build workflow realizes its per-host policy
+        # (e.g. macOS host -> darwin+android+linux; Windows host -> windows+ohos).
         host = host_target()
         selected = [t for t in selected if host.startswith(t["goos"] + "-")]
         if not selected:
             sys.exit(
                 f"error: no host-native target for this machine ({host}). "
-                f"Use --all to cross-compile (requires target install) or --os/--arch to filter."
+                f"Use --os/--arch to filter, or --all to select every target "
+                f"(non-host targets are skipped if their toolchain/SDK is missing)."
             )
+        return selected
 
-    if not CROSS_COMPILABLE:
-        for t in selected:
-            if t["goos"] != host_os():
-                sys.exit(
-                    f"error: {APP_NAME_TITLE} uses a native toolchain that cannot "
-                    f"cross-compile locally. '{t['name']}' needs a {t['goos']} host "
-                    f"(this machine is {host_os()}). Drop --all to build host targets only."
-                )
+    # Explicit --os/--arch (or --all): honor the selection. An explicit filter that
+    # matches nothing is an ERROR — do NOT silently fall back to the whole matrix.
+    if not selected:
+        sys.exit(
+            f"error: no target matches the given --os/--arch filter(s) "
+            f"(available OSes: {', '.join(sorted({t['goos'] for t in TARGETS}))})."
+        )
     return selected
 
 
@@ -176,6 +189,81 @@ def check_toolchain() -> None:
 
 
 # =====================================================================
+# Per-target prerequisite checks (RUNTIME — NOT generation time)
+# =====================================================================
+def _android_sdk_available() -> bool:
+    return bool(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+                or shutil.which("sdkmanager"))
+
+
+def _ohos_sdk_available() -> bool:
+    return bool(os.environ.get("OHOS_SDK_HOME") or os.environ.get("HOS_SDK_HOME")
+                or os.environ.get("OHOS_BASE_SDK_HOME"))
+
+
+def _rust_target_installed(triple: str) -> bool:
+    """True when the given Rust target triple is installed via rustup."""
+    try:
+        out = subprocess.run(["rustup", "target", "list", "--installed"],
+                             capture_output=True, text=True, check=True).stdout
+        return triple in out.split()
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        # rustup absent/unknown: fail open (don't block) — the build step will
+        # surface a real error if the target truly cannot be built.
+        return True
+
+
+def _host_rust_triple() -> str:
+    ho, ha = host_os(), host_arch()
+    if ho == "darwin":
+        return "aarch64-apple-darwin" if ha == "arm64" else "x86_64-apple-darwin"
+    if ho == "linux":
+        return "aarch64-unknown-linux-gnu" if ha == "arm64" else "x86_64-unknown-linux-gnu"
+    if ho == "windows":
+        return "aarch64-pc-windows-msvc" if ha == "arm64" else "x86_64-pc-windows-msvc"
+    return ""
+
+
+def target_prereqs(target: dict) -> str | None:
+    """Runtime per-target check: return a reason string if this host cannot build
+    `target`, else None.
+
+    Generation time (app-ci-workflow-creator) only records the toolchain FAMILY
+    (TOOLCHAIN / CROSS_COMPILABLE) from repo config — it does NOT detect installed
+    tools. Whether a target is actually buildable is decided HERE, per target, when
+    build.py runs. Missing tools => a warning and the target is skipped; if NO
+    target is buildable, main() errors out.
+    """
+    os_ = target["goos"]
+    # Cross-OS capability: non-Go tools build host-OS only; Go can cross-compile.
+    if not CROSS_COMPILABLE and os_ != host_os():
+        return (f"{TOOLCHAIN} can't cross-compile to {os_} from a {host_os()} host "
+                f"(host-OS only) — build on a {os_} machine or use a cross-capable toolchain")
+    # Per-OS SDK / tool prerequisites on THIS host.
+    if TOOLCHAIN == "go":
+        if os_ == "darwin":
+            if not shutil.which("clang"):
+                return ("A C toolchain (clang) is required to build macOS/iOS targets — "
+                        "install Xcode command-line tools on macOS, or clang on other hosts")
+        return None
+    # Non-Go, host-OS target: main toolchain already verified by check_toolchain();
+    # platform SDKs / rust targets may still be missing — detect the common ones.
+    triple = target.get("triple")
+    host_triple = _host_rust_triple()
+    if triple and host_triple and triple != host_triple:
+        # A non-host rust triple (cross-arch or cross-OS) needs that rust target
+        # installed; otherwise the build mislabels the host artifact. Skip cleanly.
+        if not _rust_target_installed(triple):
+            return (f"Rust target {triple} is not installed — run "
+                    f"`rustup target add {triple}` to build {target['name']}")
+    if os_ == "android" and not _android_sdk_available():
+        return "Android SDK/NDK not found (set ANDROID_HOME/ANDROID_SDK_ROOT) — required for android builds"
+    if os_ == "ohos" and not _ohos_sdk_available():
+        return "OpenHarmony SDK not found (set OHOS_SDK_HOME) — required for ohos builds"
+    return None
+
+
+# =====================================================================
 # Build commands — MUST stay identical to ci.yml / release.yml.
 # =====================================================================
 def build_cmd(target: dict, version: str, out_dir: Path, gpu: bool = False) -> Path:
@@ -186,8 +274,9 @@ def build_cmd(target: dict, version: str, out_dir: Path, gpu: bool = False) -> P
     backend is enabled (`--features cuda`) — a Linux/Windows-only variant.
     """
     label = f" ({target['name']})" + (" [CUDA]" if gpu else "")
-    print(f"\n==> cargo build --release{label}")
-    cmd = ["cargo", "build", "--release"]
+    triple = target.get("triple")
+    print(f"\n==> cargo build --release --target {triple}{label}")
+    cmd = ["cargo", "build", "--release", "--target", triple]
     if gpu:
         # Virtual-workspace root: scope the feature to the core crate only.
         cmd += ["-p", "kylin-asr-core", "--features", "cuda"]
@@ -199,10 +288,10 @@ def build_cmd(target: dict, version: str, out_dir: Path, gpu: bool = False) -> P
     lib_dir.mkdir(parents=True, exist_ok=True)
     inc_dir.mkdir(parents=True, exist_ok=True)
 
-    # Copy native artifacts
+    # Copy native artifacts (cargo sends --target output to target/<triple>/release/).
     copied = 0
-    for p in REPO_ROOT.glob(NATIVE_GLOB):
-        if p.is_file():
+    for p in REPO_ROOT.rglob("*kylin_asr*"):
+        if p.is_file() and p.parent.name == "release":
             shutil.copy2(p, lib_dir / p.name)
             copied += 1
     # Copy C header
@@ -253,8 +342,8 @@ def _stage_for_e2e() -> None:
     inc_dir = BIN_DIR_PATH / "include"
     lib_dir.mkdir(parents=True, exist_ok=True)
     inc_dir.mkdir(parents=True, exist_ok=True)
-    for p in REPO_ROOT.glob(NATIVE_GLOB):
-        if p.is_file():
+    for p in REPO_ROOT.rglob("*kylin_asr*"):
+        if p.is_file() and p.parent.name == "release":
             shutil.copy2(p, lib_dir / p.name)
     header = REPO_ROOT / HEADER_SRC
     if header.exists():
@@ -283,7 +372,7 @@ def parse_args() -> argparse.Namespace:
         description=f"Local build script for {APP_NAME_TITLE} (mirrors ci.yml/release.yml).",
     )
     p.add_argument("--all", action="store_true", help="build every target in the matrix")
-    p.add_argument("--os", action="append", choices=["linux", "darwin", "windows"], help="filter by OS (repeatable)")
+    p.add_argument("--os", action="append", choices=["linux", "darwin", "windows", "android", "ohos"], help="filter by OS (repeatable; darwin also covers iOS)")
     p.add_argument("--arch", action="append", choices=["x64", "arm64"], help="filter by arch (repeatable)")
     p.add_argument("--version", help="version to inject (default: <APP>_VERSION env > kylin_asr.version > git describe > 'dev')")
     p.add_argument("--out-dir", help="output directory (default: <repo>/out)")
@@ -323,11 +412,24 @@ def main() -> None:
     out_dir = (REPO_ROOT / args.out_dir) if args.out_dir else (REPO_ROOT / "out")
 
     print(f"==> {APP_NAME_TITLE} local build (version: {version})")
-    print(f"==> Targets: {', '.join(t['name'] for t in targets)}")
+    print(f"==> Selected: {', '.join(t['name'] for t in targets)}")
     if args.gpu:
         print("==> GPU: whisper.cpp CUDA backend enabled (--features cuda)")
 
-    built = [build_target(t, version, out_dir, gpu=args.gpu) for t in targets]
+    built, skipped = [], []
+    for t in targets:
+        reason = target_prereqs(t)
+        if reason:
+            print(f"  ⚠ skip {t['name']}: {reason}")
+            skipped.append((t['name'], reason))
+            continue
+        built.append(build_target(t, version, out_dir, gpu=args.gpu))
+
+    if not built:
+        sys.exit(
+            "error: cannot build any selected target (no usable toolchain/SDK on this host):\n"
+            + "\n".join(f"  - {n}: {r}" for n, r in skipped)
+        )
 
     if not args.no_checksums:
         print("\n==> SHA256 checksums")
@@ -341,6 +443,9 @@ def main() -> None:
     print("\n==> Build complete")
     for f in built:
         print(f"    {f} ({f.stat().st_size:,} bytes)")
+    if skipped:
+        print(f"\n⚠ {len(skipped)} target(s) skipped (missing tools/SDK): "
+              + ", ".join(n for n, _ in skipped))
 
 
 if __name__ == "__main__":
