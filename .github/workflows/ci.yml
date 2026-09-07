@@ -247,16 +247,22 @@ jobs:
         include:
           - os: ubuntu-latest
             artifact_suffix: linux-x64
+            target: x86_64-unknown-linux-gnu
           - os: macos-latest
             artifact_suffix: darwin-x64
+            target: x86_64-apple-darwin      # cross-compile from arm64 runner
           - os: macos-latest
             artifact_suffix: darwin-arm64
+            target: aarch64-apple-darwin
           - os: windows-latest
             artifact_suffix: windows-x64
+            target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
       - name: Verify version matches tag
         shell: bash
         run: |
@@ -273,12 +279,12 @@ jobs:
             exit 1
           fi
       - name: Build release-shaped binaries
-        run: cargo build --release
+        run: cargo build --release --target ${{ matrix.target }}
       - name: Stage package
         shell: bash
         run: |
           mkdir -p pkg/lib pkg/include
-          cp target/release/*kylin_asr* pkg/lib/ 2>/dev/null || true
+          cp target/${{ matrix.target }}/release/*kylin_asr* pkg/lib/ 2>/dev/null || true
           cp core/local/include/kylin_asr.h pkg/include/ 2>/dev/null || true
           (cd pkg && zip -r "../kylin_asr-${{ matrix.artifact_suffix }}.zip" .)
       - name: Upload artifact
