@@ -3,6 +3,8 @@ name: Release
 on:
   push:
     tags: ['v*']
+    tags-ignore:
+      - '*-rc*'
 
 permissions:
   contents: write

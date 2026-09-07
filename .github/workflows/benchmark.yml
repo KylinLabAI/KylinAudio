@@ -34,7 +34,7 @@ jobs:
       - name: Run benchmark
         shell: bash
         run: |
-          python test/run_test.py benchmark \
+          python3 test/run_test.py benchmark \
             ${MODEL:+--model "$MODEL"} \
             --out "$RUNNER_TEMP/kylin_bench_${{ matrix.os }}.json"
         env:

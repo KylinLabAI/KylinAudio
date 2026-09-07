@@ -242,7 +242,7 @@ def run_tests(args: argparse.Namespace) -> None:
     subprocess.run(["cargo", "test", "--release"], cwd=REPO_ROOT, check=True)
     if args.integration:
         print("\n==> Integration tests")
-        subprocess.run(["cargo", "test", "--release", "--features", "integration"],
+        subprocess.run(["cargo", "test", "--release", "--test", "integration"],
                        cwd=REPO_ROOT, check=True)
 
 
