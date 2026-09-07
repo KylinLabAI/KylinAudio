@@ -14,7 +14,7 @@ runner 即可完成构建、测试与 E2E 验收。
 ## GPU（CUDA）构建（D2）
 
 `--gpu` 为 Linux/Windows 专用选项，等价于
-`cargo build --release -p kylin-asr-core --features cuda`（启用 whisper.cpp CUDA
+`cargo build --release --target <triple> -p kylin-asr-core --features cuda`（启用 whisper.cpp CUDA
 后端）。macOS 主机不支持 CUDA，`--gpu` 会直接报错退出；默认（不带 `--gpu`）
 构建命令与 CI 完全一致，不受影响。
 
@@ -26,9 +26,9 @@ runner 即可完成构建、测试与 E2E 验收。
 - `.github/workflows/release.yml`（build job）
 
 约束：
-- 构建参数固定为 release-shaped：`cargo build --release`（与 CI 完全一致的架构
+- 构建参数固定为 release-shaped：`cargo build --release --target <triple>`（每个目标取其 Rust target triple，见上方矩阵；与 CI 完全一致的架构
   pinning、优化参数等，见 ci.yml / release.yml 的实际命令）
-- 目标矩阵（`TARGETS`）必须与 CI 的 `strategy.matrix` 一致
+- 目标矩阵（`TARGETS`）是 CI `strategy.matrix` 的**超集**：包含全部 CI 平台，并额外纳入移动端目标（iOS / android / ohos），以便单一宿主在本地选择构建；CI 仍按 runner 各构建一个 OS。缺失工具链/SDK 的目标会在构建时**警告并跳过**，仅当所选目标全部不可构建时才报错退出
 - 修改任一文件中的构建命令时，必须同步修改另外两处
 - 默认输出目录 `<repo>/out/` 已在 `.gitignore` 中忽略；`build.py` 与
   本文件作为开发工具提交
@@ -40,7 +40,12 @@ runner 即可完成构建、测试与 E2E 验收。
 | `linux-x64` | Linux x64 | `kylin_asr-linux-x64.zip` |
 | `darwin-x64` | macOS x64 (Intel) | `kylin_asr-darwin-x64.zip` |
 | `darwin-arm64` | macOS arm64 (Apple Silicon) | `kylin_asr-darwin-arm64.zip` |
+| `ios-arm64` | iOS arm64 (goos=darwin) | `kylin_asr-ios-arm64.zip` |
+| `android-arm64` | Android arm64 | `kylin_asr-android-arm64.zip` |
 | `windows-x64` | Windows x64 | `kylin_asr-windows-x64.zip` |
+| `ohos-arm64` | OpenHarmony arm64 | `kylin_asr-ohos-arm64.zip` |
+
+说明：KylinASR 是原生 Rust SDK（`CROSS_COMPILABLE=False`），仅宿主 OS 可在本地构建；iOS/android/ohos/linux/windows 行是能力超集，供发布/预发布本地构建按宿主选择（`--os`）。`ios` 与 macOS 共用 `goos=darwin`，故 `--os darwin` 同时覆盖 macOS 与 iOS。跨 OS 目标在缺失对应工具链/SDK 时会被跳过。
 
 每个 zip 内含 `lib/`（原生 `kylin_asr` 动态/静态库）与 `include/`（`kylin_asr.h` 头文件）。
 
@@ -50,7 +55,7 @@ runner 即可完成构建、测试与 E2E 验收。
 # 查看目标矩阵与当前宿主
 python tools/build.py --list
 
-# 构建宿主原生目标（macOS 上为全部 darwin 目标）
+# 构建宿主原生目标（macOS 上为全部 darwin 目标，含 ios-arm64）
 python tools/build.py
 
 # 构建全部矩阵目标（需先安装对应 rust target）
@@ -59,6 +64,9 @@ python tools/build.py --all
 # 按 OS / 架构过滤
 python tools/build.py --os darwin --arch arm64
 python tools/build.py --os linux --os windows
+python tools/build.py --os darwin --os android --os linux   # macOS 宿主的发布/预发布目标集
+python tools/build.py --os windows --os ohos                # Windows 宿主的目标集
+# 显式过滤若无任何匹配目标，脚本报错退出（不会静默回退为全矩阵）
 
 # 指定版本（默认优先级：--version > KYLIN_ASR_VERSION 环境变量 > kylin_asr.version > git describe > "dev"）
 python tools/build.py --version v0.1.0 --all
@@ -92,7 +100,10 @@ out/
 kylin_asr-linux-x64.zip        (+ kylin_asr-linux-x64.zip.sha256)
 kylin_asr-darwin-x64.zip       (+ .sha256)
 kylin_asr-darwin-arm64.zip     (+ .sha256)
+kylin_asr-ios-arm64.zip        (+ .sha256)
+kylin_asr-android-arm64.zip    (+ .sha256)
 kylin_asr-windows-x64.zip      (+ .sha256)
+kylin_asr-ohos-arm64.zip       (+ .sha256)
 ```
 
 每次构建会为每个产物生成对应的 `.sha256` 校验和文件（可用 `--no-checksums`
