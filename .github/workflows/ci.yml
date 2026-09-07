@@ -23,7 +23,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -246,16 +246,16 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            artifact_suffix: linux-x64
+            artifact_suffix: linux-amd64
             target: x86_64-unknown-linux-gnu
           - os: macos-latest
-            artifact_suffix: darwin-x64
+            artifact_suffix: darwin-amd64
             target: x86_64-apple-darwin      # cross-compile from arm64 runner
           - os: macos-latest
             artifact_suffix: darwin-arm64
             target: aarch64-apple-darwin
           - os: windows-latest
-            artifact_suffix: windows-x64
+            artifact_suffix: windows-amd64
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
@@ -286,12 +286,12 @@ jobs:
           mkdir -p pkg/lib pkg/include
           cp target/${{ matrix.target }}/release/*kylin_asr* pkg/lib/ 2>/dev/null || true
           cp core/local/include/kylin_asr.h pkg/include/ 2>/dev/null || true
-          (cd pkg && zip -r "../kylin_asr-${{ matrix.artifact_suffix }}.zip" .)
+          (cd pkg && zip -r "../kylin_asr-${GITHUB_REF_NAME#v}-${{ matrix.artifact_suffix }}.zip" .)
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: kylin_asr-${{ matrix.artifact_suffix }}
-          path: kylin_asr-${{ matrix.artifact_suffix }}.zip
+          path: kylin_asr-${GITHUB_REF_NAME#v}-${{ matrix.artifact_suffix }}.zip
           retention-days: 1
 
   # ------------------------------------------------------------------
@@ -318,44 +318,63 @@ jobs:
           path: dist/apple
           retention-days: 1
 
+  # ------------------------------------------------------------------
+  # Publish INTERNAL TEST packages to KylinArtifacts (NOT the source repo).
+  # Per the release plan, every artifact lives in the central KylinArtifacts
+  # repo: GitHub mirror KylinLabAI/KylinArtifacts holds the Release assets,
+  # Gitee primary KylinLab/KylinArtifacts holds manifest.json + checksums.txt.
+  # The SOURCE repo gets NO release/prerelease (this is the intended design,
+  # matching the app-ci-workflow-creator skill + KylinASR/scripts/publish.py).
+  # -rc tags publish as --release-type non-official (prerelease, auto-cleanable).
+  # Requires secrets GH_CI_PUBLIC_TOKEN (cross-repo GitHub publish) and
+  # GITEE_RELEASE_TOKEN (manifest push) — set once on the source repo.
+  # ------------------------------------------------------------------
   publish-test-package:
-    name: Publish internal test packages (prerelease)
+    name: Publish internal test packages (KylinArtifacts)
     needs: build-test-package
     if: contains(github.ref_name, '-rc')
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           merge-multiple: true
           path: packages/
-      - name: Generate SHA256 checksums
+      - name: Provision KylinArtifacts tooling
         shell: bash
         run: |
-          cd packages
-          for f in kylin_asr-*; do [ -f "$f" ] && sha256sum "$f" > "$f.sha256"; done
-          ls -la
-      # Idempotent re-run (N8): if the same pre-release (vX.Y.Z-rcN) tag is pushed again, delete
-      # the stale prerelease + tag first.
-      - name: Clean up stale prerelease with same tag
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          set -euo pipefail
+          KA_DIR="$RUNNER_TEMP/kylinartifacts"
+          REF="${{ vars.KYLINARTIFACTS_VERSION || 'master' }}"
+          git clone --depth 1 --branch "$REF" \
+            https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
+      - name: Publish every platform to KylinArtifacts (non-official)
+        shell: bash
         run: |
-          gh release delete "${{ github.ref_name }}" --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
-      - name: Create GitHub prerelease
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: "${{ github.ref_name }} (internal test)"
-          body: |
-            Internal test package — NOT for user distribution.
-            Install to the temp test dir per ta_plan.md:
-            ```
-            TEMP_DIR="${TMPDIR:-${TEMP:-/tmp}}/KylinASR"
-            gh release download ${{ github.ref_name }} \
-              --repo ${{ github.repository }} --dir "$TEMP_DIR"
-            ```
-          prerelease: true                 # NEVER latest — internal only
-          files: packages/kylin_asr-*
-      - name: Notify (optional)
-        run: echo "Internal test packages published for ${{ github.ref_name }}"
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"        # v0.1.0-rc1 -> 0.1.0-rc1
+          MANIFEST_REPO="https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
+          KA_DIR="$RUNNER_TEMP/kylinartifacts"
+          shopt -s nullglob
+          for f in packages/kylin_asr-*.zip; do
+            base="$(basename "$f")"
+            plat="${base#kylin_asr-${VERSION}-}"   # strip product+version prefix
+            plat="${plat%.zip}"
+            echo "::group::kylinasr ${VERSION} (${plat})"
+            python3 "$KA_DIR/scripts/kyart.py" publish \
+              --kylinartifacts-dir "$KA_DIR" \
+              --product kylinasr \
+              --version "$VERSION" \
+              --platform "$plat" \
+              --file "$f" \
+              --release-type non-official \
+              --manifest-repo "$MANIFEST_REPO" \
+              --notes "KylinASR ${VERSION} internal test package (${plat})"
+            echo "::endgroup::"
+          done
+      - name: Notify
+        run: echo "Internal test packages published to KylinArtifacts for ${{ github.ref_name }}"
