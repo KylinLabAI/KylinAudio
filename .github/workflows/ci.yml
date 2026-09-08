@@ -246,16 +246,16 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            artifact_suffix: linux-amd64
+            artifact_suffix: linux-x64
             target: x86_64-unknown-linux-gnu
           - os: macos-latest
-            artifact_suffix: darwin-amd64
+            artifact_suffix: darwin-x64
             target: x86_64-apple-darwin      # cross-compile from arm64 runner
           - os: macos-latest
             artifact_suffix: darwin-arm64
             target: aarch64-apple-darwin
           - os: windows-latest
-            artifact_suffix: windows-amd64
+            artifact_suffix: windows-x64
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
@@ -286,12 +286,12 @@ jobs:
           mkdir -p pkg/lib pkg/include
           cp target/${{ matrix.target }}/release/*kylin_asr* pkg/lib/ 2>/dev/null || true
           cp core/local/include/kylin_asr.h pkg/include/ 2>/dev/null || true
-          (cd pkg && zip -r "../kylin_asr-${GITHUB_REF_NAME#v}-${{ matrix.artifact_suffix }}.zip" .)
+          (cd pkg && zip -r "../kylinasr-${GITHUB_REF_NAME#v}-${{ matrix.artifact_suffix }}.zip" .)
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kylin_asr-${{ matrix.artifact_suffix }}
-          path: kylin_asr-${GITHUB_REF_NAME#v}-${{ matrix.artifact_suffix }}.zip
+          name: kylinasr-${{ matrix.artifact_suffix }}
+          path: kylinasr-${GITHUB_REF_NAME#v}-${{ matrix.artifact_suffix }}.zip
           retention-days: 1
 
   # ------------------------------------------------------------------
@@ -314,7 +314,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kylin_asr-apple-xcframework
+          name: kylinasr-apple-xcframework
           path: dist/apple
           retention-days: 1
 
@@ -360,9 +360,9 @@ jobs:
           MANIFEST_REPO="https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
           KA_DIR="$RUNNER_TEMP/kylinartifacts"
           shopt -s nullglob
-          for f in packages/kylin_asr-*.zip; do
+          for f in packages/kylinasr-*.zip; do
             base="$(basename "$f")"
-            plat="${base#kylin_asr-${VERSION}-}"   # strip product+version prefix
+            plat="${base#kylinasr-${VERSION}-}"   # strip product+version prefix
             plat="${plat%.zip}"
             echo "::group::kylinasr ${VERSION} (${plat})"
             python3 "$KA_DIR/scripts/kyart.py" publish \

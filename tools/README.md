@@ -37,13 +37,13 @@ runner 即可完成构建、测试与 E2E 验收。
 
 | 目标 | 平台 | 产物 |
 |------|------|------|
-| `linux-x64` | Linux x64 | `kylin_asr-linux-x64.zip` |
-| `darwin-x64` | macOS x64 (Intel) | `kylin_asr-darwin-x64.zip` |
-| `darwin-arm64` | macOS arm64 (Apple Silicon) | `kylin_asr-darwin-arm64.zip` |
-| `ios-arm64` | iOS arm64 (goos=darwin) | `kylin_asr-ios-arm64.zip` |
-| `android-arm64` | Android arm64 | `kylin_asr-android-arm64.zip` |
-| `windows-x64` | Windows x64 | `kylin_asr-windows-x64.zip` |
-| `ohos-arm64` | OpenHarmony arm64 | `kylin_asr-ohos-arm64.zip` |
+| `linux-x64` | Linux x64 | `kylinasr-<version>-linux-x64.zip` |
+| `darwin-x64` | macOS x64 (Intel) | `kylinasr-<version>-darwin-x64.zip` |
+| `darwin-arm64` | macOS arm64 (Apple Silicon) | `kylinasr-<version>-darwin-arm64.zip` |
+| `ios-arm64` | iOS arm64 (goos=darwin) | `kylinasr-<version>-ios-arm64.zip` |
+| `android-arm64` | Android arm64 | `kylinasr-<version>-android-arm64.zip` |
+| `windows-x64` | Windows x64 | `kylinasr-<version>-windows-x64.zip` |
+| `ohos-arm64` | OpenHarmony arm64 | `kylinasr-<version>-ohos-arm64.zip` |
 
 说明：KylinASR 是原生 Rust SDK（`CROSS_COMPILABLE=False`），仅宿主 OS 可在本地构建；iOS/android/ohos/linux/windows 行是能力超集，供发布/预发布本地构建按宿主选择（`--os`）。`ios` 与 macOS 共用 `goos=darwin`，故 `--os darwin` 同时覆盖 macOS 与 iOS。跨 OS 目标在缺失对应工具链/SDK 时会被跳过。
 
@@ -97,13 +97,13 @@ python tools/build.py --gpu
 
 ```
 out/
-kylin_asr-linux-x64.zip        (+ kylin_asr-linux-x64.zip.sha256)
-kylin_asr-darwin-x64.zip       (+ .sha256)
-kylin_asr-darwin-arm64.zip     (+ .sha256)
-kylin_asr-ios-arm64.zip        (+ .sha256)
-kylin_asr-android-arm64.zip    (+ .sha256)
-kylin_asr-windows-x64.zip      (+ .sha256)
-kylin_asr-ohos-arm64.zip       (+ .sha256)
+kylinasr-<version>-linux-x64.zip        (+ kylinasr-<version>-linux-x64.zip.sha256)
+kylinasr-<version>-darwin-x64.zip       (+ .sha256)
+kylinasr-<version>-darwin-arm64.zip     (+ .sha256)
+kylinasr-<version>-ios-arm64.zip        (+ .sha256)
+kylinasr-<version>-android-arm64.zip    (+ .sha256)
+kylinasr-<version>-windows-x64.zip      (+ .sha256)
+kylinasr-<version>-ohos-arm64.zip       (+ .sha256)
 ```
 
 每次构建会为每个产物生成对应的 `.sha256` 校验和文件（可用 `--no-checksums`

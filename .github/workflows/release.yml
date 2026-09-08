@@ -47,16 +47,16 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            platform: linux-amd64
+            platform: linux-x64
             target: x86_64-unknown-linux-gnu
           - os: macos-latest
-            platform: darwin-amd64
+            platform: darwin-x64
             target: x86_64-apple-darwin      # cross-compile from arm64 runner
           - os: macos-latest
             platform: darwin-arm64
             target: aarch64-apple-darwin
           - os: windows-latest
-            platform: windows-amd64
+            platform: windows-x64
             target: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@v4
@@ -70,15 +70,15 @@ jobs:
           mkdir -p dist/packages/lib dist/packages/include
           cp target/${{ matrix.target }}/release/*kylin_asr* dist/packages/lib/ 2>/dev/null || true
           cp core/local/include/kylin_asr.h dist/packages/include/
-      - name: Zip as kylin_asr-<version>-<platform>.zip
+      - name: Zip as kylinasr-<version>-<platform>.zip
         shell: bash
         run: |
-          OUT="kylin_asr-${GITHUB_REF_NAME#v}-${{ matrix.platform }}.zip"
+          OUT="kylinasr-${GITHUB_REF_NAME#v}-${{ matrix.platform }}.zip"
           (cd dist/packages && zip -r "../$OUT" .)
       - uses: actions/upload-artifact@v4
         with:
           name: kylinasr-${{ matrix.platform }}
-          path: kylin_asr-*.zip
+          path: kylinasr-*.zip
           retention-days: 1
           if-no-files-found: error
 
@@ -112,9 +112,9 @@ jobs:
           MANIFEST_REPO="https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
           KA_DIR="$RUNNER_TEMP/kylinartifacts"
           shopt -s nullglob
-          for f in kylin_asr-*.zip; do
+          for f in kylinasr-*.zip; do
             base="$(basename "$f")"
-            plat="${base#kylin_asr-${VERSION}-}"   # strip product+version prefix
+            plat="${base#kylinasr-${VERSION}-}"   # strip product+version prefix
             plat="${plat%.zip}"
             echo "::group::kylinasr ${VERSION} (${plat})"
             python3 "$KA_DIR/scripts/kyart.py" publish \

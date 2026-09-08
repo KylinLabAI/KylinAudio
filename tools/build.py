@@ -58,7 +58,8 @@ from pathlib import Path
 # =====================================================================
 # CONFIG — filled in per repo by app-ci-workflow-creator.
 # =====================================================================
-APP_NAME = "kylin_asr"               # artifact prefix (no whitespace)
+APP_NAME = "kylin_asr"               # repo binary prefix (matches libkylin_asr.* — underscore, DO NOT change)
+ARTIFACT_NAME = "kylinasr"           # canonical artifact/product name (matches KylinArtifacts --product; no underscore)
 APP_NAME_TITLE = "KylinASR"          # display name
 TOOLCHAIN = "rust"                   # cargo-driven
 TOOLCHAIN_BIN = "cargo"
@@ -301,7 +302,7 @@ def build_cmd(target: dict, version: str, out_dir: Path, gpu: bool = False) -> P
     if copied == 0:
         print("warning: no native artifacts matched — check the build output.")
 
-    out_file = out_dir / f"{APP_NAME}-{target['name']}.zip"
+    out_file = out_dir / f"{ARTIFACT_NAME}-{version}-{target['name']}.zip"
     with zipfile.ZipFile(out_file, "w", zipfile.ZIP_DEFLATED) as z:
         for root, _, files in os.walk(pkg):
             for f in files:
