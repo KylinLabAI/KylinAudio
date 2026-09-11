@@ -1,4 +1,17 @@
-name: Cleanup Prereleases
+# Auto Cleanup Artifacts, Caches & KylinArtifacts Test Artifacts
+#
+# Runs in the SOURCE repo (all CI/CD lives here by design):
+#   - artifacts/caches: default GITHUB_TOKEN with actions:write (a
+#     GH_CI_CLEANUP_TOKEN PAT is used when configured).
+#   - KylinArtifacts test artifacts: pruned from KylinLabAI/KylinArtifacts (the
+#     org's central internal artifacts repo), NOT the source repo — ci.yml
+#     publishes its pre-release (vX.Y.Z-rcN) QA packages there, so pruning must
+#     target KylinArtifacts. Scoped to product `kylinasr` ONLY (never touches
+#     other products) and run via KylinArtifacts' clean.py so manifest.json +
+#     checksums.txt stay in sync (raw `gh release delete` would leave dead
+#     manifest URLs). Official releases are never in scope.
+
+name: Auto Cleanup Artifacts, Caches & KylinArtifacts Test Artifacts
 
 on:
   schedule:
@@ -6,24 +19,84 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+  actions: write
 
 jobs:
   cleanup:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GH_CI_CLEANUP_TOKEN || github.token }}
     steps:
-      - uses: actions/github-script@v7
-        with:
-          script: |
-            const { owner, repo } = context.repo;
-            const releases = await github.rest.repos.listReleases({ owner, repo, per_page: 100 });
-            const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
-            for (const r of releases.data) {
-              if (r.prerelease && new Date(r.created_at).getTime() < cutoff) {
-                console.log('deleting prerelease', r.tag_name);
-                await github.rest.repos.deleteRelease({ owner, repo, release_id: r.id });
-                try {
-                  await github.rest.git.deleteRef({ owner, repo, ref: `tags/${r.tag_name}` });
-                } catch (e) { /* tag may already be gone */ }
-              }
-            }
+      - name: Delete expired artifacts
+        run: |
+          echo "Fetching expired artifacts..."
+          artifacts=$(gh api --paginate repos/${{ github.repository }}/actions/artifacts --jq '.artifacts[] | select(.expired == true) | .id')
+
+          if [ -z "$artifacts" ]; then
+            echo "No expired artifacts found."
+            exit 0
+          fi
+
+          echo "Deleting expired artifacts:"
+          echo "$artifacts" | while read -r id; do
+            [ -z "$id" ] && continue
+            echo "Deleting artifact ID: $id"
+            gh api -X DELETE repos/${{ github.repository }}/actions/artifacts/$id
+          done
+          echo "Artifacts cleanup completed."
+
+      - name: Delete old caches (older than 1 day)
+        run: |
+          echo "Fetching caches older than 1 day..."
+          ONE_DAY_AGO=$(date -u -d '1 day ago' '+%Y-%m-%dT%H:%M:%SZ')
+          echo "Threshold: $ONE_DAY_AGO"
+
+          caches=$(gh api --paginate repos/${{ github.repository }}/actions/caches --jq '.actions_caches[] | select(.created_at < "'"$ONE_DAY_AGO"'") | .id')
+
+          if [ -z "$caches" ]; then
+            echo "No old caches found."
+            exit 0
+          fi
+
+          echo "Deleting old caches:"
+          echo "$caches" | while read -r id; do
+            [ -z "$id" ] && continue
+            echo "Deleting cache ID: $id"
+            gh api -X DELETE repos/${{ github.repository }}/actions/caches/$id
+          done
+          echo "Caches cleanup completed."
+
+  # ------------------------------------------------------------------
+  # Prune this product's internal test artifacts on KylinArtifacts — keep
+  # only the NEWEST non-official (-rc) release for `kylinasr`. clean.py
+  # removes the GitHub assets AND the matching manifest.json/checksums.txt
+  # entries in one run (official v* releases are never touched).
+  # ------------------------------------------------------------------
+  prune-internal-test-artifacts:
+    name: Prune old KylinArtifacts test artifacts (kylinasr, keep newest 1)
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
+    steps:
+      - name: Provision KylinArtifacts tooling
+        run: |
+          set -euo pipefail
+          KA_DIR="$RUNNER_TEMP/kylinartifacts"
+          REF="${{ vars.KYLINARTIFACTS_VERSION || 'master' }}"
+          git clone --depth 1 --branch "$REF" \
+            https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
+      - name: Prune old non-official releases (product-scoped, index-synced)
+        run: |
+          set -euo pipefail
+          KA_DIR="$RUNNER_TEMP/kylinartifacts"
+          MANIFEST_REPO="https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
+          python3 "$KA_DIR/scripts/clean.py" \
+            --product kylinasr \
+            --release-type non-official \
+            --keep-latest 1 \
+            --repo KylinLabAI/KylinArtifacts \
+            --manifest-repo "$MANIFEST_REPO" \
+            --yes

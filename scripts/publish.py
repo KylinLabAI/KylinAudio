@@ -94,7 +94,7 @@ def read_version():
 
 
 def native_platform():
-    """Host -> source artifact arch token (x64/arm64). KylinArtifacts publish.py\n    normalizes x64 -> amd64 for the stored manifest platform."""
+    """Host -> source artifact arch token (x64/arm64). KylinArtifacts publish.py\n    canonicalizes the stored manifest platform: amd64/x86_64 aliases are accepted\n    as input but always stored as x64 (never store amd64)."""
     machine = pyplatform.machine().lower()
     arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
     if sys.platform.startswith("win"):
@@ -182,6 +182,12 @@ def publish(kyart, dry_run, product, version, plat, path):
     cmd = [sys.executable, str(kyart), "publish",
            "--product", product, "--version", version,
            "--platform", plat, "--file", str(path)]
+    # Release-type contract (KylinArtifacts publish.py): an -rc version is
+    # rejected under the default official type — pass --release-type
+    # non-official iff the version ends in -rcN (same rule the CI publish
+    # jobs apply, so CI and local publishes stay uniform).
+    if re.search(r"-rc\d+$", version):
+        cmd += ["--release-type", "non-official"]
     if dry_run:
         print(f"==> dry-run, would run:\n  {' '.join(cmd)}")
         return

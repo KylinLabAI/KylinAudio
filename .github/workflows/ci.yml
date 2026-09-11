@@ -2,7 +2,9 @@ name: CI — Internal Test Environment
 
 # Stage J (J-0) — INTERNAL TEST ENV.
 # Tag separation (critical):
-#   - pre-release (vX.Y.Z-rcN) tags  -> build test packages + publish GitHub PRERELEASE (this file)
+#   - pre-release (vX.Y.Z-rcN) tags  -> build test packages + publish them to
+#     KylinArtifacts as non-official (prerelease) — NO GitHub prerelease on the
+#     source repo (QA pulls from KylinArtifacts via `kyart pull`)
 #   - v* tags      -> official release via release.yml (Stage K) — never here
 # Tag-only (no branch-push, no PR) to save GitHub Free build minutes; a manual
 # workflow_dispatch off a branch is a no-op because every job guards with
@@ -286,12 +288,14 @@ jobs:
           mkdir -p pkg/lib pkg/include
           cp target/${{ matrix.target }}/release/*kylin_asr* pkg/lib/ 2>/dev/null || true
           cp core/local/include/kylin_asr.h pkg/include/ 2>/dev/null || true
-          (cd pkg && zip -r "../kylinasr-${GITHUB_REF_NAME#v}-${{ matrix.artifact_suffix }}.zip" .)
+          # Canonical store asset name: <product>-<version>-<platform> with the
+          # FULL v-prefixed tag (never strip the 'v') — publishing renames nothing.
+          (cd pkg && zip -r "../kylinasr-${GITHUB_REF_NAME}-${{ matrix.artifact_suffix }}.zip" .)
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: kylinasr-${{ matrix.artifact_suffix }}
-          path: kylinasr-${GITHUB_REF_NAME#v}-${{ matrix.artifact_suffix }}.zip
+          path: kylinasr-${GITHUB_REF_NAME}-${{ matrix.artifact_suffix }}.zip
           retention-days: 1
 
   # ------------------------------------------------------------------
@@ -356,13 +360,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"        # v0.1.0-rc1 -> 0.1.0-rc1
+          # FULL v-prefixed tag (e.g. v0.1.0-rc1) — never strip the 'v'.
+          VERSION="${GITHUB_REF_NAME}"
           MANIFEST_REPO="https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
           KA_DIR="$RUNNER_TEMP/kylinartifacts"
           shopt -s nullglob
           for f in packages/kylinasr-*.zip; do
             base="$(basename "$f")"
-            plat="${base#kylinasr-${VERSION}-}"   # strip product+version prefix
+            plat="${base#kylinasr-${VERSION}-}"   # strip product+v-version prefix
             plat="${plat%.zip}"
             echo "::group::kylinasr ${VERSION} (${plat})"
             python3 "$KA_DIR/scripts/kyart.py" publish \
