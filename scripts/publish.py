@@ -83,18 +83,24 @@ def resolve_kyart(cli_dir):
              "or pass --kylinartifacts-dir")
 
 
-def read_version(override=None):
-    """Store version = the FULL v-prefixed git tag (e.g. v0.1.0-rc1) — the same
-    value ci.yml/release.yml pass as --version. `--version` is authoritative;
-    the pyproject.toml fallback (kept in sync with core/local/Cargo.toml's
-    0.1.0) only covers untagged day-to-day publishes."""
-    if override:
-        return override
+def pyproject_version():
+    """PEP 440 package version from wrappers/python/pyproject.toml (no 'v'
+    prefix, no tag suffix) — the WHEEL FILENAME's version, kept in sync with
+    core/local/Cargo.toml's 0.1.0 by convention."""
     text = (REPO_ROOT / "wrappers" / "python" / "pyproject.toml").read_text(encoding="utf-8")
     m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
     if not m:
         sys.exit("error: cannot read version from wrappers/python/pyproject.toml")
     return m.group(1)
+
+
+def read_version(override=None):
+    """Store version = the FULL v-prefixed git tag (e.g. v0.1.0-rc1) — the same
+    value ci.yml/release.yml pass as --version. `--version` is authoritative;
+    the pyproject.toml fallback only covers untagged day-to-day publishes."""
+    if override:
+        return override
+    return pyproject_version()
 
 
 def native_platform():
@@ -149,11 +155,13 @@ def pack_native(version, plat):
     return zip_path
 
 
-def pack_py_wheel(version):
-    """pip wheel --no-deps for wrappers/python -> dist/."""
+def pack_py_wheel(py_version):
+    """pip wheel --no-deps for wrappers/python -> dist/. The wheel FILENAME
+    follows the pyproject/PEP 440 version; the store slot version stays the
+    full v-prefixed tag passed to kyart publish."""
     run([sys.executable, "-m", "pip", "wheel", "--no-deps", "--wheel-dir",
          str(DIST_DIR), str(REPO_ROOT / "wrappers" / "python")], cwd=REPO_ROOT)
-    whl = DIST_DIR / f"kylin_asr-{version}-py3-none-any.whl"
+    whl = DIST_DIR / f"kylin_asr-{py_version}-py3-none-any.whl"
     if not whl.is_file():
         sys.exit(f"error: expected wheel not found: {whl}")
     return whl
@@ -234,7 +242,7 @@ def main():
         zip_path = pack_native(version, plat)
         publish(kyart, args.dry_run, PRODUCT_NATIVE, version, plat, zip_path)
     if "py" in targets:
-        whl = pack_py_wheel(version)
+        whl = pack_py_wheel(pyproject_version())
         publish(kyart, args.dry_run, PRODUCT_PY, version, "any", whl)
     if "server" in targets:
         tgz = pack_server_tarball(version)
