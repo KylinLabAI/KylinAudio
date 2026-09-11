@@ -3,7 +3,7 @@
 
 Per kylinartifacts-adoption-plan.md §P2, publishes three artifacts:
   1. `kylinasr`        — native cdylib + C header, per platform
-                         (windows-amd64 first; full matrix later via CI)
+                         (windows-x64 first; full matrix later via CI)
   2. `kylinasr-py`     — `kylin_asr` Python wheel (platform `any`)
   3. `kylinasr-server` — whisper-compatible FastAPI server source tarball,
                          usable directly as the Docker build context for
@@ -104,7 +104,9 @@ def read_version(override=None):
 
 
 def native_platform():
-    """Host -> source artifact arch token (x64/arm64). KylinArtifacts publish.py\n    canonicalizes the stored manifest platform: amd64/x86_64 aliases are accepted\n    as input but always stored as x64 (never store amd64)."""
+    """Host -> source artifact arch token (x64/arm64). KylinArtifacts publish.py
+    canonicalizes the stored manifest platform: amd64/x86_64 aliases are accepted
+    as input but always stored as x64 (never store amd64)."""
     machine = pyplatform.machine().lower()
     arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
     if sys.platform.startswith("win"):
@@ -146,7 +148,8 @@ def pack_native(version, plat):
     shutil.copy2(cdylib, lib_dir / cdylib.name)
     shutil.copy2(header, inc_dir / header.name)
 
-    # Input file name mirrors publish.py's asset naming minus the leading `v`.
+    # Zip name mirrors the canonical store asset name when --version is the
+    # full v-prefixed tag; the store keys the slot by product+version+platform.
     stem = f"{PRODUCT_NATIVE}-{version}-{plat}"
     zip_path = DIST_DIR / f"{stem}.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -204,7 +207,7 @@ def publish(kyart, dry_run, product, version, plat, path):
         print(f"==> dry-run, would run:\n  {' '.join(cmd)}")
         return
     run(cmd)
-    print(f"==> published {product} v{version} ({plat})")
+    print(f"==> published {product} {version} ({plat})")
 
 
 def main():
@@ -226,7 +229,7 @@ def main():
 
     version = read_version(args.version)
     plat = native_platform()
-    print(f"==> publishing KylinASR v{version} "
+    print(f"==> publishing KylinASR {version} "
           f"(native platform: {plat})")
 
     targets = [args.only] if args.only else ["native", "py", "server"]

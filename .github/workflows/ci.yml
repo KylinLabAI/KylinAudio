@@ -7,8 +7,11 @@ name: CI — Internal Test Environment
 #     source repo (QA pulls from KylinArtifacts via `kyart pull`)
 #   - v* tags      -> official release via release.yml (Stage K) — never here
 # Tag-only (no branch-push, no PR) to save GitHub Free build minutes; a manual
-# workflow_dispatch off a branch is a no-op because every job guards with
-# `if: contains(github.ref_name, '-rc')`.
+# workflow_dispatch off a branch runs nothing that packages or publishes — every
+# packaging/publish job guards with
+# `if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')`
+# (tag-shaped — a branch NAME containing '-rc' must not trigger packaging; the
+# manual whisper-smoke job stays dispatch-only by design).
 
 on:
   push:
@@ -38,7 +41,7 @@ jobs:
   lint:
     name: Lint (fmt + clippy)
     runs-on: ubuntu-latest
-    if: contains(github.ref_name, '-rc')
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -53,7 +56,7 @@ jobs:
     name: Unit + Integration (${{ matrix.os }})
     needs: lint
     runs-on: ${{ matrix.os }}
-    if: contains(github.ref_name, '-rc')
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
     strategy:
       fail-fast: false
       matrix:
@@ -76,7 +79,7 @@ jobs:
   # ------------------------------------------------------------------
   test-infra:
     name: Test infra (fixtures/run_test) ${{ matrix.os }}
-    if: contains(github.ref_name, '-rc')
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -111,7 +114,7 @@ jobs:
   swift-native:
     name: Swift system backend (typecheck + selftest)
     runs-on: macos-latest
-    if: contains(github.ref_name, '-rc')
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
     steps:
       - uses: actions/checkout@v4
       - name: Typecheck backend
@@ -136,7 +139,7 @@ jobs:
   accuracy-gate:
     name: Accuracy gate (real speech, ggml-base)
     runs-on: ubuntu-latest
-    if: contains(github.ref_name, '-rc')
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -172,7 +175,7 @@ jobs:
     name: E2E core gate (${{ matrix.os }})
     needs: build-test-package
     runs-on: ${{ matrix.os }}
-    if: contains(github.ref_name, '-rc')
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
     strategy:
       fail-fast: false
       matrix:
@@ -192,7 +195,10 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist/packages/lib dist/packages/include
-          cp target/release/*kylin_asr* dist/packages/lib/ 2>/dev/null || true
+          find target/release -maxdepth 1 -name '*kylin_asr*' \
+            \( -name '*.dylib' -o -name '*.so' -o -name '*.dll' \
+               -o -name '*.a' -o -name '*.lib' -o -name '*.rlib' \) \
+            -exec cp {} dist/packages/lib/ \;
           cp core/local/include/kylin_asr.h dist/packages/include/
       - name: Python E2E
         shell: bash
@@ -242,7 +248,7 @@ jobs:
   # ------------------------------------------------------------------
   build-test-package:
     name: Build test package (${{ matrix.artifact_suffix }})
-    if: contains(github.ref_name, '-rc')
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
     strategy:
       fail-fast: false
       matrix:
@@ -286,7 +292,17 @@ jobs:
         shell: bash
         run: |
           mkdir -p pkg/lib pkg/include
-          cp target/${{ matrix.target }}/release/*kylin_asr* pkg/lib/ 2>/dev/null || true
+          # Ship real artifacts only — cargo's dep-info (*.d) and MSVC debug
+          # files (*.pdb) share the *kylin_asr* glob and must not be zipped.
+          find target/${{ matrix.target }}/release -maxdepth 1 -name '*kylin_asr*' \
+            \( -name '*.dylib' -o -name '*.so' -o -name '*.dll' \
+               -o -name '*.a' -o -name '*.lib' -o -name '*.rlib' \) \
+            -exec cp {} pkg/lib/ \;
+          # Zero native artifacts = a header-only zip would be published — fail.
+          if [ -z "$(ls -A pkg/lib)" ]; then
+            echo "::error::no native artifacts matched *kylin_asr* — refusing to package"
+            exit 1
+          fi
           cp core/local/include/kylin_asr.h pkg/include/ 2>/dev/null || true
           # Canonical store asset name: <product>-<version>-<platform> with the
           # FULL v-prefixed tag (never strip the 'v') — publishing renames nothing.
@@ -295,8 +311,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kylinasr-${{ matrix.artifact_suffix }}
-          path: kylinasr-${GITHUB_REF_NAME}-${{ matrix.artifact_suffix }}.zip
+          # NOTE: action inputs do NOT do shell ${VAR} expansion — use the
+          # expression context for the tag, or the pattern matches nothing.
+          path: kylinasr-${{ github.ref_name }}-${{ matrix.artifact_suffix }}.zip
           retention-days: 1
+          if-no-files-found: error
 
   # ------------------------------------------------------------------
   # P3 mobile deployment — macOS slice of the Apple xcframework. Proves
@@ -307,7 +326,7 @@ jobs:
   apple-xcframework:
     name: Apple xcframework (macOS slice)
     runs-on: macos-latest
-    if: contains(github.ref_name, '-rc')
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -336,7 +355,7 @@ jobs:
   publish-test-package:
     name: Publish internal test packages (KylinArtifacts)
     needs: build-test-package
-    if: contains(github.ref_name, '-rc')
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
@@ -365,9 +384,15 @@ jobs:
           MANIFEST_REPO="https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
           KA_DIR="$RUNNER_TEMP/kylinartifacts"
           shopt -s nullglob
+          # Fail loudly instead of a silent no-op publish behind a green run.
+          set -- packages/kylinasr-*.zip
+          if [ "$#" -eq 0 ]; then
+            echo "::error::no kylinasr-*.zip packages downloaded — nothing to publish"
+            exit 1
+          fi
           for f in packages/kylinasr-*.zip; do
             base="$(basename "$f")"
-            plat="${base#kylinasr-${VERSION}-}"   # strip product+v-version prefix
+            plat="${base#kylinasr-${VERSION}-}"   # strip product+version prefix
             plat="${plat%.zip}"
             echo "::group::kylinasr ${VERSION} (${plat})"
             python3 "$KA_DIR/scripts/kyart.py" publish \

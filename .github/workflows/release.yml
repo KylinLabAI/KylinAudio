@@ -68,7 +68,17 @@ jobs:
         run: |
           cargo build --release --target ${{ matrix.target }}
           mkdir -p dist/packages/lib dist/packages/include
-          cp target/${{ matrix.target }}/release/*kylin_asr* dist/packages/lib/ 2>/dev/null || true
+          # Ship real artifacts only — cargo's dep-info (*.d) and MSVC debug
+          # files (*.pdb) share the *kylin_asr* glob and must not be zipped.
+          find target/${{ matrix.target }}/release -maxdepth 1 -name '*kylin_asr*' \
+            \( -name '*.dylib' -o -name '*.so' -o -name '*.dll' \
+               -o -name '*.a' -o -name '*.lib' -o -name '*.rlib' \) \
+            -exec cp {} dist/packages/lib/ \;
+          # Zero native artifacts = a header-only zip would be published — fail.
+          if [ -z "$(ls -A dist/packages/lib)" ]; then
+            echo "::error::no native artifacts matched *kylin_asr* — refusing to package"
+            exit 1
+          fi
           cp core/local/include/kylin_asr.h dist/packages/include/
       - name: Zip as kylinasr-<version>-<platform>.zip
         shell: bash
@@ -80,7 +90,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: kylinasr-${{ matrix.platform }}
-          path: kylinasr-*.zip
+          # The zip is written to dist/ (zip runs from dist/packages, ../$OUT) —
+          # a bare `kylinasr-*.zip` would match nothing and fail the upload.
+          path: dist/kylinasr-*.zip
           retention-days: 1
           if-no-files-found: error
 
@@ -118,7 +130,7 @@ jobs:
           shopt -s nullglob
           for f in kylinasr-*.zip; do
             base="$(basename "$f")"
-            plat="${base#kylinasr-${VERSION}-}"   # strip product+v-version prefix
+            plat="${base#kylinasr-${VERSION}-}"   # strip product+version prefix
             plat="${plat%.zip}"
             echo "::group::kylinasr ${VERSION} (${plat})"
             python3 "$KA_DIR/scripts/kyart.py" publish \

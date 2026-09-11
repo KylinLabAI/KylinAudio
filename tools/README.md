@@ -8,8 +8,9 @@ runner 即可完成构建、测试与 E2E 验收。
 > 后同步生成，与构建脚本一起提交。修改 `tools/build.py` 的 CLI/参数/矩阵时，
 > 必须同步更新本文件。
 
-> **命名约定（重要）：** `build.py` 的 `APP_NAME`（产物前缀）为 `kylin_asr`，
-> 无空白单一 token。
+> **命名约定（重要）：** `build.py` 的 `APP_NAME`（仓库二进制前缀）为 `kylin_asr`；
+> `ARTIFACT_NAME`（产物/产品名，对应 KylinArtifacts 的 `--product`）为 `kylinasr`。
+> 两者均为无空白单一 token。
 
 ## GPU（CUDA）构建（D2）
 

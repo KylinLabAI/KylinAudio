@@ -291,13 +291,15 @@ def build_cmd(target: dict, version: str, out_dir: Path, gpu: bool = False) -> P
 
     # Copy native artifacts — scoped to THIS target's triple dir so sequential
     # multi-arch builds never mix another arch's lib into the zip (cargo sends
-    # --target output to target/<triple>/release/).
+    # --target output to target/<triple>/release/). Only real artifacts: cargo's
+    # dep-info (*.d) and MSVC debug files (*.pdb) share the *kylin_asr* glob.
     target_root = os.environ.get("CARGO_TARGET_DIR")
     release_dir = (Path(target_root) if target_root else REPO_ROOT / "target") / triple / "release"
+    lib_exts = (".dylib", ".so", ".dll", ".a", ".lib", ".rlib")
     copied = 0
     if release_dir.is_dir():
         for p in release_dir.glob("*kylin_asr*"):
-            if p.is_file():
+            if p.is_file() and p.suffix in lib_exts:
                 shutil.copy2(p, lib_dir / p.name)
                 copied += 1
     # Copy C header
@@ -342,15 +344,25 @@ def run_tests(args: argparse.Namespace) -> None:
 
 
 def _stage_for_e2e() -> None:
-    """Stage native lib + header into BIN_DIR (mirrors ci.yml e2e-core)."""
+    """Stage the HOST native lib + header into BIN_DIR (mirrors ci.yml
+    e2e-core's artifact filter). build_cmd always builds with
+    `--target <triple>`, so the host lib lives in target/<host-triple>/release/
+    — resolve the dir the same way build_cmd wrote it, never another triple's
+    libs, never cargo dep-info/debug files."""
     BIN_DIR_PATH = REPO_ROOT / BIN_DIR
     lib_dir = BIN_DIR_PATH / "lib"
     inc_dir = BIN_DIR_PATH / "include"
     lib_dir.mkdir(parents=True, exist_ok=True)
     inc_dir.mkdir(parents=True, exist_ok=True)
-    for p in REPO_ROOT.rglob("*kylin_asr*"):
-        if p.is_file() and p.parent.name == "release":
-            shutil.copy2(p, lib_dir / p.name)
+    target_root = os.environ.get("CARGO_TARGET_DIR")
+    base = Path(target_root) if target_root else REPO_ROOT / "target"
+    host_triple = _host_rust_triple()
+    release_dir = base / (host_triple or ".") / "release"
+    lib_exts = (".dylib", ".so", ".dll", ".a", ".lib", ".rlib")
+    if release_dir.is_dir():
+        for p in release_dir.glob("*kylin_asr*"):
+            if p.is_file() and p.suffix in lib_exts:
+                shutil.copy2(p, lib_dir / p.name)
     header = REPO_ROOT / HEADER_SRC
     if header.exists():
         shutil.copy2(header, inc_dir / header.name)
