@@ -83,9 +83,13 @@ def resolve_kyart(cli_dir):
              "or pass --kylinartifacts-dir")
 
 
-def read_version():
-    """Single source of truth: wrappers/python/pyproject.toml (kept in sync with
-    core/local/Cargo.toml's 0.1.0 by convention)."""
+def read_version(override=None):
+    """Store version = the FULL v-prefixed git tag (e.g. v0.1.0-rc1) — the same
+    value ci.yml/release.yml pass as --version. `--version` is authoritative;
+    the pyproject.toml fallback (kept in sync with core/local/Cargo.toml's
+    0.1.0) only covers untagged day-to-day publishes."""
+    if override:
+        return override
     text = (REPO_ROOT / "wrappers" / "python" / "pyproject.toml").read_text(encoding="utf-8")
     m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
     if not m:
@@ -206,9 +210,13 @@ def main():
                         help="explicit path to the KylinArtifacts checkout")
     parser.add_argument("--skip-tests", action="store_true",
                         help="skip cargo test (build-only mode)")
+    parser.add_argument("--version", default=None,
+                        help="store version to publish — the FULL v-prefixed tag "
+                             "(e.g. v0.1.0-rc1), same value ci.yml passes; "
+                             "defaults to wrappers/python/pyproject.toml's version")
     args = parser.parse_args()
 
-    version = read_version()
+    version = read_version(args.version)
     plat = native_platform()
     print(f"==> publishing KylinASR v{version} "
           f"(native platform: {plat})")

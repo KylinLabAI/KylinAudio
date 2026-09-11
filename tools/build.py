@@ -289,12 +289,17 @@ def build_cmd(target: dict, version: str, out_dir: Path, gpu: bool = False) -> P
     lib_dir.mkdir(parents=True, exist_ok=True)
     inc_dir.mkdir(parents=True, exist_ok=True)
 
-    # Copy native artifacts (cargo sends --target output to target/<triple>/release/).
+    # Copy native artifacts — scoped to THIS target's triple dir so sequential
+    # multi-arch builds never mix another arch's lib into the zip (cargo sends
+    # --target output to target/<triple>/release/).
+    target_root = os.environ.get("CARGO_TARGET_DIR")
+    release_dir = (Path(target_root) if target_root else REPO_ROOT / "target") / triple / "release"
     copied = 0
-    for p in REPO_ROOT.rglob("*kylin_asr*"):
-        if p.is_file() and p.parent.name == "release":
-            shutil.copy2(p, lib_dir / p.name)
-            copied += 1
+    if release_dir.is_dir():
+        for p in release_dir.glob("*kylin_asr*"):
+            if p.is_file():
+                shutil.copy2(p, lib_dir / p.name)
+                copied += 1
     # Copy C header
     header = REPO_ROOT / HEADER_SRC
     if header.exists():
