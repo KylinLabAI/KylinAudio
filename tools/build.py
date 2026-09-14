@@ -214,6 +214,26 @@ def _rust_target_installed(triple: str) -> bool:
         return True
 
 
+def _ios_deployment_target() -> str:
+    """iOS min-version that matches the installed iPhoneOS SDK.
+
+    whisper.cpp (built by whisper-rs-sys' cmake step) compiles its C++ objects
+    against the SDK's default deployment target (e.g. 26.5), while rustc links
+    `aarch64-apple-ios` at its own default (10.0). That mismatch fails the link
+    with `___chkstk_darwin: symbol(s) not found` + "was built for newer 'iOS'
+    version ... than being linked". Exporting IPHONEOS_DEPLOYMENT_TARGET makes
+    rustc emit the matching `-miphoneos-version-min`, so the host can link the
+    iOS slice locally. Returns "" when no iPhoneOS SDK is installed (caller then
+    leaves the env untouched and the build fails/skips as before).
+    """
+    try:
+        out = subprocess.run(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        return ""
+    return out.splitlines()[-1].strip() if out else ""
+
+
 def _host_rust_triple() -> str:
     ho, ha = host_os(), host_arch()
     if ho == "darwin":
@@ -281,7 +301,16 @@ def build_cmd(target: dict, version: str, out_dir: Path, gpu: bool = False) -> P
     if gpu:
         # Virtual-workspace root: scope the feature to the core crate only.
         cmd += ["-p", "kylin-asr-core", "--features", "cuda"]
-    subprocess.run(cmd, cwd=REPO_ROOT, check=True)
+    # iOS: pin rustc's min-version to the installed iPhoneOS SDK so the Rust
+    # link step agrees with whisper.cpp's C++ objects (see _ios_deployment_target).
+    env = None
+    if triple and triple.endswith("-apple-ios"):
+        dep = _ios_deployment_target()
+        if dep:
+            print(f"    IPHONEOS_DEPLOYMENT_TARGET={dep}")
+            env = os.environ.copy()
+            env["IPHONEOS_DEPLOYMENT_TARGET"] = dep
+    subprocess.run(cmd, cwd=REPO_ROOT, check=True, env=env)
 
     pkg = out_dir / "pkg"
     lib_dir = pkg / "lib"

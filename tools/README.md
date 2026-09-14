@@ -34,6 +34,15 @@ runner 即可完成构建、测试与 E2E 验收。
 - 默认输出目录 `<repo>/out/` 已在 `.gitignore` 中忽略；`build.py` 与
   本文件作为开发工具提交
 
+## iOS 部署目标（iOS deployment target）
+
+`aarch64-apple-ios` 目标在链接时会固定注入 `IPHONEOS_DEPLOYMENT_TARGET`
+（取值来自 `xcrun --sdk iphoneos --show-sdk-version`）。whisper.cpp 的 C++
+产物按 SDK 默认部署目标编译，而 rustc 默认按 iOS 10.0 链接，两者不一致会导致
+`___chkstk_darwin: symbol(s) not found` / "was built for newer 'iOS' version
+... than being linked"。注入该环境变量后，macOS 宿主即可本地构建 iOS 切片。
+未安装 iPhoneOS SDK 时脚本不注入该变量，行为与之前一致。
+
 ## 平台矩阵
 
 | 目标 | 平台 | 产物 |
