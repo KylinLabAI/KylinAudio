@@ -25,7 +25,17 @@ IOS_DEVICE_TARGET="aarch64-apple-ios"
 IOS_SIM_TARGET="aarch64-apple-ios-sim"
 HEADER="core/local/include/kylin_asr.h"
 MACOS_ONLY=0
-[ "${1:-}" = "--macos-only" ] && MACOS_ONLY=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --out)         OUT="${2:-}"; shift 2 ;;
+    --macos-only)  MACOS_ONLY=1; shift ;;
+    *) echo "error: unknown arg '$1'" >&2; exit 1 ;;
+  esac
+done
+# OutputFolder §5: redirect cargo into the single artifact root (build/), never
+# the legacy repo-level `target/`, so this script does not create a second output
+# root. `scripts/build.py` invokes it with --out build/<p>/<c>/obj/apple.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/build/apple/release/cargo}"
 
 log() { echo "==> $*"; }
 
@@ -77,14 +87,14 @@ build_macos() {
 
   # Universal dynamic library (dlopen consumers: Python wrapper, bench hosts).
   lipo -create \
-    "target/aarch64-apple-darwin/release/libkylin_asr.dylib" \
-    "target/x86_64-apple-darwin/release/libkylin_asr.dylib" \
+    "${CARGO_TARGET_DIR}/aarch64-apple-darwin/release/libkylin_asr.dylib" \
+    "${CARGO_TARGET_DIR}/x86_64-apple-darwin/release/libkylin_asr.dylib" \
     -output "$OUT/macos/libkylin_asr.dylib"
 
   # Universal static library (xcframework macOS slice; iOS links static only).
   lipo -create \
-    "target/aarch64-apple-darwin/release/libkylin_asr.a" \
-    "target/x86_64-apple-darwin/release/libkylin_asr.a" \
+    "${CARGO_TARGET_DIR}/aarch64-apple-darwin/release/libkylin_asr.a" \
+    "${CARGO_TARGET_DIR}/x86_64-apple-darwin/release/libkylin_asr.a" \
     -output "$OUT/macos/libkylin_asr.a"
 
   log "universal macOS dylib: lipo -info"
@@ -126,8 +136,8 @@ build_ios() {
 
   mkdir -p "$OUT/ios-device" "$OUT/ios-simulator"
   # iOS apps link static libraries — use the staticlib artifact.
-  cp -f "target/$IOS_DEVICE_TARGET/release/libkylin_asr.a" "$OUT/ios-device/"
-  cp -f "target/$IOS_SIM_TARGET/release/libkylin_asr.a" "$OUT/ios-simulator/"
+  cp -f "${CARGO_TARGET_DIR}/$IOS_DEVICE_TARGET/release/libkylin_asr.a" "$OUT/ios-device/"
+  cp -f "${CARGO_TARGET_DIR}/$IOS_SIM_TARGET/release/libkylin_asr.a" "$OUT/ios-simulator/"
   file "$OUT/ios-device/libkylin_asr.a" "$OUT/ios-simulator/libkylin_asr.a"
   return 0
 }

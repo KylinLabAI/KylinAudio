@@ -20,29 +20,29 @@ __pycache__/
 *.pyc
 *.egg-info/
 .venv/
+# setuptools / pip wheel build dir (created inside the wrapper during `build --lang python`)
+wrappers/python/build/
+wrappers/python/dist/
 
 # Dart / Flutter (generated artifacts, not source)
 .dart_tool/
-build/
 .packages
 
-# Local build script output (tools/build.py default out-dir)
+# Single build artifact root — everything (obj, bin, lib, stage, pkg, dist, host,
+# .cache) lives here. See scripts/build.py / AGENTS.md (OutputFolder §0).
+/build/
+__pycache__/
+
+# Local build script legacy out-dir (all steps now redirect into build/)
 /out/
 
 # Whisper ggml models (downloaded via scripts/fetch_model.sh, never committed)
 /models/
 
-# Centralized distribution (build outputs)
-dist/packages/
-dist/build/
-dist/out/
-dist/android/
-dist/apple/
-
-# Packed publish artifacts (scripts/publish.py output, uploaded to KylinArtifacts)
-dist/*.zip
-dist/*.whl
-dist/*.tar.gz
+# Legacy dist/ — kept only as a documentation anchor; dist/README.md is tracked,
+# all real distribution outputs now live under build/dist/ (single artifact root).
+dist/*
+!dist/README.md
 
 # Docs symlink (machine-specific absolute path)
 docs/engineering

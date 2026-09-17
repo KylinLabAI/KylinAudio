@@ -5,7 +5,7 @@ name: Release
 # (GitHub mirror KylinLabAI/KylinArtifacts holds the Release assets; Gitee
 # primary KylinLab/KylinArtifacts holds manifest.json + checksums.txt). The
 # SOURCE repo gets NO release/prerelease — this is the intended design, matching
-# the app-ci-workflow-creator skill + KylinASR/scripts/publish.py.
+# the app-ci-workflow-creator skill. All build logic lives in scripts/build.py.
 
 on:
   push:
@@ -28,7 +28,7 @@ jobs:
           version="$(cat kylin_asr.version 2>/dev/null | tr -d '[:space:]')"
           version="${version#v}"
           if [ -z "$version" ]; then
-            echo "::error::version not found in kylin_asr.version"
+            echo "::error::version not found in kylinasr.version"
             exit 1
           fi
           if [ "$TAG_VERSION" != "$version" ]; then
@@ -37,11 +37,36 @@ jobs:
           fi
           echo "✓ Version check passed"
 
-  # ─── Build native libs per platform ───────────────────────────────────────
+  # ─── Build native libs per platform (no wheel — built once below) ───────────
   build-libs:
-    name: Build native lib (${{ matrix.platform }})
+    name: Build (${{ matrix.platform }})
     needs: verify-version
     runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build + package native lib (script-owned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/build.py build --lang rust \
+            --platform "${{ matrix.platform }}" --version "${{ github.ref_name }}" \
+            --allow-cross --strict
+          python3 scripts/build.py package --lang rust \
+            --platform "${{ matrix.platform }}" --version "${{ github.ref_name }}" \
+            --allow-cross --strict
+      - name: List staged assets (debug)
+        run: ls -la build/dist/ || echo "  (no matching files found)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kylinasr-${{ github.ref_name }}-${{ matrix.platform }}
+          # Only the native zip per platform — the python wheel is built once in
+          # build-wheel, so build/dist/*.zip keeps filenames unique across platforms.
+          path: build/dist/*.zip
+          retention-days: 1
+          if-no-files-found: error
     strategy:
       fail-fast: false
       matrix:
@@ -58,88 +83,56 @@ jobs:
           - os: windows-latest
             platform: windows-x64
             target: x86_64-pc-windows-msvc
+
+  # ─── Build the Python wheel exactly once (platform `any`) ───────────────────
+  build-wheel:
+    name: Build Python wheel
+    needs: verify-version
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-      - name: Build + stage dist/packages/{lib,include}
-        shell: bash
+      - name: Build + package wheel (script-owned)
         run: |
-          cargo build --release --target ${{ matrix.target }}
-          mkdir -p dist/packages/lib dist/packages/include
-          # Ship real artifacts only — cargo's dep-info (*.d) and MSVC debug
-          # files (*.pdb) share the *kylin_asr* glob and must not be zipped.
-          find target/${{ matrix.target }}/release -maxdepth 1 -name '*kylin_asr*' \
-            \( -name '*.dylib' -o -name '*.so' -o -name '*.dll' \
-               -o -name '*.a' -o -name '*.lib' -o -name '*.rlib' \) \
-            -exec cp {} dist/packages/lib/ \;
-          # Zero native artifacts = a header-only zip would be published — fail.
-          if [ -z "$(ls -A dist/packages/lib)" ]; then
-            echo "::error::no native artifacts matched *kylin_asr* — refusing to package"
-            exit 1
-          fi
-          cp core/local/include/kylin_asr.h dist/packages/include/
-      - name: Zip as kylinasr-<version>-<platform>.zip
-        shell: bash
-        run: |
-          # Canonical store asset name: <product>-<version>-<platform> with the
-          # FULL v-prefixed tag (never strip the 'v') — publishing renames nothing.
-          OUT="kylinasr-${GITHUB_REF_NAME}-${{ matrix.platform }}.zip"
-          (cd dist/packages && zip -r "../$OUT" .)
+          set -euo pipefail
+          python3 scripts/build.py build --lang python \
+            --platform linux-x64 --version "${{ github.ref_name }}" --strict
+          python3 scripts/build.py package --lang python \
+            --platform linux-x64 --version "${{ github.ref_name }}" --strict
+      - name: List staged assets (debug)
+        run: ls -la build/dist/ || echo "  (no matching files found)"
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ matrix.platform }}
-          # The zip is written to dist/ (zip runs from dist/packages, ../$OUT) —
-          # a bare `kylinasr-*.zip` would match nothing and fail the upload.
-          path: dist/kylinasr-*.zip
+          name: kylinasr-${{ github.ref_name }}-python
+          path: build/dist/*.whl
           retention-days: 1
           if-no-files-found: error
 
   # ─── Publish to KylinArtifacts (official) ────────────────────────────────
   publish-kylinartifacts:
     name: Publish to KylinArtifacts
-    needs: build-libs
+    needs: [build-libs, build-wheel]
     runs-on: ubuntu-latest
     env:
-      GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-      GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
+      KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - name: Download all staged packages into build/dist
+        # build.py publish reads build/dist/, so merge the matrix artifacts there
+        # (each platform ships a unique-named zip; the wheel comes from build-wheel).
+        uses: actions/download-artifact@v4
         with:
           pattern: kylinasr-*
           merge-multiple: true
+          path: build/dist
       - name: Provision KylinArtifacts tooling
         shell: bash
         run: |
           set -euo pipefail
-          KA_DIR="$RUNNER_TEMP/kylinartifacts"
-          REF="${{ vars.KYLINARTIFACTS_VERSION || 'master' }}"
-          git clone --depth 1 --branch "$REF" \
-            https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
-      - name: Publish every platform (official)
-        shell: bash
-        run: |
-          set -euo pipefail
-          # FULL v-prefixed tag (e.g. v0.1.0) — never strip the 'v'. Official
-          # publish: no --release-type flag (non-rc must not pass non-official).
-          VERSION="${GITHUB_REF_NAME}"
-          MANIFEST_REPO="https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
-          KA_DIR="$RUNNER_TEMP/kylinartifacts"
-          shopt -s nullglob
-          for f in kylinasr-*.zip; do
-            base="$(basename "$f")"
-            plat="${base#kylinasr-${VERSION}-}"   # strip product+version prefix
-            plat="${plat%.zip}"
-            echo "::group::kylinasr ${VERSION} (${plat})"
-            python3 "$KA_DIR/scripts/kyart.py" publish \
-              --kylinartifacts-dir "$KA_DIR" \
-              --product kylinasr \
-              --version "$VERSION" \
-              --platform "$plat" \
-              --file "$f" \
-              --manifest-repo "$MANIFEST_REPO" \
-              --notes "KylinASR ${VERSION} native libraries (${plat})"
-            echo "::endgroup::"
-          done
+          git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" \
+            https://gitee.com/KylinLab/KylinArtifacts.git "$RUNNER_TEMP/kylinartifacts"
+          echo "KYLINARTIFACTS_DIR=$RUNNER_TEMP/kylinartifacts" >> "$GITHUB_ENV"
+      - name: Publish to KylinArtifacts (script-owned)
+        # build.py publish is the single publish endpoint; --release-type is
+        # derived mechanically from the -rcN suffix (official here: no rc).
+        run: python3 scripts/build.py publish --version "${{ github.ref_name }}" --strict

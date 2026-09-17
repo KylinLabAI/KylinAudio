@@ -48,8 +48,12 @@ Before implementing ANY feature, read the design from the central draft
   framework (C ABI / prebuilt library only). This is a hard lint + AGENTS constraint.
 - **wrappers/ are thin bindings only** — channel registration + delegation to core/.
   Do NOT reimplement speech-recognition logic in a wrapper.
-- **dist/ is the single distribution root** — all module build outputs redirect here
-  (`dist/packages/`, `dist/build/`, `dist/out/`). Do not scatter build output in source dirs.
+- **`build/` is the single artifact root** — `scripts/build.py` is the ONLY build
+  entry point (local + CI share it). All module build outputs land under
+  `build/<platform>/<config>/{bin,lib,stage,pkg}` and the staged packages under
+  `build/dist/`. Do NOT scatter build output in source dirs. The legacy `dist/`
+  directory is kept only as a documentation anchor (`dist/README.md`); `out/`
+  and cargo's `target/` are no longer used by the build pipeline.
 - **test/ is centralized** (core + wrappers layered) — not scattered per wrapper.
 - **docs/ is a pointer only** — `docs/references.md` points at the centralized draft;
   `docs/architecture.md` / `docs/api.md` are the local copies. Do NOT add standalone

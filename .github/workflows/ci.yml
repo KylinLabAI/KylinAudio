@@ -6,22 +6,17 @@ name: CI — Internal Test Environment
 #     KylinArtifacts as non-official (prerelease) — NO GitHub prerelease on the
 #     source repo (QA pulls from KylinArtifacts via `kyart pull`)
 #   - v* tags      -> official release via release.yml (Stage K) — never here
-# Tag-only (no branch-push, no PR) to save GitHub Free build minutes; a manual
-# workflow_dispatch off a branch runs nothing that packages or publishes — every
-# packaging/publish job guards with
-# `if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')`
-# (tag-shaped — a branch NAME containing '-rc' must not trigger packaging; the
-# manual whisper-smoke job stays dispatch-only by design).
+#
+# Every build/test/package/publish step is a single line `scripts/build.py <cmd>`
+# and carries --strict (CI never best-effort). The full YAML yields 0 hits for
+# inlined `cargo build` / `npm run` / `gradle` / `swift build` — all build logic
+# lives in scripts/build.py (app-ci-workflow-creator + app-release-build-script-creator).
 
 on:
   push:
     tags: ['v*-rc*']
   workflow_dispatch:
     inputs:
-      run_full_e2e:
-        description: 'Run full E2E suite (not just core)'
-        type: boolean
-        default: false
       run_whisper_smoke:
         description: 'Download base model and run whisper.cpp core smoke (P1)'
         type: boolean
@@ -36,80 +31,50 @@ concurrency:
 
 jobs:
   # ------------------------------------------------------------------
-  # Quality gate — runs only on pre-release (vX.Y.Z-rcN) tag push (tag-only, saves build minutes).
+  # Static checks + unit + integration + test-infra — one script call per OS.
+  # build.py test owns fmt/clippy/cargo test (rust) and pytest/run_test
+  # (python). rust is built before python (BUILD_ORDER) so the wrapper test
+  # has the native lib it ctypes-loads.
   # ------------------------------------------------------------------
-  lint:
-    name: Lint (fmt + clippy)
-    runs-on: ubuntu-latest
+  static-and-unit:
+    name: Static + unit + test-infra (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: cargo fmt --check
-        run: cargo fmt --all -- --check
-      - name: cargo clippy
-        run: cargo clippy --all-targets --release -- -D warnings
-
-  test:
-    name: Unit + Integration (${{ matrix.os }})
-    needs: lint
-    runs-on: ${{ matrix.os }}
-    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+          targets: ${{ matrix.target }}
+      - name: Build + test (script-owned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Build native only; test --lang python auto-builds the native lib it
+          # ctypes-loads (ScriptContract §2.2), so no wheel is needed here.
+          python3 scripts/build.py build --lang rust \
+            --platform "${{ matrix.platform }}" --version "${{ github.ref_name }}" \
+            --allow-cross --strict
+          python3 scripts/build.py test --lang rust,python \
+            --platform "${{ matrix.platform }}" --version "${{ github.ref_name }}" \
+            --allow-cross --strict
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Unit tests
-        # Also compiles+runs core/local/tests/integration.rs (no cfg gate).
-        # There is no `integration` feature in the workspace, so passing
-        # --features integration fails with "none of the selected packages
-        # contains these features".
-        run: cargo test --release
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            platform: darwin-arm64
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            platform: windows-x64
+            target: x86_64-pc-windows-msvc
 
   # ------------------------------------------------------------------
-  # P6 test infrastructure — run the fixture harness (test/run_test.py)
-  # in hermetic Demo mode on every supported OS. Builds the native lib
-  # first (run_test.py needs it, like the Python wrapper) and runs the
-  # P6 infra unit tests.
-  # ------------------------------------------------------------------
-  test-infra:
-    name: Test infra (fixtures/run_test) ${{ matrix.os }}
-    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build native lib
-        run: cargo build --release
-      - name: Install pytest
-        run: python3 -m pip install --quiet pytest
-      - name: Test-infra unit tests
-        run: python3 -m pytest test/test_infra.py -q
-      - name: Hermetic regression (demo backend)
-        shell: bash
-        run: python3 test/run_test.py regression
-      - name: Hermetic benchmark (demo backend)
-        shell: bash
-        run: python3 test/run_test.py benchmark --out "$RUNNER_TEMP/kylin_bench.json"
-
-  # ------------------------------------------------------------------
-  # GC-P1 — native system backends compile gate.
-  # Swift is compile-checked AND unit-tested (fake-recognizer seam) on the
-  # macOS runner. The other system backends (Android/HarmonyOS/Windows) are
-  # NOT compile-checked here: a one-file kotlinc check needs the Android SDK
-  # jar (SpeechRecognizer/RecognizerIntent are android.*, not JVM), a ets
-  # check needs DevEco/@kit.CoreSpeechKit typings, and a C# check needs the
-  # WinRT projections (.NET + Windows SDK) — all too heavy for this tag-only
-  # CI; see core/native/README.md.
+  # GC-P1 — native system backends compile gate. Swift is typecheck + unit
+  # (fake-recognizer seam) on the macOS runner via build.py test --lang swift.
   # ------------------------------------------------------------------
   swift-native:
     name: Swift system backend (typecheck + selftest)
@@ -117,24 +82,13 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
     steps:
       - uses: actions/checkout@v4
-      - name: Typecheck backend
-        run: xcrun swiftc -typecheck core/native/ios_macos/SpeechKitBackend.swift
-      - name: Unit selftest (fake recognizer seam)
-        run: |
-          out="$RUNNER_TEMP/kylin_swift_selftest"
-          xcrun swiftc -DSELFTEST \
-            core/native/ios_macos/SpeechKitBackend.swift \
-            core/native/ios_macos/SpeechKitBackendTests.swift \
-            -o "$out"
-          "$out"
+      - name: Build + test Swift backend (script-owned)
+        run: python3 scripts/build.py test --lang swift --version "${{ github.ref_name }}" --strict
 
-  # GC-P2 real-speech accuracy gate — tag-only like the other gates.
-  # Scores the committed real-speech TTS fixtures (test/fixtures/real/,
-  # generated once via gen_speech_fixtures.sh on macOS) with a real
-  # whisper.cpp ggml-base model and enforces the per-fixture thresholds
-  # from test/fixtures/real_manifest.json. The synthetic fixtures above
-  # stay hermetic; this job alone depends on HuggingFace reachability.
-  # The baseline JSON is archived as a workflow artifact for traceability.
+  # ------------------------------------------------------------------
+  # GC-P2 real-speech accuracy gate — tag-only. Fetches the ggml-base model
+  # and lets build.py run the whisper integration test + real-suite benchmark.
+  # This is the only job that depends on HuggingFace reachability.
   # ------------------------------------------------------------------
   accuracy-gate:
     name: Accuracy gate (real speech, ggml-base)
@@ -145,87 +99,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Build native lib
-        run: cargo build --release
-      - name: Install pytest
-        run: python3 -m pip install --quiet pytest
-      - name: Test-infra unit tests (incl. real-suite gate logic)
-        run: python3 -m pytest test/test_infra.py -q
       - name: Fetch whisper.cpp base model
         run: bash scripts/fetch_model.sh base
-      - name: Real-speech accuracy gate (real_manifest.json thresholds)
-        shell: bash
-        run: |
-          python3 test/run_test.py benchmark --suite real \
-            --model models/whisper/ggml-base.bin \
-            --out "$RUNNER_TEMP/accuracy_baseline.json"
+      - name: Real-speech accuracy gate (script-owned)
+        env:
+          KYLINASR_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
+        run: python3 scripts/build.py test --lang rust --version "${{ github.ref_name }}" --allow-cross --strict
       - name: Upload baseline JSON
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: accuracy-baseline
-          path: ${{ runner.temp }}/accuracy_baseline.json
+          path: build/linux-x64/release/test/accuracy_baseline.json
           retention-days: 30
           if-no-files-found: ignore
 
   # ------------------------------------------------------------------
-  # E2E core gate — the production quality gate from ta_solution.md §8.
-  # ------------------------------------------------------------------
-  e2e-core:
-    name: E2E core gate (${{ matrix.os }})
-    needs: build-test-package
-    runs-on: ${{ matrix.os }}
-    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            artifact_suffix: linux-x64
-          - os: macos-latest
-            artifact_suffix: darwin-arm64
-          - os: windows-latest
-            artifact_suffix: windows-x64
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build release-shaped binaries
-        run: cargo build --release
-      - name: Stage for Python E2E
-        shell: bash
-        run: |
-          mkdir -p dist/packages/lib dist/packages/include
-          find target/release -maxdepth 1 -name '*kylin_asr*' \
-            \( -name '*.dylib' -o -name '*.so' -o -name '*.dll' \
-               -o -name '*.a' -o -name '*.lib' -o -name '*.rlib' \) \
-            -exec cp {} dist/packages/lib/ \;
-          cp core/local/include/kylin_asr.h dist/packages/include/
-      - name: Python E2E
-        shell: bash
-        run: |
-          cd wrappers/python
-          python3 - <<'PY'
-          import math, sys
-          sys.path.insert(0, '.')
-          from kylin_asr import Vad, Asr
-          def sine(sr, sec, freq, amp):
-              n = int(sr * sec)
-              return [int(amp * math.sin(2 * math.pi * freq * i / sr) * 32767) for i in range(n)]
-          sr = 16000
-          segs = Vad().detect([0] * sr + sine(sr, 1.0, 440.0, 0.5) + [0] * sr, sr)
-          assert len(segs) >= 1 and all(e > s for s, e in segs), segs
-          t, c = Asr().recognize(sine(sr, 1.0, 440.0, 0.5), sr)
-          assert t and 0.0 <= c <= 1.0
-          txt, ts, conf = Asr().recognize_stream(
-              [0] * sr + sine(sr, 0.6, 440.0, 0.5) + [0] * (sr // 2), sr)
-          assert txt and len(ts) >= 1 and 0.0 <= conf <= 1.0
-          print("PYTHON E2E PASSED")
-          PY
-
-  # ------------------------------------------------------------------
   # P1 whisper.cpp smoke — manual workflow_dispatch only (downloads ~142MB
-  # base model). Kept out of the default matrix so the offline/hermetic
-  # gates never depend on HuggingFace reachability.
+  # base model). Kept out of the default matrix so hermetic gates never
+  # depend on HuggingFace reachability.
   # ------------------------------------------------------------------
   whisper-smoke:
     name: Whisper core smoke (base model)
@@ -236,35 +128,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Fetch base model
         run: bash scripts/fetch_model.sh base
-      - name: Core whisper smoke
-        # Integration tests run with cwd = package root (core/local/), so use an
-        # absolute path to the model fetched into the repo root.
-        run: KYLINASR_WHISPER_MODEL=$GITHUB_WORKSPACE/models/whisper/ggml-base.bin cargo test --release --test integration whisper_backend_runs_full_transcription
+      - name: Core whisper smoke (script-owned)
+        env:
+          KYLINASR_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
+        run: python3 scripts/build.py test --lang rust --version "${{ github.ref_name || 'v0.0.0' }}" --allow-cross --strict
 
   # ------------------------------------------------------------------
   # Test packages — only when a pre-release (vX.Y.Z-rcN) tag is pushed.
-  # Builds release-shaped binaries and publishes them as a GitHub
-  # PRERELEASE (never latest). QA installs these.
+  # build.py build + package stage delivery-ready assets into build/dist/.
   # ------------------------------------------------------------------
   build-test-package:
     name: Build test package (${{ matrix.artifact_suffix }})
     if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            artifact_suffix: linux-x64
-            target: x86_64-unknown-linux-gnu
-          - os: macos-latest
-            artifact_suffix: darwin-x64
-            target: x86_64-apple-darwin      # cross-compile from arm64 runner
-          - os: macos-latest
-            artifact_suffix: darwin-arm64
-            target: aarch64-apple-darwin
-          - os: windows-latest
-            artifact_suffix: windows-x64
-            target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -274,137 +149,176 @@ jobs:
       - name: Verify version matches tag
         shell: bash
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          tag="${tag%%-*}"
+          tag="${GITHUB_REF_NAME#v}"; tag="${tag%%-*}"
           version="$(cat kylin_asr.version 2>/dev/null | tr -d '[:space:]')"
-          version="${version#v}"          # file stores "v0.1.0"; tag had "v" stripped above
-          if [ -z "$version" ]; then
-            echo "::error::version not found in kylin_asr.version"
-            exit 1
-          fi
-          if [ "$tag" != "$version" ]; then
-            echo "::error::tag $tag != version $version"
-            exit 1
-          fi
-      - name: Build release-shaped binaries
-        run: cargo build --release --target ${{ matrix.target }}
-      - name: Stage package
+          version="${version#v}"
+          if [ -z "$version" ]; then echo "::error::version not found in kylin_asr.version"; exit 1; fi
+          if [ "$tag" != "$version" ]; then echo "::error::tag $tag != version $version"; exit 1; fi
+      - name: Build + package (script-owned)
         shell: bash
         run: |
-          mkdir -p pkg/lib pkg/include
-          # Ship real artifacts only — cargo's dep-info (*.d) and MSVC debug
-          # files (*.pdb) share the *kylin_asr* glob and must not be zipped.
-          find target/${{ matrix.target }}/release -maxdepth 1 -name '*kylin_asr*' \
-            \( -name '*.dylib' -o -name '*.so' -o -name '*.dll' \
-               -o -name '*.a' -o -name '*.lib' -o -name '*.rlib' \) \
-            -exec cp {} pkg/lib/ \;
-          # Zero native artifacts = a header-only zip would be published — fail.
-          if [ -z "$(ls -A pkg/lib)" ]; then
-            echo "::error::no native artifacts matched *kylin_asr* — refusing to package"
-            exit 1
-          fi
-          cp core/local/include/kylin_asr.h pkg/include/ 2>/dev/null || true
-          # Canonical store asset name: <product>-<version>-<platform> with the
-          # FULL v-prefixed tag (never strip the 'v') — publishing renames nothing.
-          (cd pkg && zip -r "../kylinasr-${GITHUB_REF_NAME}-${{ matrix.artifact_suffix }}.zip" .)
+          set -euo pipefail
+          python3 scripts/build.py build --lang rust \
+            --platform "${{ matrix.artifact_suffix }}" --version "${{ github.ref_name }}" \
+            --allow-cross --strict
+          python3 scripts/build.py package --lang rust \
+            --platform "${{ matrix.artifact_suffix }}" --version "${{ github.ref_name }}" \
+            --allow-cross --strict
+      - name: List staged assets (debug)
+        run: ls -la build/dist/ || echo "  (no matching files found)"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ matrix.artifact_suffix }}
-          # NOTE: action inputs do NOT do shell ${VAR} expansion — use the
-          # expression context for the tag, or the pattern matches nothing.
-          path: kylinasr-${{ github.ref_name }}-${{ matrix.artifact_suffix }}.zip
+          name: kylinasr-${{ github.ref_name }}-${{ matrix.artifact_suffix }}
+          # Only the native zip per platform — the python wheel is built once in
+          # build-python-wheel, so build/dist/*.zip keeps filenames unique.
+          path: build/dist/*.zip
           retention-days: 1
           if-no-files-found: error
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact_suffix: linux-x64
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            artifact_suffix: darwin-x64
+            target: x86_64-apple-darwin
+          - os: macos-latest
+            artifact_suffix: darwin-arm64
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            artifact_suffix: windows-x64
+            target: x86_64-pc-windows-msvc
 
   # ------------------------------------------------------------------
-  # P3 mobile deployment — macOS slice of the Apple xcframework. Proves
-  # scripts/package_apple.sh on a clean macos runner and stages the
-  # universal dylib/static + xcframework as a build artifact. iOS slices
-  # are device-verification territory and stay off CI to keep it light.
+  # E2E core gate (ta_solution.md §8). Downloads the staged native zip,
+  # unzips it into build/<p>/<c>/stage, and runs the Python E2E through the
+  # real wrapper (build.py test --lang python auto-builds nothing extra).
   # ------------------------------------------------------------------
-  apple-xcframework:
-    name: Apple xcframework (macOS slice)
+  e2e-core:
+    name: E2E core gate (${{ matrix.artifact_suffix }})
+    needs: build-test-package
+    runs-on: ${{ matrix.os }}
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Download staged native package
+        uses: actions/download-artifact@v4
+        with:
+          name: kylinasr-${{ github.ref_name }}-${{ matrix.artifact_suffix }}
+          path: dl
+      - name: Stage native lib for Python E2E
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "build/${{ matrix.artifact_suffix }}/release/stage"
+          unzip -o dl/kylinasr-${{ github.ref_name }}-${{ matrix.artifact_suffix }}.zip \
+            -d "build/${{ matrix.artifact_suffix }}/release/stage"
+      - name: Python E2E (script-owned)
+        run: python3 scripts/build.py test --lang python \
+          --platform "${{ matrix.artifact_suffix }}" --version "${{ github.ref_name }}" --strict
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact_suffix: linux-x64
+          - os: macos-latest
+            artifact_suffix: darwin-arm64
+          - os: windows-latest
+            artifact_suffix: windows-x64
+
+  # ------------------------------------------------------------------
+  # P3 mobile deployment — the Apple xcframework (macOS + iOS slices) via
+  # build.py, which drives scripts/package_apple.sh inside the single
+  # artifact root (never the legacy dist/apple).
+  # ------------------------------------------------------------------
+  apple-package:
+    name: Apple package (xcframework)
     runs-on: macos-latest
     if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - name: Package macOS slices + xcframework
-        run: ./scripts/package_apple.sh --macos-only
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios
+      - name: Build + package Apple slices (script-owned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/build.py build --lang rust --platform ios-arm64 \
+            --version "${{ github.ref_name }}" --allow-cross --strict
+          python3 scripts/build.py package --lang rust --platform ios-arm64 \
+            --version "${{ github.ref_name }}" --allow-cross --strict
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-apple-xcframework
-          path: dist/apple
+          name: kylinasr-${{ github.ref_name }}-ios-arm64
+          path: build/dist/*
           retention-days: 1
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # Build the Python wheel exactly once (platform `any`). Splitting it out of
+  # the per-platform matrix avoids 4 identical kylinasr-*-python-any.whl files
+  # that download-artifact merge-multiple cannot reconcile.
+  # ------------------------------------------------------------------
+  build-python-wheel:
+    name: Build Python wheel
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build + package wheel (script-owned)
+        run: |
+          set -euo pipefail
+          python3 scripts/build.py build --lang python \
+            --platform linux-x64 --version "${{ github.ref_name }}" --strict
+          python3 scripts/build.py package --lang python \
+            --platform linux-x64 --version "${{ github.ref_name }}" --strict
+      - name: List staged assets (debug)
+        run: ls -la build/dist/ || echo "  (no matching files found)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kylinasr-${{ github.ref_name }}-python
+          path: build/dist/*.whl
+          retention-days: 1
+          if-no-files-found: error
 
   # ------------------------------------------------------------------
   # Publish INTERNAL TEST packages to KylinArtifacts (NOT the source repo).
-  # Per the release plan, every artifact lives in the central KylinArtifacts
-  # repo: GitHub mirror KylinLabAI/KylinArtifacts holds the Release assets,
-  # Gitee primary KylinLab/KylinArtifacts holds manifest.json + checksums.txt.
-  # The SOURCE repo gets NO release/prerelease (this is the intended design,
-  # matching the app-ci-workflow-creator skill + KylinASR/scripts/publish.py).
-  # -rc tags publish as --release-type non-official (prerelease, auto-cleanable).
-  # Requires secrets GH_CI_PUBLIC_TOKEN (cross-repo GitHub publish) and
-  # GITEE_RELEASE_TOKEN (manifest push) — set once on the source repo.
+  # build.py publish is the single publish endpoint; it parses each asset by
+  # its own name and derives release-type from the -rcN suffix.
+  # Requires secrets GH_CI_PUBLIC_TOKEN + GITEE_RELEASE_TOKEN.
   # ------------------------------------------------------------------
   publish-test-package:
     name: Publish internal test packages (KylinArtifacts)
-    needs: build-test-package
+    needs: [build-test-package, apple-package, build-python-wheel]
     if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
     runs-on: ubuntu-latest
     env:
-      GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-      GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
+      KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
     steps:
-      - name: Download all artifacts
+      - uses: actions/checkout@v4
+      - name: Download all staged packages into build/dist
+        # build.py publish reads build/dist/, so merge the matrix artifacts there
+        # (each platform ships a unique-named zip; the wheel comes from build-python-wheel).
         uses: actions/download-artifact@v4
         with:
           merge-multiple: true
-          path: packages/
+          path: build/dist
       - name: Provision KylinArtifacts tooling
         shell: bash
         run: |
           set -euo pipefail
-          KA_DIR="$RUNNER_TEMP/kylinartifacts"
-          REF="${{ vars.KYLINARTIFACTS_VERSION || 'master' }}"
-          git clone --depth 1 --branch "$REF" \
-            https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
-      - name: Publish every platform to KylinArtifacts (non-official)
-        shell: bash
-        run: |
-          set -euo pipefail
-          # FULL v-prefixed tag (e.g. v0.1.0-rc1) — never strip the 'v'.
-          VERSION="${GITHUB_REF_NAME}"
-          MANIFEST_REPO="https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
-          KA_DIR="$RUNNER_TEMP/kylinartifacts"
-          shopt -s nullglob
-          # Fail loudly instead of a silent no-op publish behind a green run.
-          set -- packages/kylinasr-*.zip
-          if [ "$#" -eq 0 ]; then
-            echo "::error::no kylinasr-*.zip packages downloaded — nothing to publish"
-            exit 1
-          fi
-          for f in packages/kylinasr-*.zip; do
-            base="$(basename "$f")"
-            plat="${base#kylinasr-${VERSION}-}"   # strip product+version prefix
-            plat="${plat%.zip}"
-            echo "::group::kylinasr ${VERSION} (${plat})"
-            python3 "$KA_DIR/scripts/kyart.py" publish \
-              --kylinartifacts-dir "$KA_DIR" \
-              --product kylinasr \
-              --version "$VERSION" \
-              --platform "$plat" \
-              --file "$f" \
-              --release-type non-official \
-              --manifest-repo "$MANIFEST_REPO" \
-              --notes "KylinASR ${VERSION} internal test package (${plat})"
-            echo "::endgroup::"
-          done
+          git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" \
+            https://gitee.com/KylinLab/KylinArtifacts.git "$RUNNER_TEMP/kylinartifacts"
+          echo "KYLINARTIFACTS_DIR=$RUNNER_TEMP/kylinartifacts" >> "$GITHUB_ENV"
+      - name: Publish to KylinArtifacts (script-owned)
+        run: python3 scripts/build.py publish --version "${{ github.ref_name }}" --strict
       - name: Notify
         run: echo "Internal test packages published to KylinArtifacts for ${{ github.ref_name }}"

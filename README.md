@@ -21,8 +21,8 @@ integrate the binary/core artifact (core library + chosen wrapper package).
   just delegate to the core; no recognition logic is reimplemented.
 - **Three modes** — real-time streaming, whole-file, and batched parallel
   recognition.
-- **Centrally distributed** — build artifacts land in `dist/packages/`
-  (lib + include).
+- **Centrally distributed** — build artifacts land in `build/dist/`
+  (lib + include, per platform), produced by `scripts/build.py`.
 
 ## Repository layout
 
@@ -36,8 +36,8 @@ KylinASR/
 ├── examples/        # integration demos (core_only, c_example, python_example)
 ├── test/            # centralized tests (core + wrappers layered)
 ├── docs/            # architecture + API docs (pointer to draft)
-├── dist/            # centralized distribution (gitignored except .gitkeep + README)
-└── scripts/         # build / package -> dist
+├── scripts/         # build / package / publish -> build/ (single artifact root)
+└── build/           # single artifact root (gitignored): build/<platform>/<config>/{bin,lib,stage,pkg} + build/dist
 ```
 
 ## Which integration path should I use?
@@ -52,15 +52,22 @@ KylinASR/
 ## Getting started
 
 ```bash
-# Build the core (produces libkylin_asr + header)
-cargo build --release
-./scripts/package.sh          # stage into dist/packages/{lib,include}
+# Build the core (produces libkylin_asr + header) and stage a platform package.
+# scripts/build.py is the single build entry point (local + CI share it).
+python3 scripts/build.py build --lang rust,python --platform "$(uname -s | tr A-Z a-z)-$(uname -m | grep -q arm64 && echo arm64 || echo x64)" --version v0.1.0
+python3 scripts/build.py package --lang rust,python --platform darwin-arm64 --version v0.1.0
+#   -> build/darwin-arm64/release/{bin,lib,stage} and build/dist/kylinasr-v0.1.0-darwin-arm64.zip
+
+# The Python wrapper auto-discovers the native lib under
+# build/<platform>/<config>/{bin,stage/lib,lib} — no env var needed.
+# For an explicit override, point KYLINASR_LIB at the .dylib/.so/.dll FILE:
+#   export KYLINASR_LIB="$(python3 scripts/build.py build --lang rust --platform darwin-arm64 --version v0.1.0 | tail -1 | cut -d= -f2-)"
 
 # Rust (core_only example)
 cargo run -p core_only
 
 # Python
-cd wrappers/python && python3 examples/../examples/python_example/main.py
+cd wrappers/python && python3 examples/python_example/main.py
 ```
 
 See `docs/api.md` for the C ABI and `docs/architecture.md` for the module design.

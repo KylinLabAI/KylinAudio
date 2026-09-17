@@ -40,7 +40,8 @@ Requirements:
     - Python 3.8+ (stdlib only, no pip installs)
     - cargo on PATH (rustup)
 
-Note: default output dir is <repo>/out — keep it gitignored.
+Note: default output dir is <repo>/build/dist — the single artifact root
+(OutputFolder §0). Keep it gitignored.
 """
 
 from __future__ import annotations
@@ -79,9 +80,11 @@ TARGETS = [
     {"name": "ohos-arm64",   "goos": "ohos",    "goarch": "arm64", "ext": "",  "triple": "aarch64-unknown-linux-ohos"}, # mobile (needs rust target + OpenHarmony SDK)
 ]
 
-# E2E contract (must match the CI e2e-core job).
+# E2E contract (must match the CI e2e-core job). Stage into the single artifact
+# root so the Python wrapper's _find_library (which probes build/<platform>/<config>
+# /{bin,stage/lib,lib}) picks the host lib up without an env override.
 E2E_DIR = "wrappers/python"
-BIN_DIR = "dist/packages"
+BIN_DIR = f"build/{host_target()}/release/stage"
 
 SCRIPT_DIR = Path(__file__).resolve().parent   # <repo>/tools
 REPO_ROOT = SCRIPT_DIR.parent                  # <repo>
@@ -456,7 +459,7 @@ def main() -> None:
         )
     targets = select_targets(args)
     version = resolve_version(args)
-    out_dir = (REPO_ROOT / args.out_dir) if args.out_dir else (REPO_ROOT / "out")
+    out_dir = (REPO_ROOT / args.out_dir) if args.out_dir else (REPO_ROOT / "build" / "dist")
 
     print(f"==> {APP_NAME_TITLE} local build (version: {version})")
     print(f"==> Selected: {', '.join(t['name'] for t in targets)}")

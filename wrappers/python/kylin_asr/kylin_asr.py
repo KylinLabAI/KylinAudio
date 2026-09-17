@@ -48,12 +48,34 @@ def _find_library():
         raise RuntimeError("Unsupported platform: %s" % sys.platform)
     here = os.path.dirname(os.path.abspath(__file__))
     # here == <repo>/wrappers/python/kylin_asr ; repo root is three levels up.
-    candidates = [
-        os.path.join(here, "..", "..", "..", "dist", "packages", "lib", name),
-        os.path.join(here, "..", "..", "..", "target", "release", name),
-        os.path.join(here, "..", "..", "..", "target", "debug", name),
-        name,  # system search path
-    ]
+    #
+    # `build/` is the ONE artifact root (OutputFolder §0): `scripts/build.py`
+    # stages the core into build/<platform>/<config>/{bin,stage/lib,lib} and
+    # prints `KYLINASR_LIB=...` for a local direct link (Consumption §3). The
+    # env var wins, then the staged tree, and only then a system-wide install.
+    # `dist/` was the pre-migration root and is intentionally NOT probed.
+    override = os.environ.get("KYLINASR_LIB")
+    if override:
+        candidates = [override]
+    else:
+        repo_root = os.path.join(here, "..", "..", "..")
+        build_root = os.path.join(repo_root, "build")
+        candidates = [os.path.join(build_root, sub, name)
+                      for sub in (os.path.join("darwin-arm64", "release"),
+                                  os.path.join("darwin-x64", "release"),
+                                  os.path.join("linux-x64", "release"),
+                                  os.path.join("linux-arm64", "release"),
+                                  os.path.join("windows-x64", "release"))]
+        # Any other <platform>/<config> pair the developer built locally.
+        if os.path.isdir(build_root):
+            for entry in sorted(os.listdir(build_root)):
+                if entry.startswith("."):
+                    continue
+                for config in ("release", "debug"):
+                    for sub in ("bin", "stage/lib", "lib"):
+                        candidates.append(
+                            os.path.join(build_root, entry, config, sub, name))
+        candidates.append(name)  # system search path
     for c in candidates:
         if c and os.path.exists(c):
             return c
