@@ -141,7 +141,7 @@ fn min_confidence_filters_low_confidence() {
     );
 }
 
-/// P2: `Utterance` carries an `end_ms` (RecXia `AsrSegment.endSec` contract).
+/// P2: `Utterance` carries an `end_ms` (KylinASR `AsrSegment.endSec` contract).
 #[test]
 fn utterance_reports_end_ms() {
     let sr = 16000u32;

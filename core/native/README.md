@@ -14,7 +14,7 @@ identical behavior.
 
 ## System ASR backends (P6 → GC-P1)
 
-Each platform's *system* recognizer (RecXia's privacy-first preferred backend)
+Each platform's *system* recognizer (KylinASR's privacy-first preferred backend)
 is implemented here against `SYSTEM_BACKEND_CONTRACT.md`, which defines the
 unified `KylinSegment` output (text/startSec/endSec/confidence, default
 confidence 1.0) and the `create / recognize / availability()` surface:

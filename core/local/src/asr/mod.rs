@@ -21,10 +21,10 @@ pub struct AsrConfig {
     pub hop_ms: usize,
     /// Recognizer language ("zh", "en", ...); `None` = auto-detect.
     pub language: Option<String>,
-    /// Segments below this confidence are filtered from the result (RecXia
+    /// Segments below this confidence are filtered from the result (KylinASR
     /// `AsrConfig.minConfidence`). Default 0.0 = keep everything.
     pub min_confidence: f32,
-    /// Ordered provider fallback chain (RecXia `preferred`). Privacy-first
+    /// Ordered provider fallback chain (KylinASR `preferred`). Privacy-first
     /// default is `[Local]` — never falls back to cloud automatically.
     pub preferred: Vec<BackendKind>,
 }
@@ -90,7 +90,7 @@ impl<M: AsrModel> AsrEngine<M> {
         self.config.language.as_deref().unwrap_or("auto")
     }
 
-    /// Backend availability (RecXia `availability()`), per kind.
+    /// Backend availability (KylinASR `availability()`), per kind.
     pub fn probe(&self, kind: BackendKind) -> BackendStatus {
         backend_status(kind)
     }
@@ -123,7 +123,7 @@ impl<M: AsrModel> AsrEngine<M> {
     }
 
     /// Recognize every segment, returning one `Utterance` per segment, with
-    /// segments below `config.min_confidence` filtered out (RecXia semantics).
+    /// segments below `config.min_confidence` filtered out (KylinASR semantics).
     pub fn recognize(&self, frame: &AudioFrame, segments: &[Segment]) -> Vec<Utterance> {
         segments
             .iter()

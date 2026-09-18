@@ -29,8 +29,13 @@ BUILD_ROOT = REPO_ROOT / "build"
 CACHE_ROOT = BUILD_ROOT / ".cache"
 DIST_ROOT = BUILD_ROOT / "dist"
 
-# ScriptContract §3.1: full set of --lang values
-LANGS = ("rust", "python", "swift", "cpp", "dart", )
+# ScriptContract §3.1: full set of --lang values (kylin-sdk-architecture §4 — nine
+# language wrappers: rust, python, swift, cpp, dart, go, node, js-lite, kotlin, arkts).
+LANGS = ("rust", "python", "swift", "cpp", "dart", "go", "node", "js-lite", "kotlin", "arkts")
+
+# Skeleton wrappers: registered so `--lang all` is complete, but they have no
+# in-repo build/test tooling wired yet (Phase 4 conformance). run_step no-ops them.
+SKELETON_LANGS = ("go", "node", "js-lite", "kotlin", "arkts")
 
 # ScriptContract §3.1: multi-language build order. When one language's output feeds
 # another (a Rust core consumed by a Node binding, a C++ core wrapped for ArkTS, ...),
@@ -39,7 +44,7 @@ LANGS = ("rust", "python", "swift", "cpp", "dart", )
 # The Rust core is the provider: the Python wrapper's tests and E2E load the
 # native library that `rust` produced, so rust MUST be built first (ScriptContract
 # §3.1 — never rely on LANGS declaration order for a real dependency).
-BUILD_ORDER = ["rust", "python", "swift", "cpp", "dart"]
+BUILD_ORDER = ["rust", "python", "swift", "cpp", "dart", "go", "node", "js-lite", "kotlin", "arkts"]
 
 # OutputFolder §3.1: full set of platform slugs
 PLATFORM_SLUGS = (
@@ -814,6 +819,14 @@ def run_step(lang, phase, root, platform_slug, config, version=""):
     elif lang == "dart":
         (dart_build if phase == "build" else dart_test)(
             root, platform_slug, config, version)
+    elif lang in SKELETON_LANGS:
+        # Phase 4 (kylin-sdk-architecture conformance): these wrapper languages are
+        # scaffolded but have no in-repo build/test tooling wired yet. They are in
+        # LANGS so `--lang all` is complete; when their toolchain is present they
+        # no-op (skip) instead of failing the build (ScriptContract §3.4: toolchain
+        # readiness is best-effort for skeletons — flip to a real handler as they land).
+        log("  skip [%s] (skeleton wrapper — no build tooling wired yet)" % lang)
+        return
     else:
         fail("run_step(): no toolchain wiring for --lang '%s' (ScriptContract §3.1)" % lang)
 

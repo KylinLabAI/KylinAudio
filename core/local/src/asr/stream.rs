@@ -1,4 +1,4 @@
-//! True streaming / incremental recognition (XiangXia real-time upgrade, G5).
+//! True streaming / incremental recognition (KylinASR real-time upgrade, G5).
 //!
 //! [`WhisperStream`] feeds PCM chunks and produces partial transcripts on a
 //! fixed hop, plus a final segment list on [`WhisperStream::finalize`]. It is
@@ -44,7 +44,7 @@ impl Default for StreamConfig {
 }
 
 /// One recognized segment returned by [`WhisperStream::finalize`]
-/// (RecXia `AsrSegment` shape: text + start/end ms + confidence).
+/// (KylinASR `AsrSegment` shape: text + start/end ms + confidence).
 #[derive(Clone, Debug)]
 pub struct StreamSegment {
     pub text: String,
@@ -53,7 +53,7 @@ pub struct StreamSegment {
     pub confidence: f32,
 }
 
-/// A completed stream result (RecXia `AsrResult` shape).
+/// A completed stream result (KylinASR `AsrResult` shape).
 #[derive(Clone, Debug)]
 pub struct StreamResult {
     pub language: String,

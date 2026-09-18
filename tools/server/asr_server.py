@@ -2,13 +2,13 @@
 """asr_server.py — KylinASR whisper-compatible ASR HTTP server (P5).
 
 A FastAPI server exposing a whisper.cpp/OpenAI-compatible `POST /inference`
-endpoint so RecXia's `AiService.transcribe()` can point at it with **zero
+endpoint so KylinASR's `AiService.transcribe()` can point at it with **zero
 protocol change** — the response carries exactly the fields AiService reads:
 `text`, `language`, `duration` (seconds, float), and
 `segments[].{start, end, text}`.
 
 Pipeline:
-    RecXia AiService → POST /inference (multipart)
+    KylinASR AiService → POST /inference (multipart)
         → KylinASR Python facade (`WhisperASR` + injectable `AsrEngine`, D3)
         → ffmpeg re-encode to 16 kHz mono 16-bit PCM WAV (direct PCM passthrough
           when the upload is already that format and ffmpeg is absent)
@@ -202,7 +202,7 @@ def inference(
 def _normalize(raw_path: Path, out_path: Path, upload_bytes: bytes) -> None:
     """Re-encode any audio to 16 kHz mono 16-bit PCM WAV (whisper input).
 
-    Uses ffmpeg when available (matches RecXia: `-ar 16000 -ac 1 -acodec
+    Uses ffmpeg when available (matches KylinASR: `-ar 16000 -ac 1 -acodec
     pcm_s16le`). Without ffmpeg, only an already-16 kHz mono 16-bit PCM WAV is
     accepted (direct passthrough) — keeps the hermetic test path dependency-free.
     Raises `_UnsupportedFormat` / `subprocess.CalledProcessError` on failure.
@@ -230,7 +230,7 @@ def _normalize(raw_path: Path, out_path: Path, upload_bytes: bytes) -> None:
 
 
 def _verbose_json(result, language: str) -> dict:
-    """Map a KylinASR `AsrResult` -> whisper `verbose_json` (RecXia contract)."""
+    """Map a KylinASR `AsrResult` -> whisper `verbose_json` (KylinASR contract)."""
     duration = result.durationMs / 1000.0
     return {
         "text": result.fullText,

@@ -10,7 +10,7 @@
 /// ```dart
 /// final stream = KylinAsrStream(libraryPath: 'libkylin_asr.dylib', modelPath: 'ggml-base.bin');
 /// stream.feed(pcmChunk, sampleRate: 16000); // -> current partial text
-/// final result = stream.finalize();          // -> AsrResult (RecXia shape)
+/// final result = stream.finalize();          // -> AsrResult (KylinASR shape)
 /// stream.dispose();
 /// ```
 ///
@@ -273,7 +273,7 @@ class KylinAsrStream {
     }
   }
 
-  /// Finalize the stream into an [AsrResult] (RecXia shape) and reset it for
+  /// Finalize the stream into an [AsrResult] (KylinASR shape) and reset it for
   /// reuse on the next utterance.
   AsrResult finalize({int maxSegments = 256}) {
     final native = _StreamNative.load(libraryPath);

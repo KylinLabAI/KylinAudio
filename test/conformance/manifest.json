@@ -1,0 +1,16 @@
+{
+  "_comment": "Conformance view of the GC-P2 fixture contract. The authoritative fixture data (wav paths + min_score) lives in test/fixtures/real_manifest.json and is read by run.py. This file documents the cross-language result contract every wrapper must satisfy.",
+  "result_contract": {
+    "shape": "AsrResult",
+    "fields": {
+      "fullText": "string — re-joined segment texts (KylinASR AsrResult)",
+      "language": "string — BCP-47-ish tag (zh/en/...)",
+      "durationMs": "int — total audio duration in ms",
+      "segments": "AsrSegment[] — {text, start_ms, end_ms, confidence}"
+    },
+    "segment_shape": "AsrSegment — text (utf-8), start_ms (ms), end_ms (ms), confidence [0,1]"
+  },
+  "suites": {
+    "real": "test/fixtures/real_manifest.json (per-fixture min_score accuracy gate)"
+  }
+}

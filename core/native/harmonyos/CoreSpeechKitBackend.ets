@@ -27,7 +27,7 @@ export class CoreSpeechKitBackend {
   }
 
   /**
-   * RecXia availability(): the device must declare the speech-recognition
+   * KylinASR availability(): the device must declare the speech-recognition
    * system capability. Engine creation (service up) is verified lazily in
    * recognize() — probing with a full createEngine here would be too heavy.
    */

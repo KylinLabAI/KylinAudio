@@ -9,9 +9,9 @@
 /// - Local AI  → C core via `dart:ffi` (whisper.cpp, works offline)
 /// - Cloud ASR → HTTP (network I/O only, opt-in)
 ///
-/// The public API is isomorphic to RecXia's `sancask_asr_engine` package
-/// (`AsrEngine` / `AsrConfig` / `AsrSegment` / `AsrResult` / providers), so a
-/// consumer can swap the import without touching call sites.
+/// The public API follows the KylinASR `kylin_asr` contract
+/// (`AsrEngine` / `AsrConfig` / `AsrSegment` / `AsrResult` / providers), shared
+/// across every language wrapper, so consumers get identical behavior.
 ///
 /// Usage (Dart):
 /// ```dart

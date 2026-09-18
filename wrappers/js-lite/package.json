@@ -1,0 +1,15 @@
+{
+  "name": "@kylin/asr-js-lite",
+  "version": "0.1.0",
+  "description": "WASM (browser/edge) thin binding for libkylin_asr (KylinASR C ABI)",
+  "type": "module",
+  "main": "index.mjs",
+  "scripts": {
+    "test": "node --test"
+  },
+  "kylin": {
+    "abi": "kylin_asr",
+    "runtime": "wasm32 (emscripten)",
+    "binaryResolution": "vendor|CDN"
+  }
+}

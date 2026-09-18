@@ -61,8 +61,8 @@ class AsrConfig {
     this.language = 'auto',
   });
 
-  /// RecXia-compatible privacy-first default: system ASR first, no cloud/local
-  /// fallback. Kept for drop-in parity with `sancask_asr_engine.AsrConfig`.
+  /// KylinASR privacy-first default: system ASR first, no cloud/local
+  /// fallback. Kept for drop-in parity across KylinASR language wrappers.
   const AsrConfig.privacyFirst()
       : preferred = AsrEngineType.system,
         fallback = const [],

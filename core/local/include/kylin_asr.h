@@ -13,20 +13,20 @@ typedef struct KylinAsrHandle KylinAsrHandle;
 typedef struct KylinVadStreamHandle KylinVadStreamHandle;
 typedef struct KylinStreamHandle KylinStreamHandle;
 
-/* Backend kinds (RecXia AsrConfig.preferred chain) */
+/* Backend kinds (KylinASR AsrConfig.preferred chain) */
 enum {
     KYLIN_BACKEND_SYSTEM = 0,
     KYLIN_BACKEND_LOCAL = 1,
     KYLIN_BACKEND_CLOUD = 2,
 };
 
-/* Backend availability (RecXia availability()) */
+/* Backend availability (KylinASR availability()) */
 enum {
     KYLIN_BACKEND_AVAILABLE = 0,
     KYLIN_BACKEND_UNAVAILABLE = 1,
 };
 
-/* A single recognized segment (RecXia AsrSegment) */
+/* A single recognized segment (KylinASR AsrSegment) */
 #define KYLIN_SEGMENT_TEXT_CAP 256
 typedef struct KylinSegment {
     char text[KYLIN_SEGMENT_TEXT_CAP];
@@ -81,7 +81,7 @@ int kylin_asr_recognize_stream(KylinAsrHandle* h,
  *  Returns KYLIN_BACKEND_AVAILABLE / KYLIN_BACKEND_UNAVAILABLE, -2 on invalid. */
 int kylin_asr_probe(int backend);
 
-/** V2 (RecXia AsrResult contract): VAD -> recognize each segment -> segments.
+/** V2 (KylinASR AsrResult contract): VAD -> recognize each segment -> segments.
  *  Fills `out_language` ("zh"/"en"/"auto"), `out_duration_ms` (total audio ms),
  *  and up to `max_segments` KylinSegment entries. Segments below the engine's
  *  `min_confidence` are filtered out.
@@ -140,7 +140,7 @@ int kylin_asr_stream_feed(KylinStreamHandle* h,
 int kylin_asr_stream_partial(KylinStreamHandle* h,
                              char* out_text, int text_capacity);
 
-/** Finalize the stream: returns the final segments (RecXia `AsrSegment`
+/** Finalize the stream: returns the final segments (KylinASR `AsrSegment`
  *  shape) and resets the stream for reuse. Same contract as
  *  `kylin_asr_recognize_v2`: fills `out_language`, `out_duration_ms` and up to
  *  `max_segments` KylinSegment entries. Returns the number of segments written
@@ -149,6 +149,15 @@ int kylin_asr_stream_finalize(KylinStreamHandle* h,
                               char* out_language, int language_capacity,
                               long long* out_duration_ms,
                               KylinSegment* segments, int max_segments);
+
+/** Retrieve the last error message (detailed-error interface, §2.2).
+ *
+ * Writes the most recent error into `out` (capacity `cap`) and clears it.
+ * Returns 0 on success, -1 if truncated, -2 if `out` is null/zero-capacity,
+ * or 1 if no error is pending (writes an empty string). Call immediately after
+ * a function returns an error code.
+ */
+int kylin_last_error(char* out, int cap);
 
 #ifdef __cplusplus
 }

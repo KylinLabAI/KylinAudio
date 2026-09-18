@@ -72,7 +72,7 @@ class SpeechRecognizerBackend(
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** RecXia availability(): recognizer present on device && RECORD_AUDIO granted. */
+    /** KylinASR availability(): recognizer present on device && RECORD_AUDIO granted. */
     fun isAvailable(): Boolean =
         SpeechRecognizer.isAvailable(appContext) &&
             appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==

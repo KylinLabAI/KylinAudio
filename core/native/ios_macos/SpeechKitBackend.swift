@@ -13,7 +13,7 @@ struct KylinSegment {
     let text: String
     let startSec: Double
     let endSec: Double
-    /// 1.0 when the platform exposes no per-segment confidence (RecXia semantics).
+    /// 1.0 when the platform exposes no per-segment confidence (KylinASR semantics).
     let confidence: Double
 
     init(text: String, startSec: Double, endSec: Double, confidence: Double = 1.0) {
@@ -173,7 +173,7 @@ final class SpeechKitBackend {
         }
     }
 
-    /// RecXia availability(): speech service supported on this OS && authorized.
+    /// KylinASR availability(): speech service supported on this OS && authorized.
     /// Authorization must be granted first (see [requestAuthorization]).
     static func availability() -> Bool {
 #if os(iOS)

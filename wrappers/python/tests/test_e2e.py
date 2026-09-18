@@ -41,7 +41,7 @@ def test_recognize_v2_returns_asr_result_shape():
         assert s.text
         assert 0 <= s.start_ms <= s.end_ms
         assert 0.0 <= s.confidence <= 1.0
-    # fullText is re-joined from segments (RecXia semantics).
+    # fullText is re-joined from segments (KylinASR semantics).
     assert res.fullText == " ".join(s.text for s in res.segments)
 
 

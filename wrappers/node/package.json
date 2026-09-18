@@ -1,0 +1,17 @@
+{
+  "name": "@kylin/asr-node",
+  "version": "0.1.0",
+  "description": "Node thin FFI binding for libkylin_asr (KylinASR C ABI)",
+  "main": "index.js",
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "koffi": "^2.9.0"
+  },
+  "kylin": {
+    "abi": "kylin_asr",
+    "binaryResolution": "vendor|build|<system>"
+  }
+}

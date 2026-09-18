@@ -2,7 +2,7 @@
 """run_test.py — KylinASR test harness (P6 + GC-P2 real-speech gate).
 
 Discovers fixtures under a fixtures directory ({lang}_{length}.wav + .txt), runs
-each through the ASR backend, and reports accuracy / timing. Mirrors RecXia's
+each through the ASR backend, and reports accuracy / timing. Mirrors KylinASR's
 `test/run_test.py` (single / regression / benchmark + accuracy threshold).
 
 Suites (--suite):
@@ -13,7 +13,7 @@ Suites (--suite):
     `gen_speech_fixtures.sh`), gated by per-fixture thresholds from
     `<fixtures-dir>/real_manifest.json` ({stem: min_score}). With `--model`,
     regression mode fails when any fixture scores below its manifest threshold
-    (the GC-P2 accuracy gate, RecXia caliber: short >= 0.60 / multi >= 0.50).
+    (the GC-P2 accuracy gate, KylinASR caliber: short >= 0.60 / multi >= 0.50).
 
 Backends:
   * Demo (default) — deterministic, hermetic, no weights. Validates the whole

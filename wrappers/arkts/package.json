@@ -1,0 +1,10 @@
+{
+  "name": "@kylin/asr-arkts",
+  "version": "0.1.0",
+  "description": "OHOS ArkTS thin binding for libkylin_asr (KylinASR C ABI)",
+  "main": "src/main/ets/kylinasr/KylinAsr.ets",
+  "kylin": {
+    "abi": "kylin_asr",
+    "runtime": "ohos (NAPI)"
+  }
+}

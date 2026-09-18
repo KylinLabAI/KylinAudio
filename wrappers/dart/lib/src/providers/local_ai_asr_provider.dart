@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -69,6 +70,9 @@ typedef _RecognizeV2Dart = int Function(
 typedef _ProbeNative = Int32 Function(Int32 backend);
 typedef _ProbeDart = int Function(int backend);
 
+typedef _LastErrorNative = Int32 Function(Pointer<Uint8> out, Int32 cap);
+typedef _LastErrorDart = int Function(Pointer<Uint8> out, int cap);
+
 /// Lazy, per-path cached FFI binding to `libkylin_asr`.
 class _Native {
   final DynamicLibrary lib;
@@ -76,13 +80,16 @@ class _Native {
   final _DestroyDart destroy;
   final _RecognizeV2Dart recognizeV2;
   final _ProbeDart probe;
+  final _LastErrorDart lastError;
 
   _Native(this.lib)
       : create = lib.lookupFunction<_CreateNative, _CreateDart>('kylin_asr_create'),
         destroy = lib.lookupFunction<_DestroyNative, _DestroyDart>('kylin_asr_destroy'),
         recognizeV2 =
             lib.lookupFunction<_RecognizeV2Native, _RecognizeV2Dart>('kylin_asr_recognize_v2'),
-        probe = lib.lookupFunction<_ProbeNative, _ProbeDart>('kylin_asr_probe');
+        probe = lib.lookupFunction<_ProbeNative, _ProbeDart>('kylin_asr_probe'),
+        lastError =
+            lib.lookupFunction<_LastErrorNative, _LastErrorDart>('kylin_last_error');
 
   static final Map<String, _Native> _cache = {};
 
@@ -130,9 +137,33 @@ class LocalAiAsrProvider implements AsrProvider {
   });
 
   /// Lazily-created engine handle — the whisper model is loaded ONCE per
-  /// provider instance, not per call (XiangXia load-once semantics). Released
+  /// provider instance, not per call (KylinASR load-once semantics). Released
   /// by [dispose].
   Pointer<KylinAsrHandle>? _handle;
+
+  /// Resolve the core binary (kylin-sdk-architecture §8 consumption order):
+  /// explicit `libraryPath` -> $KYLINASR_LIB -> published `vendor/` dir -> null.
+  String? _tryResolveLibraryPath() {
+    final explicit = libraryPath;
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    final env = Platform.environment['KYLINASR_LIB'];
+    if (env != null && env.isNotEmpty) return env;
+    final vendor = File('vendor/${_libBase()}');
+    if (vendor.existsSync()) return vendor.path;
+    return null;
+  }
+
+  String _resolvedLibraryPath() =>
+      _tryResolveLibraryPath() ??
+      (throw StateError(
+          'LocalAiAsrProvider: libraryPath is required (set it, or KYLINASR_LIB, '
+          'or drop libkylin_asr into vendor/)'));
+
+  static String _libBase() {
+    if (Platform.isWindows) return 'kylin_asr.dll';
+    if (Platform.isMacOS) return 'libkylin_asr.dylib';
+    return 'libkylin_asr.so';
+  }
 
   /// Load (or reuse) the engine handle for this provider's model/language.
   Pointer<KylinAsrHandle> _ensureHandle(_Native native) {
@@ -147,7 +178,22 @@ class LocalAiAsrProvider implements AsrProvider {
     try {
       final h = native.create(modelPtr, cfgPtr ?? nullptr);
       if (h == nullptr) {
-        throw StateError('LocalAiAsrProvider: failed to load model: $modelPath');
+        final buf = calloc<Uint8>(4096);
+        String detail = '';
+        try {
+          native.lastError(buf, 4096);
+          final bytes = <int>[];
+          for (var i = 0; i < 4096; i++) {
+            final b = buf[i];
+            if (b == 0) break;
+            bytes.add(b);
+          }
+          detail = utf8.decode(bytes);
+        } finally {
+          malloc.free(buf);
+        }
+        throw StateError('LocalAiAsrProvider: failed to load model: $modelPath'
+            '${detail.isNotEmpty ? " ($detail)" : ""}');
       }
       _handle = h;
       return h;
@@ -162,7 +208,7 @@ class LocalAiAsrProvider implements AsrProvider {
   void dispose() {
     final h = _handle;
     if (h != null) {
-      _Native.load(libraryPath!).destroy(h);
+      _Native.load(_resolvedLibraryPath()).destroy(h);
       _handle = null;
     }
   }
@@ -172,14 +218,12 @@ class LocalAiAsrProvider implements AsrProvider {
 
   @override
   Future<bool> isAvailable() async {
-    if (modelPath == null ||
-        modelPath!.isEmpty ||
-        libraryPath == null ||
-        libraryPath!.isEmpty) {
+    final lib = _tryResolveLibraryPath();
+    if (modelPath == null || modelPath!.isEmpty || lib == null) {
       return false;
     }
     try {
-      final native = _Native.load(libraryPath!);
+      final native = _Native.load(lib);
       return native.probe(_kylinBackendLocal) == _kylinBackendAvailable;
     } catch (_) {
       return false;
@@ -188,20 +232,18 @@ class LocalAiAsrProvider implements AsrProvider {
 
   @override
   Future<AsrResult> recognize(String wavPath) async {
-    if (modelPath == null ||
-        modelPath!.isEmpty ||
-        libraryPath == null ||
-        libraryPath!.isEmpty) {
-      throw StateError('LocalAiAsrProvider: libraryPath and modelPath are required');
+    if (modelPath == null || modelPath!.isEmpty) {
+      throw StateError('LocalAiAsrProvider: modelPath is required');
     }
+    final lib = _resolvedLibraryPath();
     final log = logger('local-ai');
     log.info('recognize start', {
       'wav': wavPath,
       'model': modelPath,
-      'library': libraryPath,
+      'library': lib,
     });
 
-    final native = _Native.load(libraryPath!);
+    final native = _Native.load(lib);
     final wav = parseWavFile(wavPath);
     return _recognizeWithHandle(native, _ensureHandle(native), wav, log);
   }

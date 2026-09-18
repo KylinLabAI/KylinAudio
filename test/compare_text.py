@@ -2,7 +2,7 @@
 """compare_text.py — textual similarity for ASR fixtures (P6 / GC-P2).
 
 Normalizes two transcripts and reports an accuracy-like score on [0,1], used by
-`../run_test.py` to enforce per-fixture accuracy thresholds (RecXia `test/`
+`../run_test.py` to enforce per-fixture accuracy thresholds (KylinASR `test/`
 `compare_text.py` analogue).
 
 Normalization (token-level, language-tolerant):

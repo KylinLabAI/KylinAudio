@@ -1,8 +1,9 @@
 """Tests for the high-level Python facades (P3).
 
 Covers:
-  * `WhisperASR` — XiangXia-compatible `transcribe(bytes) -> str`
-  * `CloudAsrProvider` — opt-in HTTP provider (RecXia `/inference` contract)
+  * `WhisperASR` — KylinASR `transcribe(bytes) -> str`
+  * `CloudAsrProvider` — opt-in HTTP provider (whisper `/inference` contract),
+    imported from `kylin_asr.extras` (kept out of the thin wrapper).
 
 The real-model `transcribe` E2E is skipped unless `KYLIN_ASR_MODEL` points at a
 downloaded ggml model (see `scripts/fetch_model.sh`).
@@ -14,6 +15,7 @@ import os
 import struct
 import sys
 import wave
+import urllib.error
 
 import pytest
 
@@ -21,11 +23,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from kylin_asr import (  # noqa: E402
     AsrResult,
     AsrSegment,
-    CloudAsrProvider,
     WhisperASR,
     parse_wav_bytes,
 )
+from kylin_asr.extras import CloudAsrProvider  # noqa: E402
 import kylin_asr.kylin_asr as kylin_asr  # noqa: E402
+import kylin_asr.extras as kylin_extras  # noqa: E402
 
 MODEL = os.environ.get("KYLIN_ASR_MODEL", "")
 needs_model = pytest.mark.skipif(
@@ -117,7 +120,7 @@ def test_parse_wav_bytes_rejects_truncated_data_chunk():
 
 @needs_model
 def test_whisper_asr_transcribe_bytes_returns_str():
-    # XiangXia ASREngine contract: bytes in, transcript string out.
+    # KylinASR ASREngine contract: bytes in, transcript string out.
     sr = 16000
     pcm = [0] * sr + sine_pcm(sr, 0.6, 440.0, 0.5) + [0] * (sr // 2)
     wav = build_wav_bytes(sr, pcm)
@@ -198,7 +201,7 @@ def test_faster_whisper_engine_reports_missing_dependency():
     try:
         import faster_whisper  # noqa: F401
     except ImportError:
-        engine = kylin_asr.FasterWhisperEngine()
+        engine = kylin_extras.FasterWhisperEngine()
         try:
             with pytest.raises(RuntimeError, match="faster-whisper"):
                 engine.transcribe(build_wav_bytes(16000, [0] * 160))
@@ -300,7 +303,7 @@ def test_cloud_provider_recognize_parses_verbose_json(monkeypatch):
 
 def test_cloud_provider_http_error_raises_runtime_error(monkeypatch):
     def fake_urlopen(req, timeout=None):
-        raise kylin_asr.urllib.error.HTTPError(
+        raise urllib.error.HTTPError(
             "http://x/inference", 500, "Internal Server Error", None, None
         )
 
@@ -318,7 +321,7 @@ def test_cloud_provider_http_error_raises_runtime_error(monkeypatch):
 def test_build_multipart_escapes_disposition_values():
     # Quotes / CR / LF in a *filename* must not break out of Content-Disposition.
     # Field *values* stay raw (they are body content, not headers).
-    body, ct = kylin_asr._build_multipart(
+    body, ct = kylin_extras._build_multipart(
         [("language", 'zh"x')],
         [("file", 'a"b\r\nc.wav', b"DATA")],
         "BOUND",

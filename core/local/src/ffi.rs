@@ -5,6 +5,7 @@
 //! strings use caller-provided buffers. Breaking any symbol requires an api.md
 //! update + version bump (see `binary-distribution.md`).
 
+use std::cell::RefCell;
 use std::ffi::{c_char, c_float, c_int, CStr};
 use std::ptr;
 
@@ -14,6 +15,17 @@ use crate::asr::{
 };
 use crate::audio::AudioFrame;
 use crate::vad::{Vad, VadConfig, VadStream};
+
+/// Per-thread buffer holding the most recent error detail (KylinASR detailed
+/// error interface, kylin-sdk-architecture.md §2.2). Wrappers read it via
+/// `kylin_last_error` after a function returns an error code, then it is cleared.
+thread_local! {
+    static LAST_ERROR: RefCell<Option<String>> = RefCell::new(None);
+}
+
+fn set_last_error(msg: String) {
+    LAST_ERROR.with(|e| *e.borrow_mut() = Some(msg));
+}
 
 /// Opaque VAD engine handle.
 #[repr(C)]
@@ -28,7 +40,7 @@ pub struct KylinAsrHandle {
     engine: AsrEngine<Box<dyn AsrModel>>,
 }
 
-/// A single recognized segment (RecXia `AsrSegment`), returned by
+/// A single recognized segment (KylinASR `AsrSegment`), returned by
 /// `kylin_asr_recognize_v2`. Caller-provided fixed-size text buffer.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -290,10 +302,12 @@ pub extern "C" fn kylin_asr_create(
             match WhisperCppModel::new(&path, language.as_deref(), n_threads) {
                 Ok(m) => Box::new(m),
                 Err(e) => {
-                    eprintln!(
+                    let msg = format!(
                         "kylin_asr_create: failed to load whisper model '{}': {}",
                         path, e
                     );
+                    eprintln!("{}", msg);
+                    set_last_error(msg);
                     return ptr::null_mut();
                 }
             }
@@ -399,7 +413,7 @@ pub extern "C" fn kylin_asr_recognize_stream(
     0
 }
 
-/// Backend availability (RecXia `availability()`), per `BackendKind`.
+/// Backend availability (KylinASR `availability()`), per `BackendKind`.
 /// `backend` is a `KYLIN_BACKEND_*` value; returns `BackendStatus` as `int`,
 /// or -2 for an invalid kind.
 #[no_mangle]
@@ -410,7 +424,7 @@ pub extern "C" fn kylin_asr_probe(backend: c_int) -> c_int {
     }
 }
 
-/// V2 recognize (RecXia `AsrResult` contract): VAD -> recognize each segment,
+/// V2 recognize (KylinASR `AsrResult` contract): VAD -> recognize each segment,
 /// returning `language`, total `duration_ms`, and a caller-provided
 /// `KylinSegment` array. Segments below `config.min_confidence` are filtered.
 /// Returns the number of segments written (>= 0), -1 if the language was
@@ -505,7 +519,12 @@ pub extern "C" fn kylin_asr_stream_create(
     match WhisperStream::new(&path, config) {
         Ok(stream) => Box::into_raw(Box::new(KylinStreamHandle { stream })),
         Err(e) => {
-            eprintln!("kylin_asr_stream_create: failed to load whisper model '{}': {}", path, e);
+            let msg = format!(
+                "kylin_asr_stream_create: failed to load whisper model '{}': {}",
+                path, e
+            );
+            eprintln!("{}", msg);
+            set_last_error(msg);
             ptr::null_mut()
         }
     }
@@ -555,7 +574,7 @@ pub extern "C" fn kylin_asr_stream_partial(
     unsafe { write_cstr(out_text, text_capacity, &text) }
 }
 
-/// Finalize the stream: returns the final segments (RecXia `AsrSegment`
+/// Finalize the stream: returns the final segments (KylinASR `AsrSegment`
 /// shape) and resets the stream for reuse. Same contract as
 /// `kylin_asr_recognize_v2`: returns the number of segments written (>= 0),
 /// -1 if the language was truncated, -2 on invalid arguments.
@@ -607,6 +626,26 @@ pub extern "C" fn kylin_asr_stream_finalize(
         }
     }
     n as c_int
+}
+
+/// Retrieve the last error message (KylinASR detailed-error interface, §2.2).
+///
+/// Writes the most recent error into `out` (capacity `cap`) and clears it.
+/// Returns 0 on success (message present), -1 if truncated, -2 if `out` is
+/// null/zero-capacity, or 1 if there was no pending error (writes an empty
+/// string). Call this immediately after any function returns an error code.
+#[no_mangle]
+pub extern "C" fn kylin_last_error(out: *mut c_char, cap: c_int) -> c_int {
+    let msg = LAST_ERROR.with(|e| e.borrow_mut().take());
+    match msg {
+        Some(m) => unsafe { write_cstr(out, cap, &m) },
+        None => {
+            unsafe {
+                write_cstr(out, cap, "");
+            }
+            1
+        }
+    }
 }
 
 #[cfg(test)]
