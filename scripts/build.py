@@ -29,8 +29,10 @@ BUILD_ROOT = REPO_ROOT / "build"
 CACHE_ROOT = BUILD_ROOT / ".cache"
 DIST_ROOT = BUILD_ROOT / "dist"
 
-# ScriptContract §3.1: full set of --lang values (kylin-sdk-architecture §4 — nine
-# language wrappers: rust, python, swift, cpp, dart, go, node, js-lite, kotlin, arkts).
+# ScriptContract §3.1: full set of --lang values (kylin-sdk-architecture §4 — the
+# rust core plus nine language wrappers: python, swift, cpp, dart, go, node,
+# js-lite, kotlin, arkts). rust is the core provider (it builds the native lib the
+# other wrappers ctypes-load); it is listed first in LANGS for build ordering.
 LANGS = ("rust", "python", "swift", "cpp", "dart", "go", "node", "js-lite", "kotlin", "arkts")
 
 # Skeleton wrappers: registered so `--lang all` is complete, but they have no
@@ -880,6 +882,32 @@ def cmd_build(args):
     return 0
 
 
+def run_conformance():
+    """Second test layer (kylin-sdk-architecture.md §6): cross-language conformance.
+
+    Runs `test/conformance/run.py --lang all`, which executes the SAME fixture set
+    through every installed wrapper and asserts result-shape equivalence (Iron Rule
+    #3 — one implementation, consistent everywhere). It is the mandatory consistency
+    gate for `test --lang all`; a non-zero exit from the harness fails the build
+    (ScriptContract §3.4). The harness self-skips (exit 0) when no native lib or the
+    real-speech model is absent — a SKIP is reported green but means "not executed",
+    not "nothing diverged"; only a run where the harness actually executed fixtures
+    (model present) certifies cross-language consistency.
+    """
+    log("conformance (cross-language, §6 second layer)")
+    harness = REPO_ROOT / "test" / "conformance" / "run.py"
+    if not harness.is_file():
+        fail("conformance harness missing: %s" % harness)
+    try:
+        rc = subprocess.run([sys.executable, str(harness), "--lang", "all"],
+                            cwd=str(REPO_ROOT)).returncode
+    except FileNotFoundError:
+        fail("python interpreter not found while running the conformance harness")
+    if rc != 0:
+        fail("cross-language conformance FAILED (harness exit %d)" % rc)
+    return 0
+
+
 def cmd_test(args):
     """ScriptContract §2.2: per-language smoke + cross-language conformance (mandatory CI gate)."""
     langs = ordered_langs(select_langs(args.lang, args.strict))
@@ -889,6 +917,10 @@ def cmd_test(args):
     log("test %s %s %s (%s)" % (PRODUCT, version, platform_slug, args.config))
     for lang in langs:
         run_step(lang, "test", root / "test", platform_slug, args.config, version)
+    # The consistency gate only makes sense when the whole language set is exercised
+    # (kylin-sdk-architecture.md §6: "run the same fixtures through every wrapper").
+    if args.lang == "all" and not args.no_conformance:
+        run_conformance()
     return 0
 
 
@@ -1108,6 +1140,8 @@ def main():
     add_common(p_build)
     p_test = subparsers.add_parser("test", help="smoke + conformance (ScriptContract §2.2)")
     add_common(p_test)
+    p_test.add_argument("--no-conformance", action="store_true",
+                        help="skip the cross-language conformance gate (ScriptContract §2.2 §6)")
     p_clean = subparsers.add_parser("clean", help="graded cleanup (ScriptContract §2.3)")
     p_clean.add_argument("level", nargs="?", default="default",
                          help="artifact | obj | cache | all (default: clears build/<p>/<c>, does not clear .cache)")

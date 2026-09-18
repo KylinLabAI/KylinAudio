@@ -115,6 +115,37 @@ jobs:
           if-no-files-found: ignore
 
   # ------------------------------------------------------------------
+  # GC-P3 — cross-language conformance gate (kylin-sdk-architecture.md §6,
+  # second test layer / Iron Rule #3). Builds + stages the native lib, fetches
+  # the ggml-base model, then runs the script-owned harness
+  # `test/conformance/run.py --lang all`, which executes the SAME fixture set
+  # through every installed wrapper and asserts result-shape equivalence. The
+  # Python wrapper is the only one with a live runner today; the other eight
+  # wrappers are simply not registered yet (Phase 4) and are not exercised until
+  # their toolchain wiring lands. Tag-only
+  # so the hermetic gates never depend on HuggingFace reachability by default.
+  # The harness is invoked directly (not via `build.py test --lang all`) so the
+  # gate does not pull in uninstalled cpp/dart/swift toolchains under --strict.
+  # ------------------------------------------------------------------
+  conformance:
+    name: Cross-language conformance (§6)
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Fetch whisper.cpp base model
+        run: bash scripts/fetch_model.sh base
+      - name: Build + stage native lib (script-owned)
+        run: python3 scripts/build.py build --lang rust --platform linux-x64 --version "${{ github.ref_name }}" --allow-cross --strict
+      - name: Cross-language conformance (script-owned)
+        env:
+          KYLINASR_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
+        run: python3 test/conformance/run.py --lang all
+
+  # ------------------------------------------------------------------
   # P1 whisper.cpp smoke — manual workflow_dispatch only (downloads ~142MB
   # base model). Kept out of the default matrix so hermetic gates never
   # depend on HuggingFace reachability.
