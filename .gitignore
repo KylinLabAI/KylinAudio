@@ -44,6 +44,11 @@ __pycache__/
 dist/*
 !dist/README.md
 
+# Kotlin wrapper (generated artifacts, not source)
+wrappers/kotlin/.gradle/
+wrappers/kotlin/bin/
+wrappers/kotlin/build/
+
 # Docs symlink (machine-specific absolute path)
 docs/engineering
 docs/production
