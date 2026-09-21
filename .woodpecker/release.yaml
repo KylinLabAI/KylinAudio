@@ -89,6 +89,8 @@ publish-hub:
     - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/windows/dist/* build/dist/ 2>/dev/null || true
     - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/linux/dist/* build/dist/ 2>/dev/null || true
     # KylinArtifacts CLI lives in the central-store checkout (not a package install).
+    # Gitee primary (KylinLab/KylinArtifacts) — GitHub mirror KylinLabAI/KylinArtifacts
+    # is the same store; both are valid clone sources (matches the GitHub Actions workflows).
     - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" https://gitee.com/KylinLab/KylinArtifacts.git "$KYLINARTIFACTS_DIR"
     # release-type is derived from the version (official for a plain vX.Y.Z) by the script.
     - python3 scripts/build.py publish --version "$CI_COMMIT_TAG" --strict

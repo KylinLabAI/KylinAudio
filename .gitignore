@@ -33,7 +33,6 @@ wrappers/python/dist/
 # Single build artifact root — everything (obj, bin, lib, stage, pkg, dist, host,
 # .cache) lives here. See scripts/build.py / AGENTS.md (OutputFolder §0).
 /build/
-__pycache__/
 
 # Local build script legacy out-dir (all steps now redirect into build/)
 /out/
