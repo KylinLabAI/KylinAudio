@@ -13,7 +13,9 @@
 # Rust
 /target/
 **/target/
-Cargo.lock
+# NOTE: Cargo.lock is a dependency lock file and MUST be committed (never
+# gitignored) per the Unified Build contract (3rdModule §0/§4). It is generated
+# by `cargo generate-lockfile` / any `cargo build` and tracked at repo root.
 
 # Python
 __pycache__/

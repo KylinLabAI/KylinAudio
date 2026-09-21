@@ -1,0 +1,97 @@
+# .woodpecker/ci.yaml — INTERNAL TEST ENV (pre-release `vX.Y.Z-rcN` tags)
+#
+# Compliance control flow (KylinLab.OPC/KylinAgents/guidelines/common.md):
+#   Knowledge (ReleaseAndDistribution docs + qa-release-manager/DevOps/woodpecker-setup.md)
+#     → Skill (app-ci-workflow-creator, Woodpecker backend)
+#     → this file (project build-script orchestration).
+#
+# Single source of truth for this fork's fleet/routing:
+#   knowledges/qa-release-manager/DevOps/woodpecker-setup.md
+# Structure template:
+#   agents/qa-release-manager/skills/app-ci-workflow-creator/references/woodpecker-ci.yaml
+#
+# Invariants (same as GitHub Actions — Engine § / ScriptContract §):
+#   - Thin caller (Rule 0): every step is ONE `scripts/build.py <subcommand>`. No inline
+#     cargo/npm/gradle/swift. `--strict` AND `--allow-cross` mandatory on every call.
+#   - Single artifact root `build/`; delivery staging `build/dist/` (`.gitignore`: /build/).
+#   - Tag split (Engine §5): `vX.Y.Z-rcN` → pre-release → KylinArtifacts internal QA ONLY
+#     (no source-repo release, no Gitee mirror). QA pulls via `kyart pull`.
+#   - `publish` derives release-type from the -rcN suffix; caller NEVER passes --release-type.
+#   - OS routing by `labels: { platform: <os>/<arch> }` (this fork: linux/amd64,
+#     windows/amd64, darwin/amd64 — the amd64 agent binary on Apple Silicon reports
+#     darwin/amd64, NOT darwin/arm64). Never hardcode darwin/arm64.
+#   - Cross-agent hand-off: zero-credential LAN Samba bridge at 192.168.3.158:/artifacts
+#     (guest share; no secret). The Linux hub is the convergence point.
+#   - KylinASR = binary Rust SDK (PRODUCT=kylinasr, version from kylin_asr.version=v0.1.0).
+#     Per OS we build+package the native lib (`--lang rust`); the Python wheel is built
+#     once on the Linux agent (platform `any`). All stages land in build/dist/ and are
+#     gathered by the Linux HUB, which runs the single `publish` to KylinArtifacts.
+
+---
+build-macos:
+  labels: { platform: darwin/amd64 }
+  when:
+    event: tag
+    evaluate: 'tag =~ "^v[0-9.]+-rc[0-9]+$"'
+  commands:
+    - python3 scripts/build.py build --lang rust --platform darwin-arm64 --version "$CI_COMMIT_TAG" --allow-cross --strict
+    - python3 scripts/build.py package --lang rust --platform darwin-arm64 --version "$CI_COMMIT_TAG" --allow-cross --strict
+    - python3 scripts/build.py build --lang rust --platform darwin-x64 --version "$CI_COMMIT_TAG" --allow-cross --strict
+    - python3 scripts/build.py package --lang rust --platform darwin-x64 --version "$CI_COMMIT_TAG" --allow-cross --strict
+    # Native lib present from the rust build above → python conformance can ctypes-load it.
+    - python3 scripts/build.py test --lang rust,python --platform darwin-arm64 --version "$CI_COMMIT_TAG" --allow-cross --strict
+    # Push delivery staging + native stage/ to the zero-credential Samba bridge.
+    - mkdir -p /tmp/km-art && mount_smbfs //guest@192.168.3.158/artifacts /tmp/km-art
+    - rsync -a --prune-empty-dirs --include='*/' --include='build/dist/***' --include='build/*/release/stage/***' --exclude='*' ./ /tmp/km-art/"$CI_PIPELINE_NUMBER"/macos/
+    - umount /tmp/km-art || true
+
+build-windows:
+  labels: { platform: windows/amd64 }
+  when:
+    event: tag
+    evaluate: 'tag =~ "^v[0-9.]+-rc[0-9]+$"'
+  commands:
+    - python scripts/build.py build --lang rust --platform windows-x64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
+    - python scripts/build.py package --lang rust --platform windows-x64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
+    - python scripts/build.py test --lang rust,python --platform windows-x64 --version "%CI_COMMIT_TAG%" --allow-cross --strict
+    - robocopy build\dist \\192.168.3.158\artifacts\%CI_PIPELINE_NUMBER%\windows\dist /e /nfl /ndl
+    - robocopy build\windows-x64\release\stage \\192.168.3.158\artifacts\%CI_PIPELINE_NUMBER%\windows\stage /e /nfl /ndl
+
+build-linux:
+  labels: { platform: linux/amd64 }
+  when:
+    event: tag
+    evaluate: 'tag =~ "^v[0-9.]+-rc[0-9]+$"'
+  commands:
+    - python3 scripts/build.py build --lang rust --platform linux-x64 --version "$CI_COMMIT_TAG" --allow-cross --strict
+    - python3 scripts/build.py package --lang rust --platform linux-x64 --version "$CI_COMMIT_TAG" --allow-cross --strict
+    # Build the Python wheel once here (platform `any`; bundles the linux-x64 native lib).
+    - python3 scripts/build.py build --lang python --platform linux-x64 --version "$CI_COMMIT_TAG" --strict
+    - python3 scripts/build.py package --lang python --platform linux-x64 --version "$CI_COMMIT_TAG" --strict
+    - python3 scripts/build.py test --lang rust,python --platform linux-x64 --version "$CI_COMMIT_TAG" --allow-cross --strict
+    - mkdir -p /srv/artifacts/"$CI_PIPELINE_NUMBER"/linux
+    - cp -r build/dist /srv/artifacts/"$CI_PIPELINE_NUMBER"/linux/ 2>/dev/null || true
+    - cp -r build/*/release/stage /srv/artifacts/"$CI_PIPELINE_NUMBER"/linux/stage 2>/dev/null || true
+
+# Linux HUB — converge every OS's staging and publish to KylinArtifacts (internal QA ONLY).
+# The hub holds the tokens + network egress, so it is the only step that touches the store.
+publish-hub:
+  labels: { platform: linux/amd64 }
+  depends_on: [ build-macos, build-windows, build-linux ]
+  when:
+    event: tag
+    evaluate: 'tag =~ "^v[0-9.]+-rc[0-9]+$"'
+  secrets: [ GH_CI_PUBLIC_TOKEN, GITEE_RELEASE_TOKEN ]
+  environment:
+    KYLINARTIFACTS_VERSION: master
+    KYLINARTIFACTS_DIR: /tmp/kylinartifacts
+  commands:
+    # Collect each OS's delivery staging from the bridge share into build/dist/.
+    - mkdir -p build/dist
+    - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/macos/dist/* build/dist/ 2>/dev/null || true
+    - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/windows/dist/* build/dist/ 2>/dev/null || true
+    - cp -r /srv/artifacts/"$CI_PIPELINE_NUMBER"/linux/dist/* build/dist/ 2>/dev/null || true
+    # KylinArtifacts CLI lives in the central-store checkout (not a package install).
+    - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" https://gitee.com/KylinLab/KylinArtifacts.git "$KYLINARTIFACTS_DIR"
+    # Thin caller: the script owns publish + release-type (derived from -rcN); never --release-type.
+    - python3 scripts/build.py publish --version "$CI_COMMIT_TAG" --strict

@@ -9,9 +9,10 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
-    tags-ignore:
-      - '*-rc*'
+    # One filter + negative pattern for the -rc exclusion (app-ci-workflow-creator
+    # Step-3 trigger trap: never `tags:` + `tags-ignore:` together — GitHub rejects
+    # that combination and the workflow silently never runs).
+    tags: ['v*', '!v*-rc*']
 
 permissions:
   contents: read
