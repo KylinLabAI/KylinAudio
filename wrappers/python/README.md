@@ -55,11 +55,15 @@ explicitly. It is never part of the privacy-first default chain.
 
 `kylin_asr` finds `libkylin_asr` in this order (see `_find_library`):
 
-1. `KYLINASR_LIB` env var (explicit override),
-2. `wrappers/python/vendor/<platform>/` — a binary pulled from KylinArtifacts
-   (artifact-cli) for published consumers,
-3. the local build tree `build/<platform>/<config>/{bin,stage/lib,lib}`,
-4. the system linker search path.
+1. `KYLINASR_LIB` env var (explicit lib override),
+2. `KYLINASR_DIR` — the published package root (set via
+   `export KYLINASR_DIR="$(pwd)/vendor/kylinasr"` after
+   `python3 ../../scripts/pull-kylinasr.py` from the repo root),
+3. `<repo>/vendor/kylinasr/` — the binary linked there by `kyart install`
+   (artifact-cli pull; `DEFAULT_LINK_DIR`); the legacy `wrappers/python/vendor/`
+   is also scanned,
+4. the local build tree `build/<platform>/<config>/{bin,stage/lib,lib}` (contributor-only),
+5. the system linker search path.
 
 ## Build & test
 

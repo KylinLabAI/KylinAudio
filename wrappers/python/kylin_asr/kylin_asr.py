@@ -49,41 +49,67 @@ def _find_library():
     here = os.path.dirname(os.path.abspath(__file__))
     # here == <repo>/wrappers/python/kylin_asr ; repo root is three levels up.
     #
-    # `build/` is the ONE artifact root (OutputFolder §0): `scripts/build.py`
-    # stages the core into build/<platform>/<config>/{bin,stage/lib,lib} and
-    # prints `KYLINASR_LIB=...` for a local direct link (Consumption §3). The
-    # env var wins, then the staged tree, and only then a system-wide install.
+    # Resolution order (consume-kylin-sdk skill — env contract first, then the
+    # published binary, and only then a local source build):
+    #   KYLINASR_LIB  -> explicit native lib file (override)
+    #   KYLINASR_DIR  -> published package root (exported by scripts/pull-kylinasr.py)
+    #   <repo>/vendor/<product>/        -> artifact-cli pull (DEFAULT_LINK_DIR)
+    #   <repo>/wrappers/python/vendor/  -> legacy wrapper-local pull location
+    #   <repo>/build/...                -> local dev build (contributor-only)
+    #   system linker search path
     # `dist/` was the pre-migration root and is intentionally NOT probed.
     override = os.environ.get("KYLINASR_LIB")
+    candidates = []
     if override:
-        candidates = [override]
-    else:
-        repo_root = os.path.join(here, "..", "..", "..")
-        build_root = os.path.join(repo_root, "build")
-        candidates = [os.path.join(build_root, sub, name)
-                      for sub in (os.path.join("darwin-arm64", "release"),
-                                  os.path.join("darwin-x64", "release"),
-                                  os.path.join("linux-x64", "release"),
-                                  os.path.join("linux-arm64", "release"),
-                                  os.path.join("windows-x64", "release"))]
-        # Any other <platform>/<config> pair the developer built locally.
-        if os.path.isdir(build_root):
-            for entry in sorted(os.listdir(build_root)):
+        candidates.append(override)
+    repo_root = os.path.join(here, "..", "..", "..")
+    # 1) Explicit package-root dir (skill contract var, printed by the pull script).
+    pkg_dir = os.environ.get("KYLINASR_DIR")
+    if pkg_dir:
+        candidates.append(os.path.join(pkg_dir, name))
+        if os.path.isdir(pkg_dir):
+            for entry in sorted(os.listdir(pkg_dir)):
                 if entry.startswith("."):
                     continue
-                for config in ("release", "debug"):
-                    for sub in ("bin", "stage/lib", "lib"):
-                        candidates.append(
-                            os.path.join(build_root, entry, config, sub, name))
-        # Phase 5 (Consumption §8): a published, artifact-cli-pulled binary
-        # lands here, taking priority over the local dev tree.
-        vendor_dir = os.path.join(here, "..", "vendor")
-        if os.path.isdir(vendor_dir):
-            for entry in sorted(os.listdir(vendor_dir)):
-                if entry.startswith("."):
-                    continue
-                candidates.append(os.path.join(vendor_dir, entry, name))
-        candidates.append(name)  # system search path
+                candidates.append(os.path.join(pkg_dir, entry, name))
+    # 2) Repo-root vendor — where `kyart install` links the package
+    #    (DEFAULT_LINK_DIR = "vendor"); takes priority over the local dev tree.
+    vendor_root = os.path.join(repo_root, "vendor")
+    if os.path.isdir(vendor_root):
+        for entry in sorted(os.listdir(vendor_root)):
+            if entry.startswith("."):
+                continue
+            candidates.append(os.path.join(vendor_root, entry, name))
+            entry_dir = os.path.join(vendor_root, entry)
+            if os.path.isdir(entry_dir):
+                for sub in sorted(os.listdir(entry_dir)):
+                    if sub.startswith("."):
+                        continue
+                    candidates.append(os.path.join(entry_dir, sub, name))
+    # 3) Wrapper-local vendor (legacy location) for published consumers.
+    vendor_dir = os.path.join(here, "..", "vendor")
+    if os.path.isdir(vendor_dir):
+        for entry in sorted(os.listdir(vendor_dir)):
+            if entry.startswith("."):
+                continue
+            candidates.append(os.path.join(vendor_dir, entry, name))
+    # 4) Local dev build tree (OutputFolder §0): contributor-only fallback.
+    build_root = os.path.join(repo_root, "build")
+    candidates.extend([os.path.join(build_root, sub, name)
+                       for sub in (os.path.join("darwin-arm64", "release"),
+                                   os.path.join("darwin-x64", "release"),
+                                   os.path.join("linux-x64", "release"),
+                                   os.path.join("linux-arm64", "release"),
+                                   os.path.join("windows-x64", "release"))])
+    if os.path.isdir(build_root):
+        for entry in sorted(os.listdir(build_root)):
+            if entry.startswith("."):
+                continue
+            for config in ("release", "debug"):
+                for sub in ("bin", "stage/lib", "lib"):
+                    candidates.append(
+                        os.path.join(build_root, entry, config, sub, name))
+    candidates.append(name)  # system search path
     for c in candidates:
         if c and os.path.exists(c):
             return c
@@ -93,8 +119,8 @@ def _find_library():
     if found:
         return found
     raise RuntimeError(
-        "Could not find %s. Build the SDK first: `cargo build --release` "
-        "or run `scripts/package.sh`." % name
+        "Could not find %s. Pull the published SDK: `python3 scripts/pull-kylinasr.py` "
+        "(or build locally: `cargo build --release`)." % name
     )
 
 

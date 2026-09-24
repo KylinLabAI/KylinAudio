@@ -72,6 +72,29 @@ cd wrappers/python && python3 examples/python_example/main.py
 
 See `docs/api.md` for the C ABI and `docs/architecture.md` for the module design.
 
+## Consuming the published SDK (KylinArtifacts)
+
+The `libkylin_asr` binary is a published Kylin SDK artifact (`kylinasr`) — it is
+**never built from source by a consumer**. Obtain it from the KylinArtifacts
+central repo through `kyart` (the `artifact-cli`):
+
+```bash
+# 1) Declares + pulls + links + locks kylinasr@v0.1.0-rc1 into vendor/kylinasr/
+python3 scripts/pull-kylinasr.py
+# 2) Point the loader at the pulled package (printed by the script):
+export KYLINASR_DIR="$(pwd)/vendor/kylinasr"
+```
+
+`kylinartifacts.json` (intent) and `kylinartifacts.lock` (pinned closure, with
+sha256 verification built into `kyart`) are committed; `vendor/` is gitignored.
+The wrappers resolve the binary in this order: `KYLINASR_LIB` (explicit lib) →
+`KYLINASR_DIR` (package root printed by the pull script) → `<repo>/vendor/kylinasr/`
+(artifact-cli pull, `DEFAULT_LINK_DIR`) → `wrappers/python/vendor/` (legacy) →
+`build/` (contributor-only local build) → system linker.
+
+> Contributors building the core from source: `python3 scripts/build.py build ...`
+> populates `build/` and is for *publishing* `kylinasr`, not for consumers.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
