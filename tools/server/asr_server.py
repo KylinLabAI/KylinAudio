@@ -16,9 +16,9 @@ Pipeline:
 
 Engine selection (D2 / D3):
     * `KYLIN_ASR_MODEL`  — path to a ggml model. Set → whisper.cpp backend on that
-                          model (build the lib with `tools/build.py --gpu` for
-                          CUDA on Linux/Windows). Unset → deterministic Demo
-                          transcripts (hermetic, no weights).
+                          model (for CUDA on Linux/Windows build the lib with
+                          `python3 scripts/build.py build --lang rust --features cuda`).
+                          Unset → deterministic Demo transcripts (hermetic, no weights).
     * `KYLIN_ASR_LANGUAGE` — server-wide default language (default "zh").
     * One engine facade per distinct request language is cached and reused.
 

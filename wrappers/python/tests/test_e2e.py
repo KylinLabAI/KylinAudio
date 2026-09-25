@@ -1,7 +1,9 @@
 """E2E tests: drive the real built libkylin_asr via the Python wrapper.
 
 These are the QA-owned E2E cases (see kylin_app draft ta_plan.md). They require
-the compiled cdylib staged at dist/packages/lib or target/{release,debug}
+a compiled cdylib — build one with `python3 scripts/build.py build --lang rust …`
+(staged at build/<platform>/<config>/{bin,lib,stage/lib}) or point the loader at a
+published one through the `KYLINASR_DIR` / `KYLINASR_LIB` env contract
 (see kylin_asr.kylin_asr._find_library).
 """
 import math

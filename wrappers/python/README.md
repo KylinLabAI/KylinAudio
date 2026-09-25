@@ -67,7 +67,9 @@ explicitly. It is never part of the privacy-first default chain.
 
 ## Build & test
 
-Requires the compiled cdylib staged under `build/` (run `cargo build --release`
-or `scripts/build.py build`). Tests: `tests/test_e2e.py` (pytest, needs the
+Requires the compiled cdylib staged under `build/` (run
+`python3 scripts/build.py build --lang rust --version <v> --strict` from the repo root —
+`cargo build` on its own writes to `target/`, which is not the artifact root).
+Tests: `tests/test_e2e.py` (pytest, needs the
 built lib) and `tests/test_facade.py` (facade + extras, needs `KYLIN_ASR_MODEL`
 pointing at a ggml model for the real-model cases).

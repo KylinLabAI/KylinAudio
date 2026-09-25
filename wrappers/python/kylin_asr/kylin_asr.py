@@ -120,7 +120,8 @@ def _find_library():
         return found
     raise RuntimeError(
         "Could not find %s. Pull the published SDK: `python3 scripts/pull-kylinasr.py` "
-        "(or build locally: `cargo build --release`)." % name
+        "(or build locally: `python3 scripts/build.py build --lang rust --version <v> --strict`)."
+        % name
     )
 
 

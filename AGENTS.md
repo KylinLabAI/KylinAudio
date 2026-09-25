@@ -51,9 +51,11 @@ Before implementing ANY feature, read the design from the central draft
 - **`build/` is the single artifact root** — `scripts/build.py` is the ONLY build
   entry point (local + CI share it). All module build outputs land under
   `build/<platform>/<config>/{bin,lib,stage,pkg}` and the staged packages under
-  `build/dist/`. Do NOT scatter build output in source dirs. The legacy `dist/`
-  directory is kept only as a documentation anchor (`dist/README.md`); `out/`
-  and cargo's `target/` are no longer used by the build pipeline.
+  `build/dist/`. Do NOT scatter build output in source dirs. `build/` is the ONE
+  artifact root: the legacy root-level `dist/`, `out/` and cargo's `target/` are
+  gone (deleted, not gitignored — a `.gitignore` rule for a pre-existing root is
+  not a fix, OutputFolder §0 / §9), and `scripts/build.py` redirects cargo with
+  `CARGO_TARGET_DIR` into `build/<p>/<c>/obj/cargo`.
 - **test/ is centralized** (core + wrappers layered) — not scattered per wrapper.
 - **docs/ is a pointer only** — `docs/references.md` points at the centralized draft;
   `docs/architecture.md` / `docs/api.md` are the local copies. Do NOT add standalone
@@ -62,7 +64,11 @@ Before implementing ANY feature, read the design from the central draft
 
 ## Editing Rules
 
-- Run the relevant tests after changes (`cargo test`; Python E2E in `wrappers/python`).
+- Run the relevant tests after changes — through the single build entry, never a bare
+  `cargo test` (that writes the forbidden root `target/`):
+  `python3 scripts/build.py test --lang rust --strict`; Python E2E in `wrappers/python`.
+  A direct `cargo test` is acceptable only with
+  `CARGO_TARGET_DIR=build/host/release/obj/cargo`.
 - Preserve existing code style.
 - Core languages: `rust` (core), `python`/`c`/others (thin wrappers).
 

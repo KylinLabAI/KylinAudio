@@ -27,7 +27,11 @@ pub fn ctc_greedy(logits: &[Vec<f32>], blank: usize) -> (String, f32) {
         conf_n += 1;
     }
 
-    let conf = if conf_n > 0 { conf_sum / conf_n as f32 } else { 0.0 };
+    let conf = if conf_n > 0 {
+        conf_sum / conf_n as f32
+    } else {
+        0.0
+    };
     (out, conf)
 }
 
@@ -39,10 +43,10 @@ mod tests {
     fn collapses_blanks_and_repeats() {
         // classes: 0=blank, 1 and 2 are emission classes (mapped to their codepoint)
         let logits = vec![
-            vec![0.9, 0.05, 0.05], // blank
-            vec![0.1, 0.8, 0.1],   // class 1
-            vec![0.1, 0.85, 0.05], // class 1 (repeat -> collapsed)
-            vec![0.1, 0.05, 0.85], // class 2
+            vec![0.9, 0.05, 0.05],  // blank
+            vec![0.1, 0.8, 0.1],    // class 1
+            vec![0.1, 0.85, 0.05],  // class 1 (repeat -> collapsed)
+            vec![0.1, 0.05, 0.85],  // class 2
             vec![0.95, 0.03, 0.02], // blank
         ];
         let (s, c) = ctc_greedy(&logits, 0);

@@ -927,7 +927,10 @@ mod tests {
             kylin_asr_stream_feed(ptr::null_mut(), ptr::null(), 0, 16000, buf.as_mut_ptr(), 64),
             -2
         );
-        assert_eq!(kylin_asr_stream_partial(ptr::null_mut(), buf.as_mut_ptr(), 64), -2);
+        assert_eq!(
+            kylin_asr_stream_partial(ptr::null_mut(), buf.as_mut_ptr(), 64),
+            -2
+        );
         let mut lang = [0i8; 16];
         let mut dur: i64 = 0;
         assert_eq!(
@@ -944,7 +947,15 @@ mod tests {
         let h = kylin_vad_stream_create(ptr::null());
         assert!(!h.is_null());
         assert_eq!(
-            kylin_vad_stream_feed(h, ptr::null(), 0, 16000, ptr::null_mut(), ptr::null_mut(), 0),
+            kylin_vad_stream_feed(
+                h,
+                ptr::null(),
+                0,
+                16000,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                0
+            ),
             -2
         );
         unsafe { drop(Box::from_raw(h)) };

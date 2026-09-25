@@ -2,8 +2,9 @@
 
 Covers `test/compare_text.py` (pure-Python) and the `test/run_test.py` harness
 (demo mode + real-suite manifest gating with a mocked engine). The run_test
-cases need the native lib on the library search path (``cargo build --release``),
-mirroring the Python wrapper's own constraint — they are skipped when the lib is
+cases need the native lib on the library search path, built through the single entry
+(``python3 scripts/build.py build --lang rust --version <v> --strict``), mirroring the
+Python wrapper's own constraint — they are skipped when the lib is
 absent so CI without a build can still run the pure parts.
 
 The real-suite tests use small fake WAVs (stdlib `wave`, no model) and a mocked

@@ -10,7 +10,9 @@
 #      CARGO_TARGET_*_LINKER / CC_* / CXX_* / AR_* env (needs ANDROID_NDK_HOME).
 #   3. Nothing available: print precise install instructions and exit 1.
 #
-# Output: dist/android/<triple>/libkylin_asr.so
+# Output: build/<platform-slug>/release/stage/libkylin_asr.so
+#   (OutputFolder §0 / §9 — build/ is the ONE artifact root; cargo's own `target/`
+#    and every staging dir are redirected inside it. There is no dist/ root.)
 # Usage:
 #   ./scripts/build_android.sh                 # both targets
 #   TARGETS="aarch64-linux-android" ./scripts/build_android.sh
@@ -22,7 +24,6 @@ cd "$ROOT"
 MIN_SDK=24
 TARGETS="${TARGETS:-aarch64-linux-android x86_64-linux-android}"
 CRATE="kylin-asr-core"                       # workspace member (core/local)
-OUT_ROOT="dist/android"
 
 log() { echo "==> $*"; }
 
@@ -224,6 +225,16 @@ main() {
 
   local triple
   for triple in $TARGETS; do
+    # OutputFolder §0 / §9: build/ is the ONE artifact root — redirect cargo's own
+    # target/ and the staging dir into build/<platform-slug>/release/{obj,stage}.
+    # This MUST be exported before cargo runs, not after it.
+    local slug
+    case "$triple" in
+      aarch64-linux-android) slug="android-arm64" ;;
+      x86_64-linux-android)  slug="android-x64" ;;
+      *) echo "error: no platform slug registered for triple '$triple'" >&2; exit 1 ;;
+    esac
+    export CARGO_TARGET_DIR="$ROOT/build/$slug/release/obj/cargo"
     require_rustup_target "$triple"
     if [ "$ndk_found" -eq 1 ]; then
       prepare_ggmlblas_fix "$ndk" "$host_tag" "$triple"
@@ -233,14 +244,11 @@ main() {
     else
       build_with_ndk_env "$triple" "$ndk" "$host_tag"
     fi
-    local out_dir="$ROOT/$OUT_ROOT/$triple"
+    local out_dir="$ROOT/build/$slug/release/stage"
     mkdir -p "$out_dir"
-    cp -f "target/$triple/release/libkylin_asr.so" "$out_dir/"
-    log "staged $OUT_ROOT/$triple/libkylin_asr.so"
+    cp -f "$CARGO_TARGET_DIR/$triple/release/libkylin_asr.so" "$out_dir/"
+    log "staged build/$slug/release/stage/libkylin_asr.so"
   done
-
-  log "Android artifacts:"
-  ls -la "$ROOT/$OUT_ROOT"/*/
 }
 
 main "$@"

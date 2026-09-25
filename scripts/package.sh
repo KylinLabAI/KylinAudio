@@ -18,9 +18,13 @@ esac
 
 VERSION="${1:-}"
 
-ARGS=(build package --lang rust,python --platform "$PLATFORM" --allow-cross --strict)
+# `build` and `package` are TWO subcommands: `package` only collects what `build`
+# produced (ScriptContract §2.4), so it must be its own invocation — build.py takes
+# exactly one subcommand per call, and `build package …` is an argparse error.
+ARGS=(--lang rust,python --platform "$PLATFORM" --allow-cross --strict)
 if [ -n "$VERSION" ]; then
   ARGS+=(--version "$VERSION")
 fi
 
-exec python3 scripts/build.py "${ARGS[@]}"
+python3 scripts/build.py build "${ARGS[@]}"
+exec python3 scripts/build.py package "${ARGS[@]}"

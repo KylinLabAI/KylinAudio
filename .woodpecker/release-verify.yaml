@@ -1,0 +1,52 @@
+# .woodpecker/release-verify.yaml
+#
+# KylinASR SDK — OFFICIAL RELEASE (vX.Y.Z, no -rc): the version gate.
+# Generated per skill app-ci-workflow-creator (references/woodpecker-release.yaml).
+#
+# The official track is FOUR files (one `.woodpecker/<name>.yaml` = exactly ONE workflow):
+#   release-verify.yaml   linux/amd64   version gate              <- this file
+#   release-macos.yaml    darwin/amd64  darwin-x64 / darwin-arm64 / ios-arm64 + python-any
+#   release-windows.yaml  windows/amd64 windows-x64 + linux-x64 (via WSL2)
+#   release-hub.yaml      linux/amd64   gathers the bridge + publishes
+# Their order is enforced by the WORKFLOW-level `depends_on:` (entries = the other FILES'
+# names). Official releases go to KylinArtifacts; this repo creates NO source-repo
+# release and no `<AppName>-SDK` Gitee mirror (matching .github/workflows/release.yml).
+#
+# Backend notes: `image:` IS the step's shell on the local backend (`bash` here); OS
+# routing is the WORKFLOW-level `labels: { platform: … }` map only; `when.event:
+# [tag, manual]` + a `when.evaluate` track gate is REQUIRED because this fleet has no
+# forge webhook (a tag push does NOT start a build — Rule 22).
+labels: { platform: linux/amd64 }
+when:
+  event: [ tag, manual ]
+  # Official-side gate: the inverse of the ci-* gate, so an official tag schedules ONLY
+  # the release-* files. Plain expr-lang over the pipeline variables — a raw dollar-brace
+  # sequence inside `evaluate:` breaks the config (0 workflows), so never write one there.
+  evaluate: 'not ((RELEASE_TAG + CI_COMMIT_TAG) contains "-rc")'
+steps:
+  - name: verify-version
+    image: bash
+    environment:
+      SCRIPT: scripts/build.py
+    commands:
+      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      - set -e
+      # Official-track guard (the symmetric pair of the ci-* guard): an -rc tag belongs to
+      # the pre-release track. `$${...}` is escaped so the parse-time substitution cannot
+      # blank the variables (Rule 22).
+      - |
+        case "$${RELEASE_TAG}$${CI_COMMIT_TAG}" in
+          *-rc*) echo "pre-release tag $${RELEASE_TAG}$${CI_COMMIT_TAG}: release-verify skipped (use the ci-* track)."; exit 0;;
+        esac
+      # Version gate (Rule 8): an official tag carries no -rc suffix, so the whole tag is
+      # compared with the repo's version file (v0.1.0 vs kylin_asr.version v0.1.0).
+      - |
+        tag_ver="$${TAG#v}"
+        file_ver="$(tr -d '[:space:]' < kylin_asr.version)"; file_ver="$${file_ver#v}"
+        if [ -z "$file_ver" ]; then
+          echo "ERROR: no version in kylin_asr.version"; exit 1
+        fi
+        if [ "$tag_ver" != "$file_ver" ]; then
+          echo "ERROR: tag $TAG ('$tag_ver') != kylin_asr.version ('$file_ver')"; exit 1
+        fi
+        echo "version check passed: $TAG"

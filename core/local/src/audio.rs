@@ -10,7 +10,10 @@ pub struct AudioFrame {
 impl AudioFrame {
     /// Build an `AudioFrame` from a slice of 16-bit PCM samples.
     pub fn from_i16(pcm: &[i16], sample_rate: u32) -> Self {
-        AudioFrame { pcm: pcm.to_vec(), sample_rate }
+        AudioFrame {
+            pcm: pcm.to_vec(),
+            sample_rate,
+        }
     }
 
     /// Number of samples in the buffer.

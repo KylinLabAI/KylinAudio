@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# package_apple.sh — build Apple slices and assemble dist/apple/KylinASR.xcframework (GC-P3).
+# package_apple.sh — build Apple slices and assemble the KylinASR.xcframework (GC-P3).
 #
-# Artifacts:
-#   dist/apple/macos/libkylin_asr.dylib      universal (arm64 + x86_64) — for FFI/dlopen
-#   dist/apple/macos/libkylin_asr.a          universal static — xcframework macOS slice
-#   dist/apple/ios-device/libkylin_asr.a     aarch64-apple-ios (static; iOS links static)
-#   dist/apple/ios-simulator/libkylin_asr.a  aarch64-apple-ios-sim (static)
-#   dist/apple/KylinASR.xcframework          assembled via xcodebuild -create-xcframework
+# Artifacts (default OUT; `--out` re-points it, and scripts/build.py passes
+# build/<platform>/release/obj/apple for the iOS deliverable) — OutputFolder §0 / §9:
+# build/ is the ONE artifact root, so the build-machine default lives under build/host/:
+#   build/host/release/obj/apple/macos/libkylin_asr.dylib      universal (arm64 + x86_64) — FFI/dlopen
+#   build/host/release/obj/apple/macos/libkylin_asr.a          universal static — macOS slice
+#   build/host/release/obj/apple/ios-device/libkylin_asr.a     aarch64-apple-ios (static)
+#   build/host/release/obj/apple/ios-simulator/libkylin_asr.a  aarch64-apple-ios-sim (static)
+#   build/host/release/obj/apple/KylinASR.xcframework          xcodebuild -create-xcframework
 #
 # iOS slices are skipped gracefully (with instructions) when the toolchain or
 # SDK is missing — a macOS-only xcframework is still produced as proof.
@@ -19,7 +21,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 CRATE="kylin-asr-core"                       # workspace member (core/local)
-OUT="dist/apple"
+# build/ is the ONE artifact root (OutputFolder §0 / §9); a standalone run is a
+# build-machine tool, so it defaults under build/host/<config>/obj. scripts/build.py
+# re-points it with --out for the real per-platform deliverable.
+OUT="build/host/release/obj/apple"
 MACOS_TARGETS="aarch64-apple-darwin x86_64-apple-darwin"
 IOS_DEVICE_TARGET="aarch64-apple-ios"
 IOS_SIM_TARGET="aarch64-apple-ios-sim"
@@ -168,7 +173,7 @@ main() {
 
   create_xcframework
 
-  log "dist/apple contents:"
+  log "$OUT contents:"
   ls -la "$OUT" "$OUT"/KylinASR.xcframework
   log "OK: $OUT/KylinASR.xcframework"
 }

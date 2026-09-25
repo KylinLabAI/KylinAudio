@@ -161,8 +161,7 @@ impl WhisperStream {
         let conf = if result.segments.is_empty() {
             0.0
         } else {
-            result.segments.iter().map(|s| s.confidence).sum::<f32>()
-                / result.segments.len() as f32
+            result.segments.iter().map(|s| s.confidence).sum::<f32>() / result.segments.len() as f32
         };
         self.buffer.clear();
         self.since_last_run = 0;
@@ -178,8 +177,7 @@ impl WhisperStream {
         self.last_conf = if res.segments.is_empty() {
             0.0
         } else {
-            res.segments.iter().map(|s| s.confidence).sum::<f32>()
-                / res.segments.len() as f32
+            res.segments.iter().map(|s| s.confidence).sum::<f32>() / res.segments.len() as f32
         };
     }
 

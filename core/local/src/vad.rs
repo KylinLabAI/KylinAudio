@@ -277,7 +277,11 @@ mod tests {
             .filter(|e| e.end_sample == -1)
             .copied()
             .collect();
-        assert_eq!(open.len(), 1, "expected exactly one open event, got {events:?}");
+        assert_eq!(
+            open.len(),
+            1,
+            "expected exactly one open event, got {events:?}"
+        );
         assert!(vad.open_segment_start().is_some());
         // A second feed of more tone does not re-report the same open start.
         let again = vad.feed(&pcm, sr);
@@ -303,4 +307,3 @@ mod tests {
         );
     }
 }
-

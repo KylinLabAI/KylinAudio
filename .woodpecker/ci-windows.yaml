@@ -1,0 +1,160 @@
+# .woodpecker/ci-windows.yaml
+#
+# KylinASR SDK — PRE-RELEASE (vX.Y.Z-rcN): the Windows BUILDER workflow.
+# Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml).
+#
+# The pre-release pipeline is THREE files, because ONE `.woodpecker/<name>.yaml` file is
+# exactly ONE workflow (named after the file) and `labels:` is a workflow-level key — so
+# per-OS fan-out means one file per OS:
+#   ci-macos.yaml    darwin/amd64   darwin-x64 / darwin-arm64 / ios-arm64 core + the python-any wheel
+#   ci-windows.yaml  windows/amd64  windows-x64 core + linux-x64 core (built in WSL2)  <- this file
+#   ci-hub.yaml      linux/amd64    gathers the bridge + publishes (depends_on the two above)
+# Their order is enforced by the WORKFLOW-level `depends_on:` in ci-hub.yaml (file names).
+# Official releases (non-rc `v*`) live in release-verify/-macos/-windows/-hub.yaml.
+#
+# ── What this host produces ──────────────────────────────────────────────────
+# The asset set is byte-for-byte the one `.github/workflows/ci.yml` ships, so both
+# backends deliver the same store payload (PackageConfig §2):
+#   kylinasr-<v>-windows-x64.zip, kylinasr-<v>-linux-x64.zip
+# `darwin-*` / `ios-arm64` / `python-any` come from ci-macos.yaml. There is NO ohos/android
+# row: `CARGO_TARGETS` in scripts/build.py registers no `ohos-*` triple and this repo's
+# GitHub matrix builds neither (Engine §4.2 — the script, not the YAML, owns the
+# slug→triple mapping), so a row for them would fail at `resolve_platform`.
+#
+# ── Build-host evidence (from this fleet's build-host inventory, never inferred) ──
+#   * kylin-win carries cargo/rustc (MSVC), Python 3.14, cmake, MSVC Build Tools and
+#     **WSL2 Ubuntu** (cargo/gcc/python3/rustup) — that is why `linux-x64` is built HERE,
+#     through WSL2, and not cross-compiled: `HOST_MATRIX["windows"]` has no `linux-x64`
+#     entry, while inside WSL the host key is `linux` and `linux-x64` is host-native.
+#   * the box has NO gradle launcher (JDK only) and the repo commits no gradlew, so no
+#     JVM wrapper is built here — both JVM wrappers belong to the macOS agent.
+#   * `python` (not `python3`) is the interpreter name on this host.
+#
+# ── Distribution policy ──────────────────────────────────────────────────────
+# Pre-release = KylinArtifacts ONLY (internal QA channel, product `kylinasr`), published
+# by the hub as a non-official release. Never a GitHub/Gitee release on this track.
+# `publish` attaches --release-type itself (non-official for -rcN); the caller never
+# passes it (Engine §4.4).
+#
+# ── Backend notes (this fork: self-hosted agents, LOCAL backend) ──────────────
+# * image: the local backend EXECUTES `image` — it IS the step's shell. Use `bash`
+#   (mac/linux) / `cmd` (windows); a container tag such as `alpine` fails with
+#   "exec: alpine: executable file not found".
+# * OS routing: the WORKFLOW-level `labels: { platform: <os>/<arch> }` map ONLY, holding the
+#   EXACT values the agents advertise (verified via GET /api/agents): darwin/amd64,
+#   windows/amd64, linux/amd64. A step-level `platform:` is not part of the schema.
+# * MANUAL-TRIGGER SAFE (Rule 22 — no forge webhook): `when.event: [tag, manual]`;
+#   version from RELEASE_TAG (manual) / CI_COMMIT_TAG (tag). The -rc/official split is
+#   enforced TWICE: by the scheduling `when.evaluate` gate below and by the in-script guard
+#   at the top of this step.
+# * Rule 0: every build/test/package step is ONE call to scripts/build.py.
+# * cmd steps run from a GENERATED .cmd FILE with `if not %ERRORLEVEL% == 0 exit
+#   %ERRORLEVEL%` appended after EVERY command, and cmd's builtin `echo` does NOT clear
+#   %ERRORLEVEL% — so every line whose failure is tolerated resets the code itself in a
+#   CHILD shell (`cmd /c "… & exit /b 0"`).
+# * The bridge UNC is NEVER written literally: the builder's envsubst pass runs over the
+#   RAW file text before YAML parsing and drops a backslash whose next rune is a slash or
+#   another backslash, so a literal prefix reaches cmd with ONE leading backslash and is
+#   resolved drive-relative (`C:\192.168.3.158\artifacts\…`). It is assembled at RUN time.
+labels: { platform: windows/amd64 }
+when:
+  event: [ tag, manual ]
+  # when-level gate: a pre-release run (manual with RELEASE_TAG=vX.Y.Z-rcN, or that tag)
+  # schedules ONLY the ci-* files — the release-* track is not even listed. Plain expr-lang
+  # over the pipeline variables. A raw dollar-brace sequence INSIDE `evaluate:` breaks the
+  # config — there is no safe form — never write one there. Elsewhere only a MALFORMED
+  # sequence (a payload that is not a variable name) is fatal, anywhere in the file
+  # including comments, while a well-formed one is silently substituted.
+  evaluate: '(RELEASE_TAG + CI_COMMIT_TAG) contains "-rc"'
+steps:
+  # ─── Windows agent: test + windows-x64 core + linux-x64 core (WSL2) ──────────
+  - name: build-windows
+    image: cmd
+    environment:
+      PRODUCT: kylinasr
+      SCRIPT: scripts/build.py
+    commands:
+      # Version from RELEASE_TAG (manual) with the CI_COMMIT_TAG fallback (tag event).
+      # The fallback MUST NOT be written as `if "%TAG%"=="" …`: on a tag event
+      # RELEASE_TAG is empty, so that line becomes `if ""=="" …`, which is a cmd SYNTAX
+      # ERROR — and because the local backend appends an exit-code guard after every
+      # command, it aborts the whole step. Keep the left operand non-empty with the `x`
+      # sentinel instead (the same trick the -rc guard below uses).
+      - set "TAG=%CI_COMMIT_TAG%"
+      - set "RELTAG=x%RELEASE_TAG%"
+      - if not "%RELTAG%"=="x" set "TAG=%RELEASE_TAG%"
+      # Pre-release guard: the ci-* track is for -rc PRE-RELEASES only; an official
+      # vX.Y.Z belongs to the release-* track. Batch-safe form — three cmd gotchas:
+      #   * `%A%%B%:str=%` is NOT a substring replacement over a concatenation — bind the
+      #     concatenation to ONE variable first (`REL` here), then `%REL:-rc=%` works.
+      #   * inside `( … )` a `^&` is a batch ESCAPE, so use paren-free single-command `if`s.
+      #   * `if ""=="" …` is a syntax error, hence the `x` sentinel (both vars are empty
+      #     on e.g. a push event).
+      - set "REL=x%RELEASE_TAG%%CI_COMMIT_TAG%"
+      - if "%REL:-rc=%"=="%REL%" echo official tag %RELEASE_TAG%%CI_COMMIT_TAG% - ci-windows skipped, use the release-* track
+      - if "%REL:-rc=%"=="%REL%" exit /b 0
+      # Version gate (Rule 8): the tag base must agree with the repo's version file before
+      # any build minute is spent. A pre-release tag adds `-rcN` on top of the base version,
+      # so the base is what is compared (v0.1.0-rc1 -> 0.1.0 vs kylin_asr.version v0.1.0).
+      # Paren-free single-command `if`s on purpose (see the guard note above).
+      - set /p VFILE=<kylin_asr.version
+      - set "TBASE=%TAG:v=%"
+      - for /f "delims=-" %%i in ("%TBASE%") do set "TBASE=%%i"
+      - set "VFILE=%VFILE:v=%"
+      - set "VOK=1"
+      - if /i "x%VFILE%"=="x%TBASE%" set "VOK=0"
+      - if "%VOK%"=="1" echo ERROR tag %TAG% base %TBASE% does not match kylin_asr.version %VFILE%
+      - if "%VOK%"=="1" exit /b 1
+      # `--lang` is EXPLICIT on every call: the script defaults to `all`, and under
+      # `--strict` an absent toolchain is FATAL, not a skip. `rust` is the only language
+      # this host builds (no node: the inherited node is DevEco 18 while npm is v11).
+      - python "%SCRIPT%" test --lang rust --version "%TAG%" --strict
+      - python "%SCRIPT%" build --platform windows-x64 --lang rust --version "%TAG%" --allow-cross --strict
+      - python "%SCRIPT%" package --platform windows-x64 --version "%TAG%" --allow-cross --strict
+      # linux-x64 is built on THIS agent THROUGH WSL2 (a native Linux environment, never a
+      # cross linker), so it is a bash command inside WSL2, not a cmd one. `wsl --cd "%CD%"`
+      # pins WSL's working directory to this checkout (cmd expands %CD%; wsl.exe translates
+      # it itself — NEVER hardcode a /mnt/<drive>/… path), so the linux-x64 tarball lands in
+      # the same build\dist that the robocopy below pushes.
+      # CARGO_HOME is REQUIRED on every WSL command: crates.io is unreachable from this LAN
+      # (cargo stalls with "transfer too slow, 0 bytes"), while the Windows agent's cargo
+      # home is already populated by the steps above and WSL reaches it through /mnt/c.
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 scripts/build.py test --lang rust --version %TAG% --strict"
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 scripts/build.py build --platform linux-x64 --lang rust --version %TAG% --allow-cross --strict"
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 scripts/build.py package --platform linux-x64 --version %TAG% --allow-cross --strict"
+      - dir build\dist
+      # ── push build/dist to the zero-credential Samba bridge ─────────────────
+      # Build the UNC prefix at RUN time so the source holds NO backslash pair for any
+      # layer to eat (see the header note). `%BS%%BS%` carries no backslash characters.
+      - set "BS=\"
+      # repo-scoped run key: CI_PIPELINE_NUMBER is a PER-REPO counter, so a number-only key
+      # is shared by every repo on the fleet and another repo's run would overwrite this one
+      - set "KEY=%CI_REPO_OWNER%-%CI_REPO_NAME%\%CI_PIPELINE_NUMBER%"
+      - set "ROOT=%BS%%BS%192.168.3.158%BS%artifacts%BS%%KEY%"
+      # explicit `BS` separators on purpose: ROOT does NOT end with one, so a bare
+      # %ROOT%windows would silently mean …\<n>windows
+      - set "SDIR=%ROOT%\windows"
+      - set "DEST=%SDIR%\dist"
+      - set "META=%ROOT%\_meta"
+      # wipe FIRST: this push replaces this run's windows/ level, it never merges with an
+      # earlier run that happened to use the same number. Every tolerated line goes through
+      # a child shell, because the local backend appends a per-command exit-code guard.
+      - cmd /c "if exist %SDIR% rmdir /s /q %SDIR% & exit /b 0"
+      - cmd /c "if not exist %DEST% mkdir %DEST% & exit /b 0"
+      # robocopy exit codes 0-7 mean success (1 = files copied); only >= 8 is a real error.
+      # `if errorlevel N` (no %) is evaluated at RUN time inside the child, so robocopy's
+      # real code propagates.
+      - cmd /c "robocopy build\dist %DEST% /e /nfl /ndl & if errorlevel 8 exit /b 1 & exit /b 0"
+      # provenance stamp the hub verifies before it copies anything: this is what turns
+      # "another repo's files under our number" into a loud failure instead of a wrong
+      # publish. cmd's echo writes CRLF, which the hub normalizes before comparing.
+      # The leading `>` is quoted so YAML cannot read it as a block-scalar indicator.
+      - cmd /c "if not exist %META% mkdir %META% & exit /b 0"
+      - '>  "%META%\windows.txt" echo repo=%CI_REPO%'
+      - '>> "%META%\windows.txt" echo owner=%CI_REPO_OWNER%'
+      - '>> "%META%\windows.txt" echo name=%CI_REPO_NAME%'
+      - '>> "%META%\windows.txt" echo number=%CI_PIPELINE_NUMBER%'
+      - '>> "%META%\windows.txt" echo sha=%CI_COMMIT_SHA%'
+      - '>> "%META%\windows.txt" echo tag=%TAG%'
+      - '>> "%META%\windows.txt" echo event=%CI_PIPELINE_EVENT%'
+      - '>> "%META%\windows.txt" echo os=windows'

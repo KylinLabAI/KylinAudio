@@ -29,8 +29,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build native lib
-        run: cargo build --release
+      - name: Build native lib (script-owned)
+        # Never a bare `cargo build --release`: it writes the root `target/`, which is
+        # NOT the artifact root (`build/` is, OutputFolder §0 / §9), and the wrapper's
+        # loader only discovers the lib under build/<platform>/<config>/{bin,stage/lib,lib}.
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < kylin_asr.version)"
+          python3 scripts/build.py build --lang rust --platform linux-x64 \
+            --version "$version" --strict
       - name: Run benchmark
         shell: bash
         run: |

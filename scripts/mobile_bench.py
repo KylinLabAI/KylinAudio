@@ -5,8 +5,9 @@ mobile_bench.py — mobile deployment benchmark runner (GC-P3).
 
 Reference methodology for validating offline ASR latency/memory on mobile
 hardware. On a desktop host this reuses the Python wrapper's ctypes binding
-(same library path conventions as ``kylin_asr._find_library``: dist/packages/lib
--> target/release -> target/debug -> system). On Android/iOS a thin native
+(same library path conventions as ``kylin_asr._find_library``: KYLINASR_LIB ->
+KYLINASR_DIR -> vendor/kylinasr -> build/<platform>/<config>/{bin,lib,stage/lib}
+-> system). On Android/iOS a thin native
 host must take the same measurements (see docs/mobile-deployment.md) — the
 metric definitions below are the contract.
 

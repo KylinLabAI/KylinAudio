@@ -29,7 +29,9 @@ Modes:
   regression       run every fixture, enforce --threshold / manifest when --model is set
   benchmark        regression + per-fixture latency, JSON summary to --out
 
-Requires a built native lib (`cargo build --release`), like the Python wrapper.
+Requires a built native lib, built through the single entry
+(`python3 scripts/build.py build --lang rust --version <v> --strict`), like the
+Python wrapper.
 
 Examples:
   python3 test/run_test.py regression                      # demo, hermetic

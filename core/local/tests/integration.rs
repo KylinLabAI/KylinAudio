@@ -204,7 +204,9 @@ fn stream_finalize_is_chunk_invariant() {
     assert_eq!(whole_res.full_text(), chunked_res.full_text());
     assert_eq!(whole_res.segments.len(), chunked_res.segments.len());
     assert!(
-        chunked_res.full_text().starts_with("kylin-asr-demo-stream://tokens/"),
+        chunked_res
+            .full_text()
+            .starts_with("kylin-asr-demo-stream://tokens/"),
         "unexpected demo stream text: {:?}",
         chunked_res.full_text()
     );

@@ -57,7 +57,7 @@ jobs:
             --allow-cross --strict
           python3 scripts/build.py test --lang rust,python \
             --platform "${{ matrix.platform }}" --version "${{ github.ref_name }}" \
-            --allow-cross --strict
+            --strict
     strategy:
       fail-fast: false
       matrix:
@@ -104,7 +104,9 @@ jobs:
       - name: Real-speech accuracy gate (script-owned)
         env:
           KYLINASR_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
-        run: python3 scripts/build.py test --lang rust --version "${{ github.ref_name }}" --allow-cross --strict
+        # `--allow-cross` belongs on `build`/`package` only; `test` runs on the host
+        # target, so the flag is neither needed nor contract-compliant here.
+        run: python3 scripts/build.py test --lang rust --version "${{ github.ref_name }}" --strict
       - name: Upload baseline JSON
         if: always()
         uses: actions/upload-artifact@v4
@@ -162,7 +164,7 @@ jobs:
       - name: Core whisper smoke (script-owned)
         env:
           KYLINASR_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
-        run: python3 scripts/build.py test --lang rust --version "${{ github.ref_name || 'v0.0.0' }}" --allow-cross --strict
+        run: python3 scripts/build.py test --lang rust --version "${{ github.ref_name || 'v0.0.0' }}" --strict
 
   # ------------------------------------------------------------------
   # Test packages — only when a pre-release (vX.Y.Z-rcN) tag is pushed.

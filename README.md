@@ -54,17 +54,24 @@ KylinASR/
 ```bash
 # Build the core (produces libkylin_asr + header) and stage a platform package.
 # scripts/build.py is the single build entry point (local + CI share it).
-python3 scripts/build.py build --lang rust,python --platform "$(uname -s | tr A-Z a-z)-$(uname -m | grep -q arm64 && echo arm64 || echo x64)" --version v0.1.0
-python3 scripts/build.py package --lang rust,python --platform darwin-arm64 --version v0.1.0
-#   -> build/darwin-arm64/release/{bin,lib,stage} and build/dist/kylinasr-v0.1.0-darwin-arm64.zip
+# `--lang` is always EXPLICIT: the default `all` is fatal under `--strict` on every
+# host (the skeleton wrappers have no toolchain wired yet).
+PLATFORM=darwin-arm64          # host slug: darwin-arm64 | darwin-x64 | linux-x64 | windows-x64
+VERSION=v0.1.0
+python3 scripts/build.py build   --lang rust,python --platform "$PLATFORM" --version "$VERSION" --strict
+python3 scripts/build.py package --lang rust,python --platform "$PLATFORM" --version "$VERSION" --strict
+#   -> build/$PLATFORM/release/{bin,lib,stage} and build/dist/kylinasr-$VERSION-$PLATFORM.zip
+# Add --allow-cross when $PLATFORM is not the host's native target (e.g. darwin-arm64
+# on an Intel Mac, ios-arm64 anywhere).
 
 # The Python wrapper auto-discovers the native lib under
 # build/<platform>/<config>/{bin,stage/lib,lib} — no env var needed.
 # For an explicit override, point KYLINASR_LIB at the .dylib/.so/.dll FILE:
 #   export KYLINASR_LIB="$(python3 scripts/build.py build --lang rust --platform darwin-arm64 --version v0.1.0 | tail -1 | cut -d= -f2-)"
 
-# Rust (core_only example)
-cargo run -p core_only
+# Rust (core_only example) — keep cargo's output inside the single artifact root
+# (`cargo run` on its own writes the forbidden `target/`).
+CARGO_TARGET_DIR=build/host/release/obj/cargo cargo run -p core_only
 
 # Python
 cd wrappers/python && python3 examples/python_example/main.py
@@ -85,8 +92,13 @@ python3 scripts/pull-kylinasr.py
 export KYLINASR_DIR="$(pwd)/vendor/kylinasr"
 ```
 
-`kylinartifacts.json` (intent) and `kylinartifacts.lock` (pinned closure, with
-sha256 verification built into `kyart`) are committed; `vendor/` is gitignored.
+`kylinartifacts.json` (intent) is committed. `kylinartifacts.lock` (the pinned
+closure, sha256-verified by `kyart`) is committed **as soon as the dependency first
+materializes in the store** — it does not exist yet because `kylinasr` has never been
+published there (`kyart install` reports `product 'kylinasr' not found`; the current
+known products are `kylinlogger`, `kylinmask`, `kylinocr`). Until then
+`scripts/pull-kylinasr.py` fails best-effort and the build uses the tree it just built.
+`vendor/` is gitignored.
 The wrappers resolve the binary in this order: `KYLINASR_LIB` (explicit lib) →
 `KYLINASR_DIR` (package root printed by the pull script) → `<repo>/vendor/kylinasr/`
 (artifact-cli pull, `DEFAULT_LINK_DIR`) → `wrappers/python/vendor/` (legacy) →

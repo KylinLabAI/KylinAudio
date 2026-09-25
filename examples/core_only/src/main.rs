@@ -24,9 +24,13 @@ fn main() {
     let segs = vad.detect(&frame);
     println!("VAD found {} speech segment(s)", segs.len());
     for s in &segs {
-        println!("  segment: [{}.{}s, {}.{}s]",
-            s.start_sample / sr as usize, (s.start_sample % sr as usize) * 1000 / sr as usize,
-            s.end_sample / sr as usize, (s.end_sample % sr as usize) * 1000 / sr as usize);
+        println!(
+            "  segment: [{}.{}s, {}.{}s]",
+            s.start_sample / sr as usize,
+            (s.start_sample % sr as usize) * 1000 / sr as usize,
+            s.end_sample / sr as usize,
+            (s.end_sample % sr as usize) * 1000 / sr as usize
+        );
     }
 
     let engine = AsrEngine::new(AsrConfig::default(), DemoAsrModel);

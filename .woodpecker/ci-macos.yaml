@@ -1,0 +1,212 @@
+# .woodpecker/ci-macos.yaml
+#
+# KylinASR SDK — PRE-RELEASE (vX.Y.Z-rcN): the macOS BUILDER workflow.
+# Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml).
+#
+# The pre-release pipeline is THREE files, because ONE `.woodpecker/<name>.yaml` file is
+# exactly ONE workflow (named after the file) and `labels:` is a workflow-level key — so
+# per-OS fan-out means one file per OS:
+#   ci-macos.yaml    (this file)  darwin/amd64   darwin-x64 / darwin-arm64 / ios-arm64 core + the python-any wheel
+#   ci-windows.yaml               windows/amd64  windows-x64 core + linux-x64 core (built in WSL2)
+#   ci-hub.yaml                   linux/amd64    gathers the bridge + publishes (depends_on the two above)
+# Their order is enforced by the WORKFLOW-level `depends_on:` in ci-hub.yaml (file names).
+# Official releases (non-rc `v*`) live in release-verify/-macos/-windows/-hub.yaml.
+#
+# ── What this host produces ──────────────────────────────────────────────────
+# The asset set is byte-for-byte the one `.github/workflows/ci.yml` ships, so both
+# backends deliver the same store payload (PackageConfig §2):
+#   kylinasr-<v>-darwin-arm64.zip, kylinasr-<v>-darwin-x64.zip,
+#   kylinasr-<v>-ios-arm64.zip,    kylinasr-<v>-python-any.whl
+# `linux-x64` and `windows-x64` come from ci-windows.yaml. There is NO android/ohos/wasm
+# row: this repo's GitHub matrix does not build them and `CARGO_TARGETS` in
+# scripts/build.py registers no `ohos-*` triple (Engine §4.2 — the script, not the YAML,
+# owns the slug→triple mapping).
+#
+# ── Build-host evidence (re-verified 2026-09-26 on kylin-mac, never inferred) ──
+#   * `rustup target list --installed` carries aarch64-apple-darwin, x86_64-apple-darwin,
+#     aarch64-apple-ios and -ios-sim — every Apple triple this file asks for.
+#   * toolchains on PATH: cargo (+ rustfmt, clippy), python3 + pip3, cc/clang, swiftc/
+#     xcrun, flutter, go, gradle + kotlinc, node/npm, cmake, git, gh, rsync.
+#   * full local proof of the script contract for this repo:
+#       python3 scripts/build.py build --lang rust --platform darwin-x64 \
+#         --version v0.1.0-rc1 --allow-cross --strict
+#     → build/darwin-x64/release/pkg/kylinasr-v0.1.0-rc1-darwin-x64.zip
+#   * the Intel agent is `darwin/amd64`, so darwin-arm64 is a CROSS build and carries
+#     `--allow-cross` (ScriptContract §3.2); ios-arm64 likewise.
+#
+# ── Distribution policy ──────────────────────────────────────────────────────
+# Pre-release = KylinArtifacts ONLY (internal QA channel, product `kylinasr`), published
+# by the hub as a non-official release. Never a GitHub/Gitee release on this track.
+# `publish` attaches --release-type itself (non-official for -rcN); the caller never
+# passes it (Engine §4.4). QA pulls with `kyart pull --product kylinasr --version <tag>`.
+#
+# ── Backend notes (this fork: self-hosted agents, LOCAL backend) ──────────────
+# * image: the local backend EXECUTES `image` — it IS the step's shell. Use `bash`
+#   (mac/linux) / `cmd` (windows); a container tag such as `alpine` fails with
+#   "exec: alpine: executable file not found".
+# * OS routing: the WORKFLOW-level `labels: { platform: <os>/<arch> }` map ONLY, holding the
+#   EXACT values the agents advertise (verified via GET /api/agents on 2026-09-26):
+#   darwin/amd64 (an amd64 agent binary on an Intel Mac), windows/amd64, linux/amd64.
+#   A step has no `labels:`, and a step-level `platform:` is not part of the schema — it
+#   is dropped, which would leave the workflow with no selector at all.
+# * MANUAL-TRIGGER SAFE (Rule 22 — no forge webhook): `when.event: [tag, manual]`;
+#   version from RELEASE_TAG (manual) / CI_COMMIT_TAG (tag). The -rc/official split is
+#   enforced TWICE: by the scheduling `when.evaluate` gate below (plain expr-lang over the
+#   pipeline variable NAMES — see the note there) and by the in-script guard at the top of
+#   this step, so the track stays correct even if the gate is ever bypassed.
+# * Rule 0: every build/test/package/publish step is ONE call to scripts/build.py.
+# * Secrets: `from_secret`, per step — the SAME names, tier and event flags the hub uses
+#   (global tier, both allow `manual`). This builder only needs them for the best-effort
+#   dependency pull; the build itself is credential-free.
+labels: { platform: darwin/amd64 }
+when:
+  event: [ tag, manual ]
+  # when-level gate: a pre-release run (manual with RELEASE_TAG=vX.Y.Z-rcN, or that tag)
+  # schedules ONLY the ci-* files — the release-* track is not even listed. Plain expr-lang
+  # over the pipeline variables. A raw dollar-brace sequence INSIDE `evaluate:` breaks the
+  # config — there is no safe form (a plain name is substituted or emptied, and the doubled
+  # escape collapses to a literal token expr-lang rejects) — never write one there. Elsewhere
+  # only a MALFORMED sequence (a payload that is not a variable name) is fatal, anywhere in
+  # the file including comments, while a well-formed one is silently substituted — so the
+  # doubled form belongs in prose and the plain form only in the commands that deliberately
+  # resolve at parse time.
+  evaluate: '(RELEASE_TAG + CI_COMMIT_TAG) contains "-rc"'
+steps:
+  # ─── macOS agent: test + three Apple cores + the python-any wheel ─────────────
+  - name: build-macos
+    image: bash
+    environment:
+      PRODUCT: kylinasr
+      SCRIPT: scripts/build.py
+      # KylinArtifacts tooling for the pull step — provisioned EXPLICITLY, never via an
+      # ambient agent-env anchor: whether the launcher exports KYLIN_OPC_DIR is not a
+      # fleet guarantee, and the store is PRIVATE, so pull-kylinasr.py's unauthenticated
+      # fallback clone would 401. Same shape as ci-hub.yaml (one credential vocabulary
+      # across the whole pipeline).
+      KYLINARTIFACTS_VERSION: master
+      KYLINARTIFACTS_REPO: https://gitee.com/KylinLab/KylinArtifacts.git
+      KYLINARTIFACTS_DIR: /tmp/kylinartifacts
+      # Store read credentials — the same secret NAMES the hub declares.
+      GH_CI_PUBLIC_TOKEN:
+        from_secret: GH_CI_PUBLIC_TOKEN
+      GITEE_RELEASE_TOKEN:
+        from_secret: GITEE_RELEASE_TOKEN
+    commands:
+      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # Protect everything below (Rule 19: a step's commands are ONE shell script) —
+      # placed FIRST, before any other command, aligned with the other builder files.
+      - set -e
+      # Pre-release guard: the ci-* track is for -rc PRE-RELEASES only; an official
+      # vX.Y.Z belongs to the release-* track. `$${...}` is escaped so the parse-time
+      # variable substitution cannot blank it out (Rule 22).
+      - |
+        case "$${RELEASE_TAG}$${CI_COMMIT_TAG}" in
+          *-rc*) :;;
+          *) echo "official tag $${RELEASE_TAG}$${CI_COMMIT_TAG}: ci-macos skipped (use the release-* track)."; exit 0;;
+        esac
+      # Version gate (Rule 8): the tag must agree with the repo's version file
+      # before any build minute is spent. A pre-release tag carries the -rcN
+      # suffix on top of the base version, so the base is what is compared
+      # (v0.1.0-rc1 -> 0.1.0 vs kylin_asr.version v0.1.0).
+      - |
+        tag_base="$${TAG#v}"; tag_base="$${tag_base%%-*}"
+        file_ver="$(tr -d '[:space:]' < kylin_asr.version)"; file_ver="$${file_ver#v}"
+        if [ -z "$file_ver" ]; then
+          echo "ERROR: no version in kylin_asr.version"; exit 1
+        fi
+        if [ "$tag_base" != "$file_ver" ]; then
+          echo "ERROR: tag $TAG base '$tag_base' != kylin_asr.version '$file_ver'"; exit 1
+        fi
+      # Materialize the declared KylinArtifacts closure BEFORE build/test
+      # (woodpecker-setup.md §6 / consume-kylin-sdk: the canonical consumer flow is
+      # scripts/pull-kylinasr.py -> `kyart install`, never a git clone of a source package
+      # and never a hand-copied binary). BEST-EFFORT on purpose: the declared package is
+      # this repository's own product, so before the first publish `kyart install` fails
+      # with "product not found" and the build simply keeps using the tree it just built
+      # (`python_test` pins KYLINASR_LIB to the artifact it staged, so a stale vendor/ copy
+      # can never shadow it). It must therefore never fail the build — but once the product
+      # exists in the store it materializes on every run, which is what keeps the wrapper's
+      # loader contract (KYLINASR_DIR -> vendor/ -> build/) honest.
+      # The credentials are exported in the SAME command block (Rule 19) so they are in
+      # scope for the tooling clone and for the `kyart install` that follows.
+      - export GITHUB_TOKEN="$GH_CI_PUBLIC_TOKEN"
+      - export GITEE_TOKEN="$GITEE_RELEASE_TOKEN"
+      # Gitee git access for the tooling clone, through git's env-config: nothing written
+      # to disk, no token on a command line, child git processes inherit it. `$${...}` keeps
+      # the secret for the shell (a secret is not in the parse-time env).
+      - export GIT_CONFIG_COUNT=3
+      - export GIT_CONFIG_KEY_0="http.proxy"
+      - export GIT_CONFIG_VALUE_0=""
+      - export GIT_CONFIG_KEY_1="https.proxy"
+      - export GIT_CONFIG_VALUE_1=""
+      - export GIT_CONFIG_KEY_2="url.https://oauth2:$${GITEE_RELEASE_TOKEN}@gitee.com/.insteadOf"
+      - export GIT_CONFIG_VALUE_2="https://gitee.com/"
+      # Provision the store tooling deterministically (hub shape): /tmp survives between
+      # workflows on the local backend, so drop a stale checkout first.
+      - rm -rf "$KYLINARTIFACTS_DIR"
+      - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" "$KYLINARTIFACTS_REPO" "$KYLINARTIFACTS_DIR"
+      - "python3 scripts/pull-kylinasr.py || echo 'notice kylinasr not materialized (first publish pending) - the build uses the tree it just built'"
+      # Smoke tests for every language this agent hosts. `--lang` is EXPLICIT: the script
+      # defaults to `all`, and under `--strict` an absent toolchain is FATAL, not a skip —
+      # this set is exactly what kylin-mac provably has (see the evidence block):
+      #   rust   fmt + clippy + cargo test (ScriptContract §2.2 has NO separate lint)
+      #   python pytest + test_infra + test_build_targets + test/run_test.py + the Python
+      #          E2E (auto-builds the native lib it ctypes-loads, so no wheel is needed here)
+      #   cpp    builds + runs examples/c_example against the C ABI
+      #   swift  typecheck + the fake-recognizer self-test seam (macOS-only backend)
+      # `dart` is deliberately NOT in the list: the GitHub matrix does not gate on it and
+      # `flutter pub get` would make this step network-dependent (PUB_HOSTED_URL is an
+      # agent guarantee, not a fleet one).
+      # NOTE — the cross-language conformance gate (kylin-sdk-architecture §6, second
+      # layer) is NOT run on this track. `build.py test` only invokes it for `--lang all`
+      # (which would be fatal here), and the harness needs a ggml model that a fresh
+      # workspace on this fleet does not have (it would self-skip, i.e. report green
+      # without executing). That HARD gate is owned by `.github/workflows/ci.yml`'s
+      # dedicated `conformance` job, which fetches the model and invokes
+      # `test/conformance/run.py --lang all` directly.
+      - python3 "$SCRIPT" test --lang rust,python,cpp,swift --version "$TAG" --strict
+      # darwin-arm64 (cross on this Intel agent) — the native core only.
+      - python3 "$SCRIPT" build --platform darwin-arm64 --lang rust --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform darwin-arm64 --version "$TAG" --allow-cross --strict
+      # darwin-x64 (host native).
+      - python3 "$SCRIPT" build --platform darwin-x64 --lang rust --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      # ios-arm64 — `rust_build` additionally runs scripts/package_apple.sh and zips the
+      # KylinASR.xcframework, which IS the iOS deliverable (the repo's own apple-package job).
+      - python3 "$SCRIPT" build --platform ios-arm64 --lang rust --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
+      # The Python wheel is built exactly ONCE (platform `any` — a language binding is
+      # platform-independent by definition, PackageConfig §4), and HERE rather than on the
+      # hub: the hub has python3 but no `pip`, and the fleet rule is that it never compiles.
+      # `--platform any` short-circuits the host→target matrix (ScriptContract §4), so no
+      # `--allow-cross` is needed or allowed as a reason to skip it.
+      - python3 "$SCRIPT" build --platform any --lang python --version "$TAG" --strict
+      - python3 "$SCRIPT" package --platform any --version "$TAG" --strict
+      - ls -l build/dist/
+      # push delivery staging to the zero-credential Samba bridge (guest mount).
+      # /tmp survives between workflows on the local backend, so drop a stale mount point
+      # first — otherwise mount_smbfs fails with "already mounted" on a re-run after a
+      # previous run died before its umount.
+      - umount /tmp/km-art 2>/dev/null || true
+      - mkdir -p /tmp/km-art && mount_smbfs //guest@192.168.3.158/artifacts /tmp/km-art
+      # repo-scoped run key: CI_PIPELINE_NUMBER is a PER-REPO counter, so a number-only key
+      # is shared by every repo on the fleet and another repo's run would overwrite this one
+      - SHARE_KEY="$CI_REPO_OWNER-$CI_REPO_NAME/$CI_PIPELINE_NUMBER"
+      - DEST="/tmp/km-art/$SHARE_KEY/macos"
+      # wipe FIRST: this push replaces this run's macos/ level, it never merges with an
+      # earlier run that happened to use the same number
+      - rm -rf "$DEST"
+      # the destination's multi-level parents must exist first: macOS ships rsync 2.6.9
+      # (no --mkpath), which does NOT create them — create them on the mounted share.
+      # The hub reads macos/dist, so it MUST land there (not macos/build/dist).
+      - mkdir -p "$DEST/dist" "/tmp/km-art/$SHARE_KEY/_meta"
+      - rsync -a --prune-empty-dirs build/dist/ "$DEST/dist/"
+      # provenance stamp the hub verifies before it copies anything: this is what turns
+      # "another repo's files under our number" into a loud failure instead of a wrong publish
+      - |
+        { echo "repo=$CI_REPO";            echo "owner=$CI_REPO_OWNER"
+          echo "name=$CI_REPO_NAME";       echo "number=$CI_PIPELINE_NUMBER"
+          echo "sha=$CI_COMMIT_SHA";       echo "tag=$TAG"
+          echo "event=$CI_PIPELINE_EVENT"; echo "os=macos"
+        } > "/tmp/km-art/$SHARE_KEY/_meta/macos.txt"
+      - umount /tmp/km-art || true

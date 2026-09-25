@@ -91,7 +91,8 @@ fn resolve_library() -> Result<Library, String> {
         }
     }
     Err(format!(
-        "Could not find {} — build the SDK first (`cargo build --release`) or set KYLINASR_LIB",
+        "Could not find {} — build the SDK first \
+         (`python3 scripts/build.py build --lang rust --strict`) or set KYLINASR_LIB",
         name
     ))
 }

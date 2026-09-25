@@ -3,12 +3,11 @@
 # tools/server/, wrappers/python/ — everything else is kept out of the
 # context to keep builds fast and images leak-free.
 .git
-target
-dist
+# Single artifact root (OutputFolder §0 / §9) — never part of a build context.
+build
 node_modules
 wrappers/dart
 docs
 test
-tools/build.py
 *.md
 !README.md

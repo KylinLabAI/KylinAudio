@@ -12,7 +12,15 @@ wheel (platform `any`). The KylinArtifacts tooling directory is resolved by
 build.py via KYLINARTIFACTS_DIR / KYLIN_OPC_DIR.
 
 Usage:
-  python scripts/publish.py --version v0.1.0-rc1 [--dry-run]
+  python scripts/publish.py --version v0.1.0-rc1 [--kylinartifacts-dir <dir>]
+
+There is deliberately NO `--dry-run` here: `publish` is the single endpoint and the
+caller passes only parameters it accepts, so a dry run is the two explicit build.py
+subcommands it would otherwise hide. `--lang` must be EXPLICIT on those (the `all`
+default is fatal under `--strict`, since the skeleton wrappers' toolchains are
+registered but never installed):
+  python3 scripts/build.py build   --lang rust,python --version <v> --strict
+  python3 scripts/build.py package --lang rust,python --version <v> --strict
 """
 
 import argparse
@@ -32,14 +40,17 @@ def main():
     parser.add_argument("--kylinartifacts-dir", default=None,
                         help="explicit path to the KylinArtifacts checkout "
                              "(sets KYLINARTIFACTS_DIR for build.py)")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="forwarded to build.py (build + package, no publish)")
+    parser.add_argument("--lang", default=None,
+                        help="languages publish may build when build/dist/ is empty "
+                             "(default: build.py's own publish default, the producible "
+                             "set `rust,python`)")
     args = parser.parse_args()
 
+    # Only parameters `build.py publish` actually accepts are forwarded.
     cmd = [sys.executable, str(BUILD_SCRIPT), "publish",
            "--version", args.version, "--strict"]
-    if args.dry_run:
-        cmd.append("--dry-run")
+    if args.lang:
+        cmd += ["--lang", args.lang]
     if args.kylinartifacts_dir:
         # build.py reads KYLINARTIFACTS_DIR from the environment.
         import os

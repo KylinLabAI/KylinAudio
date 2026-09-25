@@ -7,20 +7,26 @@ the bottom of this document).
 
 ## 1. Artifacts
 
-Everything lands under `dist/` (the single distribution root, gitignored):
+Everything lands under `build/` — the single artifact root (`build/dist/` is the delivery
+staging root; `scripts/build.py` is the only build entry, OutputFolder §0 / §9):
 
 ```
-dist/
-├── android/
-│   ├── aarch64-linux-android/libkylin_asr.so   # arm64-v8a devices (minSdk 24)
-│   └── x86_64-linux-android/libkylin_asr.so    # x86_64 emulator
-└── apple/
-    ├── macos/libkylin_asr.dylib                # universal (arm64 + x86_64), dlopen/FFI
-    ├── macos/libkylin_asr.a                    # universal static
-    ├── ios-device/libkylin_asr.a               # aarch64-apple-ios (static)
-    ├── ios-simulator/libkylin_asr.a            # aarch64-apple-ios-sim (static)
-    └── KylinASR.xcframework/                   # assembled macos + ios + ios-sim slices
+build/
+├── android-arm64/release/stage/libkylin_asr.so   # arm64-v8a devices (minSdk 24)
+├── android-x64/release/stage/libkylin_asr.so     # x86_64 emulator
+├── <platform>/release/obj/apple/                 # `--out` target of package_apple.sh
+│   ├── macos/libkylin_asr.dylib                  # universal (arm64 + x86_64), dlopen/FFI
+│   ├── macos/libkylin_asr.a                      # universal static
+│   ├── ios-device/libkylin_asr.a                 # aarch64-apple-ios (static)
+│   ├── ios-simulator/libkylin_asr.a              # aarch64-apple-ios-sim (static)
+│   └── KylinASR.xcframework/                     # assembled macos + ios + ios-sim slices
+└── dist/                                         # delivery staging root (package → publish)
 ```
+
+> Run standalone (`./scripts/package_apple.sh` with no `--out`) the Apple tree defaults to
+> `build/host/release/obj/apple/`; `scripts/build.py` re-points it with
+> `--out build/<platform>/release/obj/apple` so the xcframework is staged inside the same
+> artifact root.
 
 ## 2. Android build
 
@@ -72,7 +78,9 @@ The macOS part produces both a universal **dylib** (for dlopen consumers such
 as the Python wrapper and `scripts/mobile_bench.py`) and a universal **static
 lib**. iOS slices are static (`libkylin_asr.a`) because iOS apps link static
 libraries. `xcodebuild -create-xcframework` assembles
-`dist/apple/KylinASR.xcframework` with `kylin_asr.h` as the module header.
+`<OUT>/KylinASR.xcframework` (default `build/host/release/obj/apple/`, or
+`build/ios-arm64/release/obj/apple/` when driven by `scripts/build.py`) with
+`kylin_asr.h` as the module header.
 
 If the iOS toolchain/SDK is missing, the script skips the iOS slices with
 clear instructions and still produces a macOS-only xcframework.
@@ -95,7 +103,7 @@ then call the `kylin_asr_*` / `kylin_vad_*` C ABI from Swift/C.
 Desktop host (validates the methodology and the host-side pipeline):
 
 ```bash
-cargo build --release
+python3 scripts/build.py build --lang rust --version v0.1.0 --strict
 python3 scripts/mobile_bench.py --runs 10 --json /tmp/mobile_bench.json
 # real model baseline (NOT hermetic):
 ./scripts/fetch_model.sh tiny

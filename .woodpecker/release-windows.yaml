@@ -1,0 +1,114 @@
+# .woodpecker/release-windows.yaml
+#
+# KylinASR SDK — OFFICIAL RELEASE (vX.Y.Z, no -rc): the Windows BUILDER workflow.
+# Generated per skill app-ci-workflow-creator (references/woodpecker-release.yaml).
+#
+# The official track is FOUR files (one `.woodpecker/<name>.yaml` = exactly ONE workflow):
+#   release-verify.yaml   linux/amd64   version gate (seeds the graph)
+#   release-macos.yaml    darwin/amd64  darwin-x64 / darwin-arm64 / ios-arm64 + python-any
+#   release-windows.yaml  windows/amd64 <- this file
+#   release-hub.yaml      linux/amd64   gathers the bridge + publishes
+#
+# ── What this host produces ──────────────────────────────────────────────────
+#   kylinasr-<v>-windows-x64.zip, kylinasr-<v>-linux-x64.zip
+# `linux-x64` is built HERE through WSL2 (a native Linux environment), never cross-built:
+# `HOST_MATRIX["windows"]` has no `linux-x64` entry, while inside WSL the host key is
+# `linux` and `linux-x64` is host-native. No JVM wrapper is built here (no gradle launcher
+# and no committed gradlew). No ohos/android row: `CARGO_TARGETS` registers no `ohos-*`.
+#
+# ── Distribution policy ──────────────────────────────────────────────────────
+# Official release → KylinArtifacts (release-type `official`, derived by the script from
+# the version shape). The caller NEVER passes --release-type (Engine §4.4).
+#
+# ── Backend notes (this fork: self-hosted agents, LOCAL backend) ──────────────
+# * image: the local backend EXECUTES `image` — it IS the step's shell (`cmd` here).
+# * OS routing: the WORKFLOW-level `labels: { platform: <os>/<arch> }` map ONLY.
+# * MANUAL-TRIGGER SAFE (Rule 22 — no forge webhook): `when.event: [tag, manual]`;
+#   version from RELEASE_TAG (manual) / CI_COMMIT_TAG (tag). The -rc/official split is
+#   enforced TWICE: by the scheduling `when.evaluate` gate below and by the in-script
+#   guard at the top of this step.
+# * cmd steps run from a GENERATED .cmd FILE with `if not %ERRORLEVEL% == 0 exit
+#   %ERRORLEVEL%` appended after EVERY command, and cmd's builtin `echo` does NOT clear
+#   %ERRORLEVEL% — so every line whose failure is tolerated resets the code itself in a
+#   CHILD shell (`cmd /c "… & exit /b 0"`).
+# * The bridge UNC is NEVER written literally: the builder's envsubst pass runs over the
+#   RAW file text before YAML parsing and drops a backslash whose next rune is a slash or
+#   another backslash, so a literal prefix reaches cmd with ONE leading backslash and is
+#   resolved drive-relative. It is assembled at RUN time instead.
+labels: { platform: windows/amd64 }
+depends_on: [ release-verify ]
+when:
+  event: [ tag, manual ]
+  # Official-side gate: the inverse of the ci-* gate, so an official tag schedules ONLY
+  # the release-* files. Plain expr-lang over the pipeline variables — a raw dollar-brace
+  # sequence inside `evaluate:` breaks the config (0 workflows), so never write one there.
+  evaluate: 'not ((RELEASE_TAG + CI_COMMIT_TAG) contains "-rc")'
+steps:
+  - name: build-windows
+    image: cmd
+    environment:
+      PRODUCT: kylinasr
+      SCRIPT: scripts/build.py
+    commands:
+      # Version from RELEASE_TAG (manual) with the CI_COMMIT_TAG fallback (tag event).
+      # The fallback MUST NOT be written as `if "%TAG%"=="" …`: on a tag event
+      # RELEASE_TAG is empty, so that line becomes `if ""=="" …`, which is a cmd SYNTAX
+      # ERROR — and because the local backend appends an exit-code guard after every
+      # command, it aborts the whole step. Keep the left operand non-empty with the `x`
+      # sentinel instead (the same trick the -rc guard below uses).
+      - set "TAG=%CI_COMMIT_TAG%"
+      - set "RELTAG=x%RELEASE_TAG%"
+      - if not "%RELTAG%"=="x" set "TAG=%RELEASE_TAG%"
+      # Official-track guard: an -rc tag belongs to the pre-release track. Batch-safe form
+      # (bind the concatenation to ONE variable first; paren-free single-command `if`s;
+      # the `x` sentinel keeps the comparison non-empty).
+      - set "REL=x%RELEASE_TAG%%CI_COMMIT_TAG%"
+      - if not "%REL:-rc=%"=="%REL%" echo pre-release tag %RELEASE_TAG%%CI_COMMIT_TAG% - release-windows skipped, use the ci-* track
+      - if not "%REL:-rc=%"=="%REL%" exit /b 0
+      # Version gate (Rule 8): the tag base must agree with the repo's version file.
+      - set /p VFILE=<kylin_asr.version
+      - set "TBASE=%TAG:v=%"
+      - for /f "delims=-" %%i in ("%TBASE%") do set "TBASE=%%i"
+      - set "VFILE=%VFILE:v=%"
+      - set "VOK=1"
+      - if /i "x%VFILE%"=="x%TBASE%" set "VOK=0"
+      - if "%VOK%"=="1" echo ERROR tag %TAG% base %TBASE% does not match kylin_asr.version %VFILE%
+      - if "%VOK%"=="1" exit /b 1
+      # `--lang` is EXPLICIT on every call: the script defaults to `all`, and under
+      # `--strict` an absent toolchain is FATAL, not a skip. `rust` is the only language
+      # this host builds (no node: the inherited node is DevEco 18 while npm is v11).
+      - python "%SCRIPT%" test --lang rust --version "%TAG%" --strict
+      - python "%SCRIPT%" build --platform windows-x64 --lang rust --version "%TAG%" --allow-cross --strict
+      - python "%SCRIPT%" package --platform windows-x64 --version "%TAG%" --allow-cross --strict
+      # linux-x64 through WSL2. `wsl --cd "%CD%"` pins WSL's working directory to this
+      # checkout (cmd expands %CD%; wsl.exe translates it itself — NEVER hardcode a
+      # /mnt/<drive>/… path), so the tarball lands in the same build\dist that the
+      # robocopy below pushes. CARGO_HOME is REQUIRED: crates.io is unreachable from this
+      # LAN, while the Windows agent's cargo home is already populated and WSL reaches it
+      # through /mnt/c.
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 scripts/build.py test --lang rust --version %TAG% --strict"
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 scripts/build.py build --platform linux-x64 --lang rust --version %TAG% --allow-cross --strict"
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; python3 scripts/build.py package --platform linux-x64 --version %TAG% --allow-cross --strict"
+      - dir build\dist
+      # ── push build/dist to the zero-credential Samba bridge ─────────────────
+      - set "BS=\"
+      - set "KEY=%CI_REPO_OWNER%-%CI_REPO_NAME%\%CI_PIPELINE_NUMBER%"
+      - set "ROOT=%BS%%BS%192.168.3.158%BS%artifacts%BS%%KEY%"
+      - set "SDIR=%ROOT%\windows"
+      - set "DEST=%SDIR%\dist"
+      - set "META=%ROOT%\_meta"
+      - cmd /c "if exist %SDIR% rmdir /s /q %SDIR% & exit /b 0"
+      - cmd /c "if not exist %DEST% mkdir %DEST% & exit /b 0"
+      # robocopy exit codes 0-7 mean success (1 = files copied); only >= 8 is a real error.
+      # `if errorlevel N` (no %) is evaluated at RUN time inside the child shell.
+      - cmd /c "robocopy build\dist %DEST% /e /nfl /ndl & if errorlevel 8 exit /b 1 & exit /b 0"
+      - cmd /c "if not exist %META% mkdir %META% & exit /b 0"
+      # the leading `>` is quoted so YAML cannot read it as a block-scalar indicator
+      - '>  "%META%\windows.txt" echo repo=%CI_REPO%'
+      - '>> "%META%\windows.txt" echo owner=%CI_REPO_OWNER%'
+      - '>> "%META%\windows.txt" echo name=%CI_REPO_NAME%'
+      - '>> "%META%\windows.txt" echo number=%CI_PIPELINE_NUMBER%'
+      - '>> "%META%\windows.txt" echo sha=%CI_COMMIT_SHA%'
+      - '>> "%META%\windows.txt" echo tag=%TAG%'
+      - '>> "%META%\windows.txt" echo event=%CI_PIPELINE_EVENT%'
+      - '>> "%META%\windows.txt" echo os=windows'

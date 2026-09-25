@@ -14,7 +14,11 @@ crate-type = ["lib", "cdylib", "staticlib"]
 default = []
 # D2 (GPU): enable whisper.cpp's CUDA backend (whisper-rs-sys). Requires a CUDA
 # toolkit + nvcc; supported on Linux/Windows hosts only (not macOS). Build with
-# `cargo build --release --features cuda` or `tools/build.py --gpu`.
+# `cargo build --release --features cuda` or, through the
+# single in-repo build entry, `python3 scripts/build.py build --lang rust --features cuda`
+# (on macOS the script refuses with a one-line reason; a bare `cargo build --features cuda`
+# writes to the default `target/` instead of the build/<platform>/<config>/obj/cargo root
+# the contract pins).
 cuda = ["whisper-rs/cuda"]
 
 [dependencies]

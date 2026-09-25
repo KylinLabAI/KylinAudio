@@ -39,6 +39,16 @@ LANGS = ("rust", "python", "swift", "cpp", "dart", "go", "node", "js-lite", "kot
 # in-repo build/test tooling wired yet (Phase 4 conformance). run_step no-ops them.
 SKELETON_LANGS = ("go", "node", "js-lite", "kotlin", "arkts")
 
+# The languages that produce a PUBLISHABLE asset: the rust core (every platform) and
+# the python binding (`-python-any`). `swift` / `cpp` / `dart` are check-only entry
+# points (typecheck, C ABI example, Flutter analyze) and the SKELETON_LANGS produce
+# nothing, so none of them belongs in a publish. `publish` defaults to THIS set
+# (not `all`): with an empty build/dist/ it falls back to build+package, and the
+# `all` default is FATAL under `--strict` on every host because a skeleton wrapper's
+# toolchain (`hvigorw` / `ohpm`) is registered but never installed — which would make
+# the documented local `build.py publish` impossible (ScriptContract §2.5).
+PUBLISH_LANGS = ("rust", "python")
+
 # ScriptContract §3.1: multi-language build order. When one language's output feeds
 # another (a Rust core consumed by a Node binding, a C++ core wrapped for ArkTS, ...),
 # list the provider languages BEFORE the consumers here so the build is deterministic.
@@ -100,6 +110,35 @@ ASSET_NAME_RE = re.compile(
     r"-(?P<platform>any|(?:darwin|windows|linux|ios|android|ohos)-(?:x64|arm64))"
     r"(?P<ext>\.(?:tar\.)?[a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)*)$"
 )
+
+# The store NAMES the stored asset from the SLOT it is handed
+# (`<product>-<version>-<slot>.<ext>`), so the slot is what decides whether two
+# assets of one version collide. Publish a native core under its `<os>-<arch>`
+# slot and a language binding under the COMPOSITE `<language>-<platform>` slot
+# (PackageConfig §2.2 / §4): with the bare `<platform>` every binding of one
+# version lands on the SAME stored asset, the last writer wins, every other
+# language disappears and the pipeline still reports success (the first
+# KylinLogger pre-release published 8 bindings and the store kept one `-any`).
+STORE_SLOT_RE = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+
+
+def publish_slot(language, platform_slug):
+    """The KylinArtifacts slot for one asset: `<language>-<platform>`, else `<platform>`.
+
+    Deriving it from the asset's own parsed name (never from a hardcoded
+    PRODUCT/LANG constant) is what keeps a multi-edition / multi-language tree
+    publishing into DISTINCT slots.
+    """
+    slot = "%s-%s" % (language, platform_slug) if language else platform_slug
+    if slot != "any" and not STORE_SLOT_RE.fullmatch(slot):
+        # The store's slot grammar is `any` or `[a-z0-9]+(-[a-z0-9]+)*`, so a
+        # registered asset token it cannot express (`c++`, `+`) is INEXPRESSIBLE.
+        # Never invent a synonym slot (the --lang -> token table forbids it) and
+        # never drop a declared deliverable silently: report it loudly.
+        log("  WARNING: slot '%s' is not expressible in the KylinArtifacts slot "
+            "grammar (`any` or [a-z0-9]+(-[a-z0-9]+)*) - this asset will be "
+            "rejected or mis-filed by the store" % slot)
+    return slot
 
 # ScriptContract §3.3: with --version omitted the version is read from the repo's
 # OWN package manifest. Probing order matters — a repo can carry several manifests
@@ -459,6 +498,13 @@ CARGO_TARGETS = {
     "android-x64": "x86_64-linux-android",
 }
 
+# Optional extra cargo features for the rust core, set by `build --features …`
+# (ScriptContract §2.1: a genuinely needed extra lives on the RIGHT SUBCOMMAND, never
+# as a new top-level flag). The only real user today is the CUDA / whisper.cpp GPU
+# backend, which is a Linux/Windows-only cargo feature (`cuda` in
+# core/local/Cargo.toml) and has no CI track — the default build is unaffected.
+CARGO_FEATURES = ()
+
 # OutputFolder §0 three-way split: loaded at run time → bin/, link time → lib/.
 CDYLIB_EXTS = (".so", ".dylib", ".dll")
 STATICLIB_EXTS = (".a", ".lib")
@@ -549,8 +595,10 @@ def rust_build(root, platform_slug, config, version):
     triple = cargo_triple(platform_slug)
     base = artifact_root(root)
     profile = {"relwithdebinfo": "release", "minsizerel": "release"}.get(config, config)
-    run(["cargo", "build", "--profile", profile, "--target", triple],
-        cwd=REPO_ROOT, env=cargo_env(base, triple))
+    cargo_cmd = ["cargo", "build", "--profile", profile, "--target", triple]
+    if CARGO_FEATURES:
+        cargo_cmd += ["--features", ",".join(CARGO_FEATURES)]
+    run(cargo_cmd, cwd=REPO_ROOT, env=cargo_env(base, triple))
 
     out = cargo_out_dir(base, triple, config)
     if not out.is_dir():
@@ -637,14 +685,26 @@ def python_build(root, platform_slug, config, version):
     pkg_dir = base / "pkg"
     pkg_dir.mkdir(parents=True, exist_ok=True)
     wheel_dir = base / "obj" / "wheel"
+    project = REPO_ROOT / "wrappers" / "python"
     run([sys.executable, "-m", "pip", "wheel", "--no-deps",
-         "--wheel-dir", str(wheel_dir), str(REPO_ROOT / "wrappers" / "python")],
+         "--wheel-dir", str(wheel_dir), str(project)],
         cwd=REPO_ROOT)
     built = sorted(wheel_dir.glob("*.whl"))
     if not built:
         fail("pip wheel produced no wheel in %s" % wheel_dir)
     target = pkg_dir / asset_name(version, "any", ".whl", language="python")
     shutil.copy2(str(built[0]), str(target))
+    # OutputFolder §0 / §9 — ONE artifact root. setuptools insists on writing its
+    # intermediate `build/` tree and `<name>.egg-info/` INSIDE the project, i.e. at
+    # `wrappers/python/build` — a module-level second root that no toolchain switch
+    # can relocate. The wheel is already staged into build/<p>/<c>/pkg above, so the
+    # intermediates this step created are removed again: a second root must not
+    # survive the run. Note the ignore rules deliberately do NOT hide
+    # `wrappers/python/build` / `wrappers/python/dist` (so a future leak shows up in
+    # `git status`); only the generic `*.egg-info/` guard exists, which is why the
+    # egg-info tree is swept here as well rather than merely left ignored.
+    for transient in [project / "build", project / "dist"] + sorted(project.glob("*.egg-info")):
+        rmtree(transient)
     log("  -> %s" % target.relative_to(BUILD_ROOT))
     return target
 
@@ -688,7 +748,11 @@ def python_test(root, platform_slug, config, version):
                       capture_output=True, check=False).returncode != 0:
         run([sys.executable, "-m", "pip", "install", "--quiet", "pytest"])
     env = {ENVVAR: str(lib)}
-    run([sys.executable, "-m", "pytest", "test/test_infra.py", "-q"],
+    # test/ is the centralized test tree (AGENTS.md); include the build-contract guard
+    # (platform selection + publish slot derivation) so it is actually EXERCISED by CI
+    # instead of only being runnable by hand.
+    run([sys.executable, "-m", "pytest", "test/test_infra.py",
+         "test/test_build_targets.py", "-q"],
         cwd=REPO_ROOT, env=env)
     run([sys.executable, "test/run_test.py", "regression"], cwd=REPO_ROOT, env=env)
     run([sys.executable, "test/run_test.py", "benchmark",
@@ -864,6 +928,11 @@ def asset_name(version, platform_slug, ext, language=None):
 
 def cmd_build(args):
     """ScriptContract §2.1: by default build only the host platform; artifacts land in build/<p>/<c>/."""
+    global CARGO_FEATURES
+    CARGO_FEATURES = tuple(f.strip() for f in (getattr(args, "features", "") or "").split(",")
+                           if f.strip())
+    if "cuda" in CARGO_FEATURES and host_key() == "darwin":
+        fail("--features cuda is Linux/Windows only: there is no CUDA backend on macOS")
     langs = ordered_langs(select_langs(args.lang, args.strict))
     platform_slug = resolve_platform(args.platform, args.allow_cross)
     # ScriptContract §2.4 / §3.3: the version is resolved ONCE per invocation and
@@ -1102,23 +1171,33 @@ def cmd_publish(args):
         # the asset's own name, never from a hardcoded PRODUCT constant.
         product = m.group("product")
         platform_slug = m.group("platform")
-        log("::group::%s (product=%s platform=%s)" % (asset.name, product, platform_slug))
+        # PackageConfig §2.2 / §4: the slot, not the bare platform, is what the
+        # store files the asset under — a binding carries <language>-<platform>.
+        slot = publish_slot(m.group("language"), platform_slug)
+        log("::group::%s (product=%s slot=%s)" % (asset.name, product, slot))
         # --release-type is attached HERE, never by the caller (Engine §4.4).
         run([sys.executable, str(kyart), "publish",
              "--kylinartifacts-dir", str(ka_dir),
              "--product", product,
              "--version", version,
-             "--platform", platform_slug,
+             "--platform", slot,
              "--file", str(asset),
              "--release-type", release_type])
         log("::endgroup::")
     return 0
 
 
-def add_common(parser):
-    """ScriptContract §0 / §3: the five required params can be passed on every subcommand."""
-    parser.add_argument("--lang", default="all",
-                        help="language subset (full value set: ScriptContract §3.1), default all")
+def add_common(parser, lang_default="all", lang_help=None):
+    """ScriptContract §0 / §3: the five required params can be passed on every subcommand.
+
+    `--lang` defaults to `all` everywhere EXCEPT `publish`, which may have to build first
+    and therefore defaults to the repo's producible set (`PUBLISH_LANGS`) — the `all`
+    default is fatal under `--strict` on every host, because a skeleton wrapper's
+    toolchain probe (`hvigorw` / `ohpm`) is registered but never installed.
+    """
+    parser.add_argument("--lang", default=lang_default,
+                        help=lang_help or
+                        "language subset (full value set: ScriptContract §3.1), default all")
     parser.add_argument("--platform", default="auto",
                         help="target platform slug; default host-native (Engine §3 matrix)")
     parser.add_argument("--version", default="",
@@ -1138,6 +1217,12 @@ def main():
 
     p_build = subparsers.add_parser("build", help="build core + wrapper (ScriptContract §2.1)")
     add_common(p_build)
+    # A genuinely needed extra, attached to the RIGHT SUBCOMMAND (ScriptContract §2.1):
+    # the CUDA / whisper.cpp GPU backend is a Linux/Windows-only cargo feature with no
+    # CI track, so it must not become a sixth top-level parameter.
+    p_build.add_argument("--features", default="",
+                         help="extra cargo features for the rust core, comma-separated "
+                              "(only real user: `cuda`, Linux/Windows only)")
     p_test = subparsers.add_parser("test", help="smoke + conformance (ScriptContract §2.2)")
     add_common(p_test)
     p_test.add_argument("--no-conformance", action="store_true",
@@ -1149,7 +1234,14 @@ def main():
     p_package = subparsers.add_parser("package", help="collect and rename (ScriptContract §2.4)")
     add_common(p_package)
     p_publish = subparsers.add_parser("publish", help="build + publish (ScriptContract §2.5)")
-    add_common(p_publish)
+    # `publish` is the one subcommand that may have to BUILD first (ScriptContract §2.5:
+    # build + package → artifact CLI), so its `--lang` default is the repo's PRODUCIBLE
+    # set rather than `all` — see PUBLISH_LANGS above. A caller that has already staged
+    # build/dist/ is unaffected (publish then never rebuilds).
+    add_common(p_publish, lang_default=",".join(PUBLISH_LANGS),
+               lang_help="language subset to build when build/dist/ is empty "
+                         "(producible set; default %s — `all` is fatal under --strict)"
+                         % ",".join(PUBLISH_LANGS))
 
     args = parser.parse_args()
     if not args.command:

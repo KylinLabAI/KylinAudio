@@ -11,20 +11,22 @@
 *.local
 
 # Rust
-/target/
-**/target/
 # NOTE: Cargo.lock is a dependency lock file and MUST be committed (never
 # gitignored) per the Unified Build contract (3rdModule §0/§4). It is generated
 # by `cargo generate-lockfile` / any `cargo build` and tracked at repo root.
+# NOTE: there is deliberately NO `target/` rule. scripts/build.py redirects cargo's
+# output with CARGO_TARGET_DIR into build/<p>/<c>/obj/cargo, so a `target/` directory
+# can only come from an ad-hoc `cargo build` outside the single build entry — and that
+# leak must show up in `git status` rather than be hidden (OutputFolder §0 / §9:
+# build/ is the ONE artifact root; `git check-ignore -v out/x dist/x target/x`
+# must report no match).
 
 # Python
 __pycache__/
 *.pyc
 *.egg-info/
+.pytest_cache/
 .venv/
-# setuptools / pip wheel build dir (created inside the wrapper during `build --lang python`)
-wrappers/python/build/
-wrappers/python/dist/
 
 # Dart / Flutter (generated artifacts, not source)
 .dart_tool/
@@ -34,9 +36,6 @@ wrappers/python/dist/
 # .cache) lives here. See scripts/build.py / AGENTS.md (OutputFolder §0).
 /build/
 
-# Local build script legacy out-dir (all steps now redirect into build/)
-/out/
-
 # Whisper ggml models (downloaded via scripts/fetch_model.sh, never committed)
 /models/
 
@@ -45,15 +44,10 @@ wrappers/python/dist/
 # are tracked. `vendor/` mirrors node_modules-style caching of the pulled cdylib.
 /vendor/
 
-# Legacy dist/ — kept only as a documentation anchor; dist/README.md is tracked,
-# all real distribution outputs now live under build/dist/ (single artifact root).
-dist/*
-!dist/README.md
-
-# Kotlin wrapper (generated artifacts, not source)
-wrappers/kotlin/.gradle/
-wrappers/kotlin/bin/
-wrappers/kotlin/build/
+# NOTE: there is no `dist/` rule. The legacy root-level dist/ is GONE (it held only a
+# stale README describing a layout this repo no longer uses). Every distribution
+# output now lives under build/dist/, inside the single artifact root
+# (OutputFolder §0 / §9). `git check-ignore -v out/x dist/x target/x` → no match.
 
 # Docs symlink (machine-specific absolute path)
 docs/engineering
