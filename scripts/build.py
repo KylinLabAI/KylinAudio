@@ -517,17 +517,15 @@ APPLE_PACKAGER = "scripts/package_apple.sh"
 def cargo_target_dir(base):
     r"""OutputFolder §0 / §9: cargo's target tree lives DIRECTLY under `obj/`.
 
-    `obj/` IS the object dir, so no extra intermediate level is added — and that is not
-    cosmetic on Windows: MSVC's FileTracker writes a tlog at
-    `<project>\cmTC_<x>.dir\\Debug\\cmTC_<x>.tlog\\<task>.tlog`, and the local backend's
-    per-run workspace already sits under `%TEMP%`. A redundant `cargo/` level pushed a
-    `whisper-rs-sys` CMake try-compile to **262** characters — past MAX_PATH (260) — and
-    the MSVC link step died with `FTK1011: could not create the new file tracking log
-    file … The system cannot find the path specified`. Dropping the level restores the
-    margin (256). Keep this path as shallow as OutputFolder allows, and keep
-    `cargo_env()` and `cargo_out_dir()` reading it from THIS single helper so they can
-    never drift apart. The durable fix for a deeper tree is enabling long paths on the
-    host (`LongPathsEnabled=1`).
+    `obj/` IS the object dir, so no extra intermediate level is added. Keep this path as
+    shallow as OutputFolder allows: MSVC's FileTracker writes a tlog at
+    `<project>\cmTC_<x>.dir\\Debug\\cmTC_<x>.tlog\\<task>.tlog`, and on Windows that
+    landed past MAX_PATH (260) once `whisper-rs-sys`'s CMake try-compile ran under the
+    local backend's `%TEMP%`-based workspace, failing the link step with FTK1011. Shaving
+    this level is necessary but NOT sufficient on its own — the surviving margin is
+    ~0 at the old workspace depth, so the Windows workflows also build from a short fixed
+    root (`C:\kw`). Keep `cargo_env()` and `cargo_out_dir()` reading the path from THIS
+    single helper so they can never drift apart (they had).
     """
     return base / "obj"
 

@@ -58,6 +58,20 @@ steps:
       # passed EXPLICITLY here — never as a `~` lookup.
       LIBCLANG_PATH: 'C:\Users\kylin\dev-tools\llvm-18.1.1\bin'
     commands:
+      # ── build from a SHORT root (MAX_PATH) ────────────────────────────────────────
+      # The local backend checks the repo out under `%TEMP%\woodpecker-local-<n>\workspace`
+      # (~72 chars), and MSVC's FileTracker then cannot create its tlog inside the CMake
+      # build tree that `whisper-rs-sys` generates (the failing file path measures
+      # >= MAX_PATH, 260), so the link step dies with
+      #   FTK1011: could not create the new file tracking log file … The system cannot
+      #   find the path specified
+      # (preceded by MSB8029). This is independent of how shallow the in-repo artifact
+      # root is. So the build runs from `C:\kw` instead of the checkout; every later
+      # command in this step is relative to it, and `build/` under it is still the
+      # single artifact root for the bridge push below.
+      - cmd /c "if exist C:\kw rmdir /s /q C:\kw & exit /b 0"
+      - cmd /c "xcopy /E /I /Q /Y /H %CD%\* C:\kw >nul & exit /b 0"
+      - cd /d C:\kw
       # Version from RELEASE_TAG (manual) with the CI_COMMIT_TAG fallback (tag event).
       # The fallback MUST NOT be written as `if "%TAG%"=="" …`: on a tag event
       # RELEASE_TAG is empty, so that line becomes `if ""=="" …`, which is a cmd SYNTAX
