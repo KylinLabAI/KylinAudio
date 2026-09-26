@@ -73,6 +73,15 @@ steps:
     environment:
       PRODUCT: kylinasr
       SCRIPT: scripts/build.py
+      # The local backend repoints HOME/USERPROFILE at a per-workflow temp dir, so an
+      # agent-provisioned SDK that bindgen would find through a user-profile lookup is
+      # invisible inside the step: `whisper-rs-sys`'s build script panics with
+      # "Unable to find libclang: couldn't find any valid shared libraries matching
+      # ['clang.dll', 'libclang.dll'], set the LIBCLANG_PATH environment variable".
+      # This host keeps LLVM under dev-tools (verified on kylin-win: `LIBCLANG_PATH` is
+      # UNSET, `clang` is not on PATH, and libclang.dll lives at the path below), so the
+      # root is passed EXPLICITLY here — never as a `~` lookup.
+      LIBCLANG_PATH: 'C:\Users\kylin\dev-tools\llvm-18.1.1\bin'
     commands:
       # Version from RELEASE_TAG (manual) with the CI_COMMIT_TAG fallback (tag event).
       # The fallback MUST NOT be written as `if "%TAG%"=="" …`: on a tag event
