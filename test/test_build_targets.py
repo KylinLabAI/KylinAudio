@@ -125,6 +125,34 @@ class WorkflowMatrixTest(unittest.TestCase):
                     self.assertIn(slug, build.CARGO_TARGETS)
 
 
+class CargoTargetDirTest(unittest.TestCase):
+    """OutputFolder §0 / §9: cargo's tree is `build/<p>/<c>/obj`, and BOTH the
+    CARGO_TARGET_DIR switch and the output-dir probe must read it from the same place.
+
+    They had drifted once (the switch was updated, the probe was not), which makes
+    `rust_build` fail with "cargo produced no output directory". The depth is also
+    load-bearing on Windows — a redundant level pushed an MSVC FileTracker tlog path
+    past MAX_PATH (262 > 260).
+    """
+
+    BASE = build.BUILD_ROOT / "windows-x64" / "release"
+    TRIPLE = "x86_64-pc-windows-msvc"
+
+    def test_target_dir_is_obj_under_the_single_artifact_root(self):
+        self.assertEqual(build.cargo_target_dir(self.BASE), self.BASE / "obj")
+
+    def test_env_switch_and_output_probe_agree(self):
+        env = build.cargo_env(self.BASE, self.TRIPLE)
+        out = build.cargo_out_dir(self.BASE, self.TRIPLE, "release")
+        self.assertEqual(env["CARGO_TARGET_DIR"], str(build.cargo_target_dir(self.BASE)))
+        self.assertTrue(str(out).startswith(env["CARGO_TARGET_DIR"]))
+        self.assertEqual(out, self.BASE / "obj" / self.TRIPLE / "release")
+
+    def test_target_dir_stays_inside_the_single_artifact_root(self):
+        # No second root: everything resolves under build/.
+        self.assertTrue(str(build.cargo_target_dir(self.BASE)).startswith(str(build.BUILD_ROOT)))
+
+
 class AssetSlotTest(unittest.TestCase):
     def test_language_binding_publishes_under_a_composite_slot(self):
         # PackageConfig §2.2 / §4: a binding must NOT collapse onto the bare platform.

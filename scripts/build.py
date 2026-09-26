@@ -514,6 +514,24 @@ HEADER = "core/local/include/kylin_asr.h"
 APPLE_PACKAGER = "scripts/package_apple.sh"
 
 
+def cargo_target_dir(base):
+    r"""OutputFolder §0 / §9: cargo's target tree lives DIRECTLY under `obj/`.
+
+    `obj/` IS the object dir, so no extra intermediate level is added — and that is not
+    cosmetic on Windows: MSVC's FileTracker writes a tlog at
+    `<project>\cmTC_<x>.dir\\Debug\\cmTC_<x>.tlog\\<task>.tlog`, and the local backend's
+    per-run workspace already sits under `%TEMP%`. A redundant `cargo/` level pushed a
+    `whisper-rs-sys` CMake try-compile to **262** characters — past MAX_PATH (260) — and
+    the MSVC link step died with `FTK1011: could not create the new file tracking log
+    file … The system cannot find the path specified`. Dropping the level restores the
+    margin (256). Keep this path as shallow as OutputFolder allows, and keep
+    `cargo_env()` and `cargo_out_dir()` reading it from THIS single helper so they can
+    never drift apart. The durable fix for a deeper tree is enabling long paths on the
+    host (`LongPathsEnabled=1`).
+    """
+    return base / "obj"
+
+
 def cargo_triple(platform_slug):
     triple = CARGO_TARGETS.get(platform_slug)
     if not triple:
@@ -533,7 +551,7 @@ def cargo_env(base, triple):
     whisper-rs-sys forwards CMAKE_* into its CMake invocation, so rustc and CMake
     must agree on the deployment target or the iOS slice fails to link.
     """
-    env = {"CARGO_TARGET_DIR": str(base / "obj" / "cargo")}
+    env = {"CARGO_TARGET_DIR": str(cargo_target_dir(base))}
     if triple.endswith("-apple-ios"):
         env["IPHONEOS_DEPLOYMENT_TARGET"] = "13.0"
         env["CMAKE_OSX_DEPLOYMENT_TARGET"] = "13.0"
@@ -544,9 +562,8 @@ def cargo_env(base, triple):
 
 
 def cargo_out_dir(base, triple, config):
-    base_dir = base / "obj" / "cargo"
     profile = {"relwithdebinfo": "release", "minsizerel": "release"}.get(config, config)
-    return base_dir / triple / profile
+    return cargo_target_dir(base) / triple / profile
 
 
 def native_lib(root):

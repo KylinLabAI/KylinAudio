@@ -148,7 +148,7 @@ zero business logic) and redirects every output into `build/<p>/<c>/{gen,obj,lib
 
 | `--lang` | build | test |
 |---|---|---|
-| `rust` | `cargo build --profile <c> --target <triple>` (CARGO_TARGET_DIR → `obj/cargo`) | `cargo fmt --check` + `cargo clippy -D warnings` + `cargo test` (+ the real-model gates when `KYLINASR_WHISPER_MODEL` is set) |
+| `rust` | `cargo build --profile <c> --target <triple>` (CARGO_TARGET_DIR → `obj`) | `cargo fmt --check` + `cargo clippy -D warnings` + `cargo test` (+ the real-model gates when `KYLINASR_WHISPER_MODEL` is set) |
 | `python` | `pip wheel --no-deps --wheel-dir obj/wheel wrappers/python` → `pkg/` as `kylinasr-<v>-python-any.whl` | pytest + `test/run_test.py` + the Python E2E |
 | `cpp` | `cc` build of `examples/c_example` against the C ABI | runs the built example |
 | `swift` | typecheck (`swiftc`) of the Apple backend | the fake-recognizer self-test seam (macOS-only) |

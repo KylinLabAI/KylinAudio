@@ -71,7 +71,7 @@ python3 scripts/build.py package --lang rust,python --platform "$PLATFORM" --ver
 
 # Rust (core_only example) — keep cargo's output inside the single artifact root
 # (`cargo run` on its own writes the forbidden `target/`).
-CARGO_TARGET_DIR=build/host/release/obj/cargo cargo run -p core_only
+CARGO_TARGET_DIR=build/host/release/obj cargo run -p core_only
 
 # Python
 cd wrappers/python && python3 examples/python_example/main.py

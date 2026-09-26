@@ -234,7 +234,7 @@ main() {
       x86_64-linux-android)  slug="android-x64" ;;
       *) echo "error: no platform slug registered for triple '$triple'" >&2; exit 1 ;;
     esac
-    export CARGO_TARGET_DIR="$ROOT/build/$slug/release/obj/cargo"
+    export CARGO_TARGET_DIR="$ROOT/build/$slug/release/obj"
     require_rustup_target "$triple"
     if [ "$ndk_found" -eq 1 ]; then
       prepare_ggmlblas_fix "$ndk" "$host_tag" "$triple"

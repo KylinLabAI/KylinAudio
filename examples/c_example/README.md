@@ -13,7 +13,7 @@ make            # links ../../build/<platform>/release/stage/lib/libkylin_asr
 ```
 
 The library is never built into `target/` — `scripts/build.py` redirects cargo with
-`CARGO_TARGET_DIR` into `build/<platform>/<config>/obj/cargo` and stages the deliverable
+`CARGO_TARGET_DIR` into `build/<platform>/<config>/obj` and stages the deliverable
 into `build/<platform>/<config>/stage/lib`. Override `LIBDIR` for another
 platform/config (`make LIBDIR=../../build/ios-arm64/release/stage/lib`).
 

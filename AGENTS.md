@@ -55,7 +55,7 @@ Before implementing ANY feature, read the design from the central draft
   artifact root: the legacy root-level `dist/`, `out/` and cargo's `target/` are
   gone (deleted, not gitignored — a `.gitignore` rule for a pre-existing root is
   not a fix, OutputFolder §0 / §9), and `scripts/build.py` redirects cargo with
-  `CARGO_TARGET_DIR` into `build/<p>/<c>/obj/cargo`.
+  `CARGO_TARGET_DIR` into `build/<p>/<c>/obj`.
 - **test/ is centralized** (core + wrappers layered) — not scattered per wrapper.
 - **docs/ is a pointer only** — `docs/references.md` points at the centralized draft;
   `docs/architecture.md` / `docs/api.md` are the local copies. Do NOT add standalone
@@ -68,7 +68,7 @@ Before implementing ANY feature, read the design from the central draft
   `cargo test` (that writes the forbidden root `target/`):
   `python3 scripts/build.py test --lang rust --strict`; Python E2E in `wrappers/python`.
   A direct `cargo test` is acceptable only with
-  `CARGO_TARGET_DIR=build/host/release/obj/cargo`.
+  `CARGO_TARGET_DIR=build/host/release/obj`.
 - Preserve existing code style.
 - Core languages: `rust` (core), `python`/`c`/others (thin wrappers).
 
