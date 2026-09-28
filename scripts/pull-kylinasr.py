@@ -36,9 +36,12 @@ from pathlib import Path
 KYLINARTIFACTS_REPO = "https://github.com/KylinLabAI/KylinArtifacts.git"
 MANIFEST_SCHEMA_VERSION = "1.0.0"
 
-# Defaults — override per consumer repo or via CLI.
+# PRODUCT is the only hard-coded value (the product slug). VERSION is intentionally
+# left as None so the repo's committed kylinartifacts.json owns the pin — the skill
+# forbids hard-coded version defaults in the pull wrapper (a repo would otherwise
+# silently freeze on an old rc). Pass --version to override the manifest's pin.
 PRODUCT = "kylinasr"
-VERSION = "v0.1.0-rc1"
+VERSION = None
 LINK_DIR = Path("vendor") / "kylinasr"  # DEFAULT_LINK_DIR in kyart is "vendor"
 
 
@@ -80,10 +83,16 @@ def resolve_kyart(explicit_dir):
 
 
 def ensure_manifest(repo_root, product, version):
-    """Write a minimal kylinartifacts.json with the DIRECT dependency (merge if present).
+    """Ensure the DIRECT dependency is declared in kylinartifacts.json.
 
     Only direct dependencies are declared here; `kyart install` then resolves the
     rest of the closure from each package's own in-package `<product>.json`.
+
+    The manifest owns the version: this function only guarantees the product entry
+    exists. It never downgrades or overwrites an existing pin — when `version` is
+    None (the default), any present version is left untouched; only an explicit
+    --version overrides it. This keeps the script free of hard-coded version
+    defaults, per the consume-kylin-sdk skill.
     """
     path = repo_root / "kylinartifacts.json"
     data = {"schema_version": MANIFEST_SCHEMA_VERSION, "dependencies": []}
@@ -99,13 +108,18 @@ def ensure_manifest(repo_root, product, version):
             data["schema_version"] = MANIFEST_SCHEMA_VERSION
     for d in data["dependencies"]:
         if isinstance(d, dict) and d.get("product") == product:
-            d["version"] = version
+            if version is not None:
+                d["version"] = version
             break
     else:
-        data["dependencies"].append({"product": product, "version": version})
+        entry = {"product": product}
+        if version is not None:
+            entry["version"] = version
+        data["dependencies"].append(entry)
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n",
                     encoding="utf-8")
-    log("declared %s@%s in %s" % (product, version, path))
+    tag = ("@" + version) if version else ""
+    log("declared %s%s in %s" % (product, tag, path))
 
 
 def env_var_for(product):
