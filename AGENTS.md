@@ -90,3 +90,10 @@ Any runtime-generated artifact MUST be written to the system temp folder
 - **Rust toolchain** (edition 2021) for the core + examples.
 - **Python 3.8+** for the wrapper + E2E (`pytest` optional; inline validation works).
 - **C compiler** for `examples/c_example`.
+
+## Build script: optional `dev` subcommand
+
+`scripts/build.py dev` is the local dev / hot-reload loop (ScriptContract section 2.6).
+Route the dev loop through it instead of running a bare `npm run dev` / `flutter run` /
+`cargo run`. It is currently a placeholder and fails loudly until the repo fills in its
+`cmd_dev` / `run_step` dev phase.

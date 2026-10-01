@@ -882,7 +882,23 @@ def dart_test(root, platform_slug, config, version):
     run(["flutter", "test"], cwd=wd)
 
 
+def cmd_dev(args):
+    """ScriptContract section 2.6: local dev / hot-reload loop (optional). Placeholder.
+    Interactive / long-running; not a delivery producer. Implement the repo's dev
+    loop (flutter run / npm run dev / cargo run) here; until then it fails loudly."""
+    fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
+         "loop (ScriptContract section 2.6) before using `build.py dev`.")
+
+
 def run_step(lang, phase, root, platform_slug, config, version=""):
+    if phase == "dev":
+        # ScriptContract section 2.6 (optional dev subcommand) - placeholder.
+        # Each repo fills in its local dev / hot-reload loop (e.g. `flutter run` /
+        # `npm run dev` / `cargo run`) before `build.py dev` becomes usable; until
+        # then it fails loudly so CI / humans cannot silently skip it.
+        fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
+             "loop (ScriptContract section 2.6) before using `build.py dev`.")
+
     """Dispatch to this language's standard tool (ScriptContract §0: pure glue).
 
     Output is always redirected into build/<platform>/<config>/{obj,bin,lib,stage,test,pkg}
@@ -1270,6 +1286,8 @@ def main():
                          "(producible set; default %s — `all` is fatal under --strict)"
                          % ",".join(PUBLISH_LANGS))
 
+    p_dev = subparsers.add_parser("dev", help="local dev / hot-reload loop (optional; ScriptContract section 2.6)")
+    add_common(p_dev)
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
@@ -1279,7 +1297,7 @@ def main():
         "test": cmd_test,
         "clean": cmd_clean,
         "package": cmd_package,
-        "publish": cmd_publish,
+        "publish": cmd_publish, "dev": cmd_dev,
     }
     return handlers[args.command](args)
 
