@@ -108,18 +108,18 @@ def ensure_manifest(repo_root, product, version):
             data["schema_version"] = MANIFEST_SCHEMA_VERSION
     for d in data["dependencies"]:
         if isinstance(d, dict) and d.get("product") == product:
-            if version is not None:
-                d["version"] = version
-            break
-    else:
-        entry = {"product": product}
-        if version is not None:
-            entry["version"] = version
-        data["dependencies"].append(entry)
+            # The committed manifest is the source of truth (version / link /
+            # languages). Leave it COMPLETELY alone -- this script must never
+            # re-declare it, or a stale pin here silently overrides the repo and
+            # breaks the build once that release is gone.
+            log("keeping the committed declaration for %s in %s" % (product, path))
+            return
+    # Not declared yet: add it WITHOUT a version, so kyart resolves the latest
+    # published release instead of an inherited pin.
+    data["dependencies"].append({"product": product})
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n",
                     encoding="utf-8")
-    tag = ("@" + version) if version else ""
-    log("declared %s%s in %s" % (product, tag, path))
+    log("declared %s in %s" % (product, path))
 
 
 def env_var_for(product):

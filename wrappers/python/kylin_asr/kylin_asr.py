@@ -20,6 +20,7 @@ import ctypes
 import ctypes.util
 import logging
 import os
+import platform
 import struct
 import sys
 from dataclasses import dataclass, field
@@ -31,6 +32,21 @@ _LIB_BASENAME = {
     "linux": "libkylin_asr.so",
     "win32": "kylin_asr.dll",
 }
+
+
+def _store_slug():
+    """The store's `<os>-<arch>` slug for THIS host (e.g. `darwin-x64`).
+
+    Must match publish.py / dedup.py: the core slot is materialized under exactly
+    this name inside the assembled version directory, so the binding looks there.
+    """
+    os_name = {"darwin": "darwin", "linux": "linux",
+               "win32": "windows"}.get(sys.platform)
+    if os_name is None:
+        return None
+    machine = (platform.machine() or "").lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
+    return "%s-%s" % (os_name, arch)
 
 # Backend kinds (KylinASR AsrConfig.preferred chain) / availability status.
 BACKEND_SYSTEM = 0
@@ -62,6 +78,14 @@ def _find_library():
     candidates = []
     if override:
         candidates.append(override)
+    # ASSEMBLED version root (layered model / A'): this binding is published at
+    # <version>/python/, and the store assembles the core slice for THIS host at
+    # <version>/lib/<slug>/ — two levels up from here. This is the primary
+    # location now that the wrapper is thin.
+    slug = _store_slug()
+    if slug:
+        candidates.append(os.path.normpath(
+            os.path.join(here, "..", "..", "lib", slug, name)))
     repo_root = os.path.join(here, "..", "..", "..")
     # 1) Explicit package-root dir (skill contract var, printed by the pull script).
     pkg_dir = os.environ.get("KYLINASR_DIR")
@@ -86,6 +110,14 @@ def _find_library():
                     if sub.startswith("."):
                         continue
                     candidates.append(os.path.join(entry_dir, sub, name))
+                    # A' layout: the core slice sits one level deeper, under
+                    # lib/<os>-<arch>/ inside the version directory.
+                    if sub == "lib":
+                        for plat in sorted(os.listdir(os.path.join(entry_dir, sub))):
+                            if plat.startswith("."):
+                                continue
+                            candidates.append(
+                                os.path.join(entry_dir, sub, plat, name))
     # 3) Wrapper-local vendor (legacy location) for published consumers.
     vendor_dir = os.path.join(here, "..", "vendor")
     if os.path.isdir(vendor_dir):
