@@ -543,6 +543,101 @@ def artifact_root(root):
     return root.parent if root.name == "test" else root
 
 
+def _cross_c_toolchain(triple):
+    """C/C++ cross toolchain for a non-host target (skill Rule 23).
+
+    The core depends on `whisper-rs-sys`, which builds whisper.cpp (C++) through
+    cc-rs + CMake. For a non-host target the SDK's compiler must be named
+    explicitly: with none set, cc-rs falls back to a bare `cc`/`clang` that cannot
+    target the platform, which surfaces as
+
+        ToolNotFound: failed to find tool "aarch64-linux-android-clang"
+        fatal error: 'stdio.h' file not found
+
+    Derived here from the SDK root so the workflow keeps ONE declarative variable
+    (ANDROID_NDK_HOME / OHOS_SDK_ROOT) instead of pinning absolute tool paths in
+    YAML (Rule 6 / Rule 23.2). Returns {} for host-native targets.
+    """
+    env = {}
+    slug = triple.replace("-", "_")
+
+    if triple == "aarch64-linux-android":
+        ndk = os.environ.get("ANDROID_NDK_HOME")
+        if not ndk:
+            fail("android build needs ANDROID_NDK_HOME (absolute NDK root). "
+                 "cc-rs/CMAKE cannot target android without the NDK toolchain.")
+        prebuilt = {"darwin": "darwin-x86_64", "linux": "linux-x86_64",
+                    "windows": "windows-x86_64"}.get(host_key())
+        if prebuilt is None:
+            fail("no NDK prebuilt directory known for host %s" % host_key())
+        bindir = Path(ndk) / "toolchains" / "llvm" / "prebuilt" / prebuilt / "bin"
+        # The NDK ships API-suffixed wrappers (aarch64-linux-android<NN>-clang) and
+        # NO unsuffixed one, so cc-rs's default lookup can never find it: pick the
+        # highest available API level.
+        clangs = sorted(bindir.glob("aarch64-linux-android*-clang"))
+        if not clangs:
+            fail("no aarch64-linux-android*-clang under %s" % bindir)
+        clang = clangs[-1]
+        cxx = Path(str(clang) + "++")
+        ar = bindir / "llvm-ar"
+        if not cxx.is_file() or not ar.is_file():
+            fail("NDK toolchain incomplete under %s (need %s and llvm-ar)" % (bindir, cxx.name))
+        env["CC_" + slug] = str(clang)
+        env["CXX_" + slug] = str(cxx)
+        env["AR_" + slug] = str(ar)
+        env["CARGO_TARGET_%s_LINKER" % slug.upper()] = str(clang)
+
+        # The NDK compiler does NOT find its own headers when invoked without the
+        # sysroot (bindgen and cc-rs call it bare), which is what produced
+        # `fatal error: 'stdio.h' file not found` on whisper.cpp/ggml.h. Pass the
+        # sysroot explicitly — to bindgen (which parses the headers to generate
+        # Rust bindings), to cc-rs via CFLAGS/CXXFLAGS, and to CMake.
+        sysroot = bindir.parent / "sysroot"
+        if not sysroot.is_dir():
+            fail("NDK sysroot not found at %s" % sysroot)
+        target = clang.name.replace("-clang", "")   # e.g. aarch64-linux-android35
+        env["BINDGEN_EXTRA_CLANG_ARGS_" + triple] = "--sysroot=%s --target=%s" % (sysroot, target)
+        env["CFLAGS_" + slug] = "--sysroot=%s" % sysroot
+        env["CXXFLAGS_" + slug] = "--sysroot=%s" % sysroot
+
+        # whisper-rs-sys builds whisper.cpp via CMake; without the NDK toolchain file
+        # CMake probes a host compiler and dies at `project()` in ggml/CMakeLists.txt.
+        env["CMAKE_TOOLCHAIN_FILE"] = str(Path(ndk) / "build" / "cmake" / "android.toolchain.cmake")
+        env["CMAKE_SYSROOT"] = str(sysroot)
+        # ggml assembles .S files, so CMake also probes CMAKE_ASM_COMPILER — and it
+        # looks for the UNSUFFIXED `aarch64-linux-android-clang`, which the NDK does
+        # not ship (only `aarch64-linux-android<NN>-clang`). Without this CMake dies
+        # at `project()`:
+        #   The CMAKE_ASM_COMPILER: aarch64-linux-android-clang
+        #   is not a full path and was not found in the PATH.
+        # Point it at the full path of the same clang we already selected.
+        env["ASM"] = str(clang)
+        env["CMAKE_ASM_COMPILER"] = str(clang)
+        env["ANDROID_ABI"] = "arm64-v8a"
+        env["ANDROID_PLATFORM"] = "android-24"
+        log("  android toolchain: CC=%s sysroot=%s" % (clang.name, sysroot))
+
+    elif triple == "aarch64-unknown-linux-ohos":
+        root = os.environ.get("OHOS_SDK_ROOT")
+        if not root:
+            fail("ohos build needs OHOS_SDK_ROOT (the DevEco native SDK root).")
+        bindir = Path(root) / "native" / "llvm" / "bin"
+        clang = bindir / ("%s-clang.cmd" % triple)
+        cxx = bindir / ("%s-clang++.cmd" % triple)
+        ar = bindir / "llvm-ar.exe"
+        missing = [str(q) for q in (clang, cxx, ar) if not q.is_file()]
+        if missing:
+            fail("OHOS SDK toolchain incomplete under OHOS_SDK_ROOT=%s - missing: %s"
+                 % (root, ", ".join(missing)))
+        env["CC_" + slug] = str(clang)
+        env["CXX_" + slug] = str(cxx)
+        env["AR_" + slug] = str(ar)
+        env["CARGO_TARGET_%s_LINKER" % slug.upper()] = str(clang)
+        log("  ohos toolchain: CC=%s" % clang.name)
+
+    return env
+
+
 def cargo_env(base, triple):
     """OutputFolder §5 redirection + pinned Apple SDKs.
 
@@ -550,6 +645,9 @@ def cargo_env(base, triple):
     must agree on the deployment target or the iOS slice fails to link.
     """
     env = {"CARGO_TARGET_DIR": str(cargo_target_dir(base))}
+    # Cross C/C++ toolchain for non-host targets (whisper.cpp is C++): derived from
+    # the SDK root, never pinned in YAML — see _cross_c_toolchain (Rule 23).
+    env.update(_cross_c_toolchain(triple))
     if triple.endswith("-apple-ios"):
         env["IPHONEOS_DEPLOYMENT_TARGET"] = "13.0"
         env["CMAKE_OSX_DEPLOYMENT_TARGET"] = "13.0"

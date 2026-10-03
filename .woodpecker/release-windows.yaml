@@ -49,6 +49,7 @@ steps:
     environment:
       PRODUCT: kylinasr
       SCRIPT: scripts/build.py
+      OHOS_SDK_ROOT: 'C:\Users\kylin\dev-tools\ohos-sdk'
       # The local backend repoints HOME/USERPROFILE at a per-workflow temp dir, so an
       # agent-provisioned SDK that bindgen would find through a user-profile lookup is
       # invisible inside the step: `whisper-rs-sys`'s build script panics with
@@ -102,6 +103,12 @@ steps:
       - python "%SCRIPT%" test --lang rust --version "%TAG%" --strict
       - python "%SCRIPT%" build --platform windows-x64 --lang rust --version "%TAG%" --allow-cross --strict
       - python "%SCRIPT%" package --platform windows-x64 --version "%TAG%" --allow-cross --strict
+      # ohos-arm64: the DevEco OHOS SDK is Windows-only. PREFERRED: the in-repo script
+      # derives CC/AR/LINKER from OHOS_SDK_ROOT (skill Rule 23.2); KylinASR pulls rustls
+      # -> ring, so cc-rs DOES need that toolchain named.
+      - rustup target add aarch64-unknown-linux-ohos
+      - python "%SCRIPT%" build --platform ohos-arm64 --lang rust --version "%TAG%" --allow-cross --strict
+      - python "%SCRIPT%" package --platform ohos-arm64 --version "%TAG%" --allow-cross --strict
       # linux-x64 through WSL2. `wsl --cd "%CD%"` pins WSL's working directory to this
       # checkout (cmd expands %CD%; wsl.exe translates it itself — NEVER hardcode a
       # /mnt/<drive>/… path), so the tarball lands in the same build\dist that the

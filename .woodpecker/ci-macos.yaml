@@ -78,6 +78,7 @@ steps:
     environment:
       PRODUCT: kylinasr
       SCRIPT: scripts/build.py
+      ANDROID_NDK_HOME: '/Users/kylin/Library/Android/sdk/ndk/28.2.13676358'
       # KylinArtifacts tooling for the pull step — provisioned EXPLICITLY, never via an
       # ambient agent-env anchor: whether the launcher exports KYLIN_OPC_DIR is not a
       # fleet guarantee, and the store is PRIVATE, so pull-kylinasr.py's unauthenticated
@@ -175,6 +176,13 @@ steps:
       # KylinASR.xcframework, which IS the iOS deliverable (the repo's own apple-package job).
       - python3 "$SCRIPT" build --platform ios-arm64 --lang rust --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
+      # android-arm64 (NDK): build.py HARD-FAILS without cargo-ndk + ANDROID_NDK_HOME,
+      # so provision both. ANDROID_NDK_HOME comes from `environment:` — never a ~/$HOME
+      # lookup, the local backend repoints HOME for a step (woodpecker-info §3).
+      - cargo ndk --version >/dev/null 2>&1 || cargo install cargo-ndk
+      - rustup target add aarch64-linux-android
+      - python3 "$SCRIPT" build --platform android-arm64 --lang rust --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform android-arm64 --version "$TAG" --allow-cross --strict
       # The Python wheel is built exactly ONCE (platform `any` — a language binding is
       # platform-independent by definition, PackageConfig §4), and HERE rather than on the
       # hub: the hub has python3 but no `pip`, and the fleet rule is that it never compiles.

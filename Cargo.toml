@@ -9,3 +9,10 @@ members = [
 edition = "2021"
 license-file = "LICENSE"
 repository = "https://github.com/KylinLabAI/KylinASR"
+
+# whisper-rs-sys 0.15.0 gates `ggml-blas` on `cfg!(target_os = "macos")`, which is
+# the HOST, not the TARGET -- so cross-compiling android/ohos from the macOS agent
+# demanded a ggml-blas that CMake never built. Vendored copy carries the one-line
+# fix (TARGET-based gate); remove this patch when upstream ships it.
+[patch.crates-io]
+whisper-rs-sys = { path = "third_party/whisper-rs-sys" }
