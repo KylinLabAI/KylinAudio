@@ -5,8 +5,9 @@
 #
 # The official track is FOUR files (one `.woodpecker/<name>.yaml` = exactly ONE workflow):
 #   release-verify.yaml   linux/amd64   version gate              <- this file
-#   release-macos.yaml    darwin/amd64  darwin-x64 / darwin-arm64 / ios-arm64 + python-any
-#   release-windows.yaml  windows/amd64 windows-x64 + linux-x64 (via WSL2)
+#   release-macos.yaml    darwin/amd64  darwin-x64 / darwin-arm64 / ios-arm64 / android-arm64
+#                                      + python-any + the thin wrappers
+#   release-windows.yaml  windows/amd64 windows-x64 / ohos-arm64 + linux-x64 (via WSL2)
 #   release-hub.yaml      linux/amd64   gathers the bridge + publishes
 # Their order is enforced by the WORKFLOW-level `depends_on:` (entries = the other FILES'
 # names). Official releases go to KylinArtifacts; this repo creates NO source-repo
@@ -29,7 +30,11 @@ steps:
     environment:
       SCRIPT: scripts/build.py
     commands:
-      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # `$${...}`, not `${...}`: Woodpecker substitutes the single-dollar form at PARSE
+      # time, which splices the tag text into this shell source (a tag name may contain
+      # `$( )`, backticks or `;`). The doubled form survives to runtime, where the shell
+      # reads it from the environment.
+      - export TAG="$${RELEASE_TAG:-$${CI_COMMIT_TAG}}"
       - set -e
       # Official-track guard (the symmetric pair of the ci-* guard): an -rc tag belongs to
       # the pre-release track. `$${...}` is escaped so the parse-time substitution cannot

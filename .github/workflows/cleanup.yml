@@ -22,6 +22,13 @@ permissions:
   contents: read
   actions: write
 
+# A scheduled prune must never run twice concurrently, and must never race a
+# publish: `ci.yml` uploads its -rc assets one by one, and deleting a release
+# mid-publish leaves manifest.json pointing at assets that no longer exist.
+concurrency:
+  group: cleanup-kylinasr
+  cancel-in-progress: false
+
 jobs:
   cleanup:
     runs-on: ubuntu-latest
@@ -46,13 +53,17 @@ jobs:
           done
           echo "Artifacts cleanup completed."
 
-      - name: Delete old caches (older than 1 day)
+      - name: Delete old caches (older than 7 days)
         run: |
-          echo "Fetching caches older than 1 day..."
-          ONE_DAY_AGO=$(date -u -d '1 day ago' '+%Y-%m-%dT%H:%M:%SZ')
-          echo "Threshold: $ONE_DAY_AGO"
+          echo "Fetching caches older than 7 days..."
+          # 7 days, not 1: a 1-day threshold deletes every cache the moment a repo
+          # starts using actions/cache, so each run rebuilds from cold and the cache
+          # earns nothing. Nothing here relies on caching today; the threshold is the
+          # safety margin for when it does.
+          SEVEN_DAYS_AGO=$(date -u -d '7 days ago' '+%Y-%m-%dT%H:%M:%SZ')
+          echo "Threshold: $SEVEN_DAYS_AGO"
 
-          caches=$(gh api --paginate repos/${{ github.repository }}/actions/caches --jq '.actions_caches[] | select(.created_at < "'"$ONE_DAY_AGO"'") | .id')
+          caches=$(gh api --paginate repos/${{ github.repository }}/actions/caches --jq '.actions_caches[] | select(.created_at < "'"$SEVEN_DAYS_AGO"'") | .id')
 
           if [ -z "$caches" ]; then
             echo "No old caches found."
@@ -68,35 +79,69 @@ jobs:
           echo "Caches cleanup completed."
 
   # ------------------------------------------------------------------
-  # Prune this product's internal test artifacts on KylinArtifacts — keep
-  # only the NEWEST non-official (-rc) release for `kylinasr`. clean.py
+  # Prune this product's internal test artifacts on KylinArtifacts — keep the
+  # NEWEST TWO non-official (-rc) releases for `kylinasr`. clean.py
   # removes the GitHub assets AND the matching manifest.json/checksums.txt
   # entries in one run (official v* releases are never touched).
+  #
+  # DEVIATION, deliberately kept: the central-store contract says retention is
+  # owned by KylinArtifacts' OWN daily `clean.py --prune-daily --keep-latest 2`
+  # and that an app repo must never delete from the shared store (an app-side
+  # delete cannot be distinguished from a store-side prune by tag-name shape, and
+  # a raw `gh release delete` leaves dead manifest URLs behind). This repo keeps
+  # the job anyway, per an explicit product decision, for the storage-quota goal —
+  # but note the quota itself is served by the `cleanup` job above (this repo's
+  # own artifacts + caches), so this job is an ADDITIONAL store prune, not the
+  # mechanism that protects the Actions quota. If it is ever dropped, delete it
+  # whole rather than half-wiring it.
+  # `--keep-latest 2` deliberately MATCHES the store's own `--prune-daily --keep-latest
+  # 2`: a lower number here would leave QA permanently one pre-release short of what the
+  # store intends to retain, and the two passes would then race on the same set.
   # ------------------------------------------------------------------
   prune-internal-test-artifacts:
-    name: Prune old KylinArtifacts test artifacts (kylinasr, keep newest 1)
+    name: Prune old KylinArtifacts test artifacts (kylinasr, keep newest 2)
     runs-on: ubuntu-latest
     env:
+      # The store is PRIVATE on BOTH forges, so a bare `git clone https://gitee.com/…`
+      # dies with "could not read Username for 'https://gitee.com': No such device or
+      # address" and the job has failed every single day it ran. GITEE_RELEASE_TOKEN
+      # carries push rights on the primary, which is what the tooling clone and the
+      # manifest.json push both need.
       GH_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
       GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
       GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
+      # Gitee git access through git's env-config: nothing written to disk and NO
+      # token on a command line (child git processes inherit it). Declared at JOB level
+      # so it survives across `run:` steps — each `run:` is a separate process, so a
+      # per-step `export` would be gone by the time the prune step below runs. The
+      # insteadOf rewrite injects the credential at git's URL layer for BOTH the clone
+      # here and the plain-git push that clean.py performs internally.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: 'url.https://oauth2:${{ secrets.GITEE_RELEASE_TOKEN }}@gitee.com/.insteadOf'
+      GIT_CONFIG_VALUE_0: 'https://gitee.com/'
     steps:
       - name: Provision KylinArtifacts tooling
+        shell: bash
         run: |
           set -euo pipefail
           KA_DIR="$RUNNER_TEMP/kylinartifacts"
           REF="${{ vars.KYLINARTIFACTS_VERSION || 'master' }}"
+          # No per-step `export`: the GIT_CONFIG_* rewrite is inherited from the job
+          # env above. The token is never interpolated onto a command line.
           git clone --depth 1 --branch "$REF" \
             https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
       - name: Prune old non-official releases (product-scoped, index-synced)
+        shell: bash
         run: |
           set -euo pipefail
           KA_DIR="$RUNNER_TEMP/kylinartifacts"
-          MANIFEST_REPO="https://oauth2:${GITEE_RELEASE_TOKEN}@gitee.com/KylinLab/KylinArtifacts.git"
+          # Token-free URL: the job-level GIT_CONFIG_* insteadOf rewrite injects the
+          # credential at git's URL layer (never into argv, never on a command line).
+          MANIFEST_REPO="https://gitee.com/KylinLab/KylinArtifacts.git"
           python3 "$KA_DIR/scripts/clean.py" \
             --product kylinasr \
             --release-type non-official \
-            --keep-latest 1 \
+            --keep-latest 2 \
             --repo KylinLabAI/KylinArtifacts \
             --manifest-repo "$MANIFEST_REPO" \
             --yes

@@ -14,6 +14,7 @@ Contract anchors (no restating of body, only pointers):
 """
 
 import argparse
+import hashlib
 import json
 import os
 import platform as platform_mod
@@ -22,6 +23,7 @@ import shutil
 import tarfile
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 PRODUCT = "kylinasr"
@@ -34,26 +36,44 @@ DIST_ROOT = BUILD_ROOT / "dist"
 # rust core plus nine language wrappers: python, swift, cpp, dart, go, node,
 # js-lite, kotlin, arkts). rust is the core provider (it builds the native lib the
 # other wrappers ctypes-load); it is listed first in LANGS for build ordering.
-# `swift` is deliberately NOT declared: wrappers/swift does not exist (not even an
-# empty dir), so the language can produce no asset. This repo's own convention is
-# explicit about that (wrappers/jslite/README.md in the sibling SDK): "a binding that
-# can produce no asset must never be reported as green", and it must not be listed in
-# LANGS. Authoring the Swift wrapper is tracked as its own task; the moment one exists,
-# add "swift" back here and to the CI --lang lists.
-LANGS = ("rust", "python", "cpp", "dart", "go", "node", "js-lite", "kotlin", "arkts")
+#
+# `swift` is CHECK-ONLY, and the distinction is load-bearing in two directions:
+#   * it is a registered `--lang` because `.github/workflows/ci.yml`'s `swift-native`
+#     job gates on `build.py test --lang swift` (the Apple system-backend typecheck +
+#     self-test seam), and an unregistered value is rejected by select_langs with
+#     "unknown --lang" — which is how that job sat PERMANENTLY RED on every `-rc` tag
+#     after `swift` was dropped from LANGS while the job was left in place;
+#   * it is NOT in PUBLISH_LANGS and NOT in BINDING_TOKENS, because wrappers/swift does
+#     not exist (not even an empty dir) so it can produce no asset. This repo's own
+#     convention (wrappers/jslite/README.md in the sibling SDK) is that "a binding that
+#     can produce no asset must never be reported as green" — satisfied by keeping it out
+#     of the publish set, not by making the value unspellable.
+# Authoring the Swift wrapper is tracked as its own task; the moment one exists, add its
+# token to BINDING_TOKENS and drop `swift` from CHECK_ONLY_LANGS below.
+LANGS = ("rust", "python", "swift", "cpp", "dart", "go", "node", "js-lite", "kotlin", "arkts")
 
-# Skeleton wrappers: registered so `--lang all` is complete, but they have no
-# in-repo build/test tooling wired yet (Phase 4 conformance). run_step no-ops them.
-SKELETON_LANGS = ("go", "node", "js-lite", "kotlin", "arkts")
+# Languages that are a real gate but whose asset carries NO `<language>` segment, so
+# assert_complete cannot see it in the staged set. Their (correct) absence must not be
+# read as "the asset is missing":
+#   * `rust` — the core provider, whose asset is the bare `<platform>` core slice;
+#   * `swift` — wrappers/swift does not exist, so it stages nothing at all.
+# `python` is deliberately NOT here: its asset is `kylinasr-<v>-python-any.whl`, which
+# DOES carry the language segment, so a declared `--lang python` that produced no wheel
+# is exactly the missing-asset defect this gate exists to catch.
+CHECK_ONLY_LANGS = ("rust", "swift")
 
-# The languages that produce a PUBLISHABLE asset: the rust core (every platform) and
-# the python binding (`-python-any`). `swift` / `cpp` / `dart` are check-only entry
-# points (typecheck, C ABI example, Flutter analyze) and the SKELETON_LANGS produce
-# nothing, so none of them belongs in a publish. `publish` defaults to THIS set
-# (not `all`): with an empty build/dist/ it falls back to build+package, and the
-# `all` default is FATAL under `--strict` on every host because a skeleton wrapper's
-# toolchain (`hvigorw` / `ohpm`) is registered but never installed — which would make
-# the documented local `build.py publish` impossible (ScriptContract §2.5).
+# The languages that produce a PUBLISHABLE asset: the rust core (every platform) plus
+# every language whose asset is staged by binding_build/python_build — i.e. the whole
+# declared set minus `swift`, the one language that stages nothing. `publish` defaults to
+# THIS set rather than `all`: with an empty build/dist/ it falls back to build+package,
+# and `all` is FATAL under `--strict` on any host missing one of the registered
+# toolchains — which would make the documented local `build.py publish` impossible
+# (ScriptContract §2.5). Of the seven bindings below the core pair (rust/python), five
+# are a pure source copy; `cpp` and `dart` compile/typecheck first.
+#
+# NOTE: this is the PUBLISH set, which is a different axis from the `build`-phase
+# toolchain probe — see SOURCE_COPY_ONLY_LANGS below for which languages that probe
+# exempts, and CHECK_ONLY_LANGS above for which ones the completeness gate skips.
 PUBLISH_LANGS = ("rust", "python", "cpp", "dart", "go", "node", "js-lite",
                 "kotlin", "arkts")
 
@@ -214,8 +234,11 @@ LANG_TOOL_PROBES = {
     "cpp": ("cc", "gcc", "clang", "g++", "clang++"),
     "python": ("python3", "python"),
     "go": ("go",),
-    # Apple: the Swift system backend is compiled with xcrun swiftc, so the probe
-    # must look for the compiler (not just the `swift` REPL driver).
+    # Apple: the Swift system backend is compiled with `xcrun swiftc`, so the probe must
+    # look for the COMPILER, not just the `swift` REPL driver (which exists on a host
+    # with no usable toolchain). CHECK-ONLY — swift stages no asset, so this only gates
+    # the typecheck/self-test seam in ci.yml's `swift-native` job.
+    "swift": ("xcrun", "swiftc"),
     # The Dart wrapper is a Flutter package (pubspec depends on the flutter SDK) and
     # its build/test steps invoke `flutter`, so the probe must require the flutter
     # driver — not the bare `dart` SDK, which cannot run `flutter pub get`/`test`.
@@ -264,7 +287,7 @@ def rmtree(path):
         log("  removed " + str(path))
 
 
-def run(cmd, cwd=None, check=True, env=None):
+def run(cmd, cwd=None, check=True, env=None, display=None):
     """Execute a command and stream its output. Command strings are written only in this script; YAML never inlines them.
 
     `env` is MERGED onto `os.environ` (never replaces it). Every OutputFolder §5
@@ -273,6 +296,12 @@ def run(cmd, cwd=None, check=True, env=None):
     `IPHONEOS_DEPLOYMENT_TARGET`, `LIBCLANG_PATH`, … — so a build step that
     cannot pass one is a build step that cannot redirect its toolchain output
     into `build/`, which is exactly the multi-root violation §9 forbids.
+
+    `display` is what gets printed; it exists so a large or sensitive argument (the
+    release note attached to every publish) can be SUMMARIZED in the log while the
+    executed argv stays exactly as built. Defaults to the RESOLVED argv (post-`which`),
+    which is what this function has always printed — so the Windows `.cmd` resolution
+    stays visible in the log for every existing caller.
     """
     argv = list(cmd)
     # Resolve the executable (Windows: npm/npx are .cmd wrappers; subprocess
@@ -288,11 +317,13 @@ def run(cmd, cwd=None, check=True, env=None):
     if env:
         child_env = dict(os.environ)
         child_env.update({str(k): str(v) for k, v in env.items()})
-    log("  $ " + " ".join(argv))
+    shown = list(display) if display is not None else list(argv)
+    log("  $ " + " ".join(shown))
     result = subprocess.run(argv, cwd=str(cwd) if cwd else None,
                             env=child_env, check=False)
     if check and result.returncode != 0:
-        fail("command failed with exit code %d: %s" % (result.returncode, " ".join(cmd)))
+        fail("command failed with exit code %d: %s"
+             % (result.returncode, " ".join(shown)))
     return result.returncode
 
 
@@ -304,12 +335,18 @@ def toolchain_present(lang):
 def select_langs(lang_arg, strict, phase="build"):
     """ScriptContract §3.4: by default best-effort prints skip [lang]; --strict escalates to fatal.
 
-    `phase` matters for the THIN wrappers: packaging one is a pure source copy, so
-    it needs no compiler and must not be gated by a toolchain probe. Probing them
-    on `build` is what silently dropped `arkts` (probe `hvigorw`/`ohpm`, neither
-    installed on a macOS agent) even though its wrapper source is complete and
-    packageable — so a declared language produced no asset. The probe still
-    applies to `test`, where that language's toolchain genuinely is required.
+    `phase` matters for the THIN wrappers, but only for the ones whose packaging really
+    IS a pure source copy. Probing those on `build` is what silently dropped `arkts`
+    (probe `hvigorw`/`ohpm`, neither installed on a macOS agent) even though its wrapper
+    source is complete and packageable — so a declared language produced no asset.
+
+    The exemption is therefore scoped to SOURCE_COPY_ONLY_LANGS, NOT to "anything with
+    a binding token": `cpp` and `dart` also stage a `<token>-any` bundle, but their build
+    steps genuinely compile/typecheck first (`cc` on the C ABI example, `flutter pub
+    get` + `flutter analyze`). Exempting them meant a host without `flutter` sailed past
+    the probe and then died deep inside `dart_build` with a bare "toolchain executable
+    'flutter' not found", instead of getting this function's actionable one-liner. The
+    probe always applies on `test`, where every toolchain is genuinely required.
     """
     if lang_arg in (None, "", "all"):
         wanted = list(LANGS)
@@ -321,7 +358,7 @@ def select_langs(lang_arg, strict, phase="build"):
     thin_packaging = phase == "build"
     missing = [lang for lang in wanted
                if not toolchain_present(lang)
-               and not (thin_packaging and lang in BINDING_TOKENS)]
+               and not (thin_packaging and lang in SOURCE_COPY_ONLY_LANGS)]
     for lang in missing:
         if strict:
             fail("missing toolchain for --lang %s (fatal under --strict; see ScriptContract §3.4)" % lang)
@@ -514,6 +551,17 @@ CARGO_TARGETS = {
     "ios-arm64": "aarch64-apple-ios",
     "android-arm64": "aarch64-linux-android",
     "android-x64": "x86_64-linux-android",
+    # OHOS is BUILT on the Windows agent — that is where the org's fleet provisions the
+    # DevEco native SDK, and where `.woodpecker/{ci,release}-windows.yaml` builds it.
+    # Note the distinction from HOST_MATRIX, which is the Engine §3 capability ENVELOPE
+    # and therefore lists this slug for all three host families; the envelope is
+    # intersected with this repo's producible set, and the agent evidence is recorded in
+    # the workflows themselves. `_cross_c_toolchain` supplies CC/AR/LINKER/sysroot from
+    # OHOS_SDK_ROOT for this triple (skill Rule 23) — registering the triple here is
+    # what makes `build.py build --platform ohos-arm64` resolve instead of dying in
+    # cargo_triple(), which is the whole point of the Engine §3 capability envelope
+    # being intersected with this repo's PRODUCIBLE set at argument time.
+    "ohos-arm64": "aarch64-unknown-linux-ohos",
 }
 
 # Optional extra cargo features for the rust core, set by `build --features …`
@@ -640,18 +688,51 @@ def _cross_c_toolchain(triple):
         if not root:
             fail("ohos build needs OHOS_SDK_ROOT (the DevEco native SDK root).")
         bindir = Path(root) / "native" / "llvm" / "bin"
-        clang = bindir / ("%s-clang.cmd" % triple)
-        cxx = bindir / ("%s-clang++.cmd" % triple)
-        ar = bindir / "llvm-ar.exe"
-        missing = [str(q) for q in (clang, cxx, ar) if not q.is_file()]
+        # The DevEco native SDK ships BOTH shapes of the same wrappers: `.cmd` shims for
+        # the Windows toolchain and extension-less binaries for the unix one. Select by
+        # host (not by probing — the host is the thing that decides which SDK layout is
+        # in use, and the org's fleet builds ohos on the Windows agent because that is
+        # where DevEco ships). Deriving it keeps the previously-working Windows path
+        # byte-identical while stopping a macOS/Linux host from being told it is missing
+        # a `.cmd` file that can never exist there.
+        suffix = ".cmd" if host_key() == "windows" else ""
+        clang = bindir / ("%s-clang%s" % (triple, suffix))
+        cxx = bindir / ("%s-clang++%s" % (triple, suffix))
+        ar = bindir / ("llvm-ar.exe" if host_key() == "windows" else "llvm-ar")
+        missing = [q.name for q in (clang, cxx, ar) if not q.is_file()]
         if missing:
-            fail("OHOS SDK toolchain incomplete under OHOS_SDK_ROOT=%s - missing: %s"
-                 % (root, ", ".join(missing)))
+            fail("OHOS SDK toolchain incomplete under OHOS_SDK_ROOT=%s (%s) - missing: %s"
+                 % (root, bindir, ", ".join(missing)))
         env["CC_" + slug] = str(clang)
         env["CXX_" + slug] = str(cxx)
         env["AR_" + slug] = str(ar)
         env["CARGO_TARGET_%s_LINKER" % slug.upper()] = str(clang)
-        log("  ohos toolchain: CC=%s" % clang.name)
+        # The OHOS clang does not find its own headers when invoked bare (bindgen and
+        # cc-rs both call it without a sysroot), which is the same failure the android
+        # branch above documents as `fatal error: 'stdio.h' file not found`.
+        # The sysroot sits at `native/sysroot` in the DevEco layout (one level above
+        # `native/llvm`), NOT at `native/llvm/sysroot` as in the NDK, whose `bindir` is
+        # one level deeper — so probe BOTH rather than hard-failing on a layout
+        # difference whose only symptom would be "SDK sysroot not found" on the one
+        # agent in the fleet that can build ohos.
+        sysroot = next((p for p in (bindir.parent.parent / "sysroot",
+                                    bindir.parent / "sysroot") if p.is_dir()), None)
+        if sysroot is None:
+            fail("OHOS SDK sysroot not found under %s (looked for %s and %s) — "
+                 "bindgen/cc-rs cannot compile C for ohos-arm64 without it"
+                 % (Path(root) / "native",
+                    bindir.parent.parent / "sysroot", bindir.parent / "sysroot"))
+        env["BINDGEN_EXTRA_CLANG_ARGS_" + triple] = "--sysroot=%s --target=%s" % (
+            sysroot, triple)
+        env["CFLAGS_" + slug] = "--sysroot=%s" % sysroot
+        env["CXXFLAGS_" + slug] = "--sysroot=%s" % sysroot
+        # Same reason as the android branch: ggml assembles .S files, so CMake probes
+        # CMAKE_ASM_COMPILER — and it looks for a BARE `<triple>-clang` name, which this
+        # SDK does not put on PATH. Without these it dies at `project()` with
+        # "The CMAKE_ASM_COMPILER: <triple>-clang is not a full path and was not found".
+        env["ASM"] = str(clang)
+        env["CMAKE_ASM_COMPILER"] = str(clang)
+        log("  ohos toolchain: CC=%s sysroot=%s" % (clang.name, sysroot))
 
     return env
 
@@ -708,8 +789,6 @@ def stage_tree(root):
 
 def zip_asset(root, version, platform_slug, members):
     """Write the delivery asset into pkg/ under its canonical name (PackageConfig §2)."""
-    import zipfile
-
     base = artifact_root(root)
     pkg_dir = base / "pkg"
     pkg_dir.mkdir(parents=True, exist_ok=True)
@@ -821,14 +900,17 @@ def rust_test(root, platform_slug, config, version):
 
 # ── Thin-wrapper packaging ────────────────────────────────────────────────────
 # PackageConfig §2.2: a language binding is platform-INDEPENDENT (it loads the
-# core at runtime), so it ships as ONE `<language>-any` bundle. Before this, only
-# `python` produced an asset: `go` / `node` / `js-lite` / `kotlin` / `arkts` were
-# SKELETON_LANGS whose `build` no-oped, and `cpp` / `dart` / `swift` were
-# check-only. The declared 10-language matrix therefore published 1 of 10.
+# core at runtime), so it ships as ONE `<language>-any` bundle. Historically only
+# `python` produced an asset — the other wrappers' `build` was a no-op and `cpp` /
+# `dart` / `swift` were check-only — so the declared language matrix published 1 of 10.
 #
 # Token naming follows the store slot grammar `any` or `[a-z0-9]+(-[a-z0-9]+)*`:
-# `cpp` -> `cplusplus` (never `c++`, which has no legal slot and collapses onto
-# bare `any`), `node` -> `ts`, `js-lite` -> `wasm`.
+# `cpp` -> `cplusplus` (never `c++`: `+` cannot appear in the slot or in the asset
+# FILENAME on every consumer path, so a `c++` asset either collapses onto the bare
+# `any` slot — where every language overwrites ONE store asset — or is rejected
+# outright by the filename gate. `cplusplus` is the registered spelling and must
+# never appear alongside a `cpp-any` sibling (synonym token split). `node` -> `ts`,
+# `js-lite` -> `wasm`. Authority: ScriptContract §3.1.
 BINDING_TOKENS = {
     "go": "go",
     "node": "ts",
@@ -848,11 +930,28 @@ BINDING_DIRS = {
     "cpp": "cpp",
     "dart": "dart",
 }
+
+# The subset of BINDING_TOKENS whose BUILD step is a pure source copy — it needs no
+# compiler and no package manager, so `select_langs` must not gate it on a toolchain
+# probe or the language is silently dropped from an otherwise complete staging (the
+# `arkts` case: probe `hvigorw`/`ohpm`, neither installed on the macOS agent).
+#
+# `cpp` and `dart` are DELIBERATELY EXCLUDED even though they also stage a binding
+# bundle: their build steps compile against the core (`cc` on examples/c_example) and
+# resolve+analyze a Flutter package (`flutter pub get`, `flutter analyze`) before the
+# bundle is staged. They need real toolchains, so they keep the probe and get the
+# actionable "missing toolchain for --lang X" error instead of dying later inside the
+# step with a bare "executable not found".
+SOURCE_COPY_ONLY_LANGS = frozenset(
+    lang for lang in BINDING_TOKENS if lang not in ("cpp", "dart"))
 # Header the bindings compile against — shipped alongside so the unpacked package
-# is usable. Kept repo-relative depth (`include/`) matching how the bindings
-# reference it.
-C_ABI_HEADERS = ("wrappers/c/include/kylin_asr.h", "core/include/kylin_asr.h",
-                 "wrappers/c/kylin_asr.h", "include/kylin_asr.h")
+# is usable. Candidate paths, tried in order; `HEADER` (the tree's real location) is
+# among them, and `binding_build` FAILS when none of them exists: a `<token>-any`
+# package that silently shipped without the C ABI header is unusable, and a silent
+# "no header found" is exactly how that shipped for a whole release.
+C_ABI_HEADERS = (HEADER, "core/local/include/kylin_asr.h", "core/include/kylin_asr.h",
+                 "wrappers/c/include/kylin_asr.h", "wrappers/c/kylin_asr.h",
+                 "include/kylin_asr.h")
 
 
 def binding_build(lang, root, version):
@@ -883,10 +982,21 @@ def binding_build(lang, root, version):
         if header.is_file():
             shutil.copy2(str(header), str(stage / "include" / header.name))
             break
+    else:
+        # Fail instead of shipping a header-less package: a binding that cannot see the
+        # C ABI it binds is unusable, and the previous silent `break`-less fallthrough
+        # produced exactly that for every `<token>-any` asset.
+        fail("no C ABI header found for the %s binding (looked for %s) — the staged "
+             "package would ship without the header the bindings compile against"
+             % (lang, ", ".join(C_ABI_HEADERS)))
     name = asset_name(version, "any", ".tar.gz", language=token)
     target = pkg_dir / name
     if target.exists():
         target.unlink()
+    # PackageConfig §6.6: a package TREE carries its own in-package metadata — version,
+    # platform, a per-file sha256 list and this package's runtime requirements. Written
+    # LAST so the digest list covers every staged file but excludes itself.
+    write_product_metadata(stage, "any", version)
     with tarfile.open(target, "w:gz") as tar:
         tar.add(str(stage), arcname=".")
     log("  -> %s" % target.relative_to(BUILD_ROOT))
@@ -1082,14 +1192,6 @@ def cmd_dev(args):
 
 
 def run_step(lang, phase, root, platform_slug, config, version=""):
-    if phase == "dev":
-        # ScriptContract section 2.6 (optional dev subcommand) - placeholder.
-        # Each repo fills in its local dev / hot-reload loop (e.g. `flutter run` /
-        # `npm run dev` / `cargo run`) before `build.py dev` becomes usable; until
-        # then it fails loudly so CI / humans cannot silently skip it.
-        fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
-             "loop (ScriptContract section 2.6) before using `build.py dev`.")
-
     """Dispatch to this language's standard tool (ScriptContract §0: pure glue).
 
     Output is always redirected into build/<platform>/<config>/{obj,bin,lib,stage,test,pkg}
@@ -1100,6 +1202,9 @@ def run_step(lang, phase, root, platform_slug, config, version=""):
     (`<product>-<version>-<platform>.tar.gz`, an installer, a wheel) is named
     identically by `build`, `package` and `publish` (Engine §4.3 / PackageConfig §2).
     """
+    # NOTE: `dev` is NOT a phase here. The optional dev subcommand is dispatched straight
+    # to `cmd_dev` (see the handler table), so `run_step` only ever sees "build"/"test" —
+    # a dev branch here would be dead code that looks like a second implementation.
     base = artifact_root(root)
     for sub in ("gen", "obj", "lib", "bin", "stage", "test", "pkg"):
         (base / sub).mkdir(parents=True, exist_ok=True)
@@ -1129,9 +1234,7 @@ def run_step(lang, phase, root, platform_slug, config, version=""):
         if phase == "build":
             binding_build(lang, root, version)
     elif lang in BINDING_TOKENS:
-        # Thin wrapper: stage its `<token>-any` bundle. Previously these were
-        # SKELETON_LANGS that no-oped, so 9 of the 10 declared languages produced
-        # no asset at all.
+        # Thin wrapper: stage its `<token>-any` bundle.
         binding_build(lang, root, version)
         return
     else:
@@ -1283,6 +1386,189 @@ def package_target_name(item_name, version, platform_slug):
     return asset_name(version, platform_slug, ext)
 
 
+def declared_dependencies():
+    """This repo's own runtime requirements, in the shape a published package carries.
+
+    Read from `kylinartifacts.json` — the same declaration that drives local
+    consumption — and reduced to the REQUIREMENT form {product, version}. Consumer
+    placement keys (platform / link / link_mode) are the consumer's decision and must
+    NEVER travel inside the package (PackageConfig §6.6). An absent or malformed file
+    contributes nothing.
+
+    Note this repo declares ITSELF as its own consumer dependency: it is the tree the
+    other Kylin wrappers are expected to bind against. That is a legitimate entry —
+    the wrapper packages it ships pull the matching core slice at install time — so it
+    is carried through verbatim rather than special-cased.
+    """
+    path = REPO_ROOT / "kylinartifacts.json"
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except ValueError:
+        return []
+    declared = data.get("dependencies") if isinstance(data, dict) else None
+    if not isinstance(declared, list):
+        return []
+    out = []
+    for dep in declared:
+        if not isinstance(dep, dict):
+            continue
+        name = dep.get("product")
+        if not isinstance(name, str) or not name.strip():
+            continue
+        entry = {"product": name.strip()}
+        # A malformed / blank version means "unpinned" rather than dropping the whole
+        # dependency: silently losing a runtime requirement from a published package is
+        # worse than resolving the newest published one.
+        version = dep.get("version")
+        if isinstance(version, str) and version.strip():
+            entry["version"] = version.strip()
+        out.append(entry)
+    return out
+
+
+def write_product_metadata(staging, platform_slug, version):
+    """Write the in-package `<product>.json` into a package staging TREE.
+
+    Call this LAST, after every other file is staged, so its per-file sha256 list
+    covers them all and the metadata excludes itself. It records the asset's version,
+    platform and file digests, plus this package's own RUNTIME dependencies — which is
+    what lets a consumer's `kyart install` resolve the whole closure from its top-level
+    declaration alone (PackageConfig §6.6). A package with no runtime requirement
+    omits the field, so older consumers keep working.
+
+    Only a repo that stages a package TREE (a thin wrapper) needs this; a repo that
+    publishes a pre-built archive (the native core zip / the python wheel) has its
+    metadata written by whatever builds that archive.
+    """
+    files = []
+    for path in sorted(staging.rglob("*")):
+        if path.is_file() and path.relative_to(staging).as_posix() != PRODUCT + ".json":
+            files.append({"path": path.relative_to(staging).as_posix(),
+                          "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+    meta = {"product": PRODUCT, "version": version, "platforms": [platform_slug],
+            "files": files}
+    deps = declared_dependencies()
+    if deps:
+        meta["dependencies"] = deps
+        # This repo declares ITSELF as a dependency (the wrapper binds the matching core
+        # slice), and that version comes from the committed `kylinartifacts.json`, NOT
+        # from the version being published. A publish of v0.1.0 whose manifest still pins
+        # v0.1.0-rc1 would make every consumer of the new binding pull the OLD core, so
+        # say so loudly — a warning, never a failure, because pinning an older published
+        # core slice is a legitimate choice.
+        for dep in deps:
+            if dep.get("product") == PRODUCT and dep.get("version") not in (None, version):
+                log("  WARNING: in-package metadata declares %s %s but this asset is %s "
+                    "— consumers of it will resolve the older core slice. Bump "
+                    "kylinartifacts.json before publishing." % (PRODUCT, dep["version"],
+                                                                version))
+    (staging / (PRODUCT + ".json")).write_text(
+        json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    log("  wrote in-package metadata %s.json (%d files, %d runtime dependencies)"
+        % (PRODUCT, len(files), len(deps)))
+
+
+def _archive_members(path):
+    """Member names of a wheel/zip/jar/nupkg or tar/tar.gz WITHOUT extracting.
+
+    The supported thin-wrapper shapes are the zip family (.whl/.zip/.egg/.jar/.nupkg)
+    and the tar family (.tar/.tar.gz/.tgz/.tar.bz2/.tar.xz/.tar.zst). The tar list must
+    stay in step with COMPOUND_EXTS above: an extension that is a legal asset extension
+    but unknown here returns [], which reads as a false "unsupported archive format"
+    failure rather than the real problem. Anything genuinely unreadable still returns []
+    and the caller fails closed under --strict.
+
+    Known limitation, stated rather than hidden: `.tar.zst` is a legal asset extension
+    but the stdlib has no zstd codec, so it can neither be produced nor opened here. It
+    stays in the accepted set because the contract accepts it, and the consequence is the
+    SAFE one — an empty member list, which fails the thin gate loudly under `--strict`
+    instead of passing an uninspected wrapper. This repo stages `.tar.gz`, never `.zst`.
+    """
+    name = str(path)
+    low = name.lower()
+    try:
+        if low.endswith((".whl", ".zip", ".egg", ".jar", ".nupkg")):
+            with zipfile.ZipFile(name) as archive:
+                return archive.namelist()
+        if low.endswith((".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tar.xz", ".tar.zst")):
+            with tarfile.open(name) as archive:
+                return archive.getnames()
+    except (OSError, EOFError, zipfile.BadZipFile, tarfile.TarError):
+        return []
+    return []
+
+
+def _assert_thin(staged, strict):
+    """SDK-only thin-wrapper gate — ENFORCED here, not merely documented.
+
+    Every language binding is a thin wrapper over the single core and MUST embed NO
+    core libs: the native core ships as a separate per-platform core slice the consumer
+    resolves at install time. A wrapper carrying `lib/<os>-<arch>/` or
+    `native/<os>-<arch>/` — hyphenated or segmented — or any compiled core lib inside
+    an `<os>/<arch>` directory is a 'fat' wrapper. That defect class shipped
+    undetected for a full release cycle precisely because the rule was only written
+    down and nothing asserted it, so this gate fails closed on it.
+
+    SDK-only BY CONSTRUCTION: it inspects only assets whose name carries a
+    `<language>` segment AND platform `any` (the thin-wrapper shape). App assets carry
+    no `<language>` and per-platform core slices carry `<os>-<arch>`, so neither is ever
+    inspected and App projects are unaffected.
+    """
+    os_arch_dirs = tuple(
+        slug for slug in PLATFORM_SLUGS
+        if slug != "any" and "-" in slug and slug.rsplit("-", 1)[1] in ("x64", "arm64"))
+    os_tokens = tuple(sorted({slug.split("-")[0] for slug in os_arch_dirs}))
+    arch_tokens = ("x64", "arm64")
+    core_exts = (".so", ".dylib", ".dll", ".a")
+    for asset, src in staged.items():
+        match = ASSET_NAME_RE.match(asset)
+        if not match:
+            continue
+        language, platform_slug = match.group("language"), match.group("platform")
+        if not language or platform_slug != "any":
+            continue  # not a thin wrapper: a core slice or an App asset — skip
+        log("  assert_thin: inspecting wrapper " + asset)
+        members = _archive_members(src)
+        if not members:
+            msg = ("assert_thin: cannot inspect wrapper '%s' (unsupported archive "
+                   "format?) — failing closed under --strict" % asset)
+            if strict:
+                fail(msg)
+            log("  " + msg)
+            continue
+        for member in members:
+            low = member.lower()
+            hit = None
+            for oa in os_arch_dirs:
+                if ("lib/" + oa + "/") in low or ("native/" + oa + "/") in low:
+                    hit = member
+                    break
+            if not hit:  # segmented form: lib/<os>/<arch>/
+                for os_token in os_tokens:
+                    for arch in arch_tokens:
+                        if (("lib/" + os_token + "/" + arch + "/") in low
+                                or ("native/" + os_token + "/" + arch + "/") in low):
+                            hit = member
+                            break
+                    if hit:
+                        break
+            if not hit:  # a compiled core lib anywhere inside an <os>/<arch> dir
+                parts = low.split("/")
+                for i, part in enumerate(parts):
+                    if (part in os_tokens and i + 1 < len(parts)
+                            and parts[i + 1] in arch_tokens
+                            and any(p.endswith(core_exts) for p in parts[i + 2:])):
+                        hit = member
+                        break
+            if hit:
+                fail("thin-wrapper gate FAILED: '%s' embeds a core-lib path '%s' — a "
+                     "<language>-any wrapper must carry NO core libs; the core ships as a "
+                     "separate per-platform core slice (SDK architecture §2 / Engine §11)"
+                     % (asset, hit))
+
+
 def cmd_package(args):
     """ScriptContract §2.4: input in build/<p>/<c>/, output in build/dist/."""
     platform_slug = resolve_platform(args.platform, args.allow_cross)
@@ -1316,9 +1602,6 @@ def cmd_package(args):
                  "them into one archive (Engine quick-reference / PackageConfig §2)."
                  % (staged[name].name, item.name, name))
         staged[name] = item
-        target = DIST_ROOT / name
-        shutil.copy2(str(item), str(target))
-        log("  -> " + target.name)
     if not collected:
         # ScriptContract §3.4: `--strict` exists so CI can never be "green but
         # missing pieces". An empty build/dist/ would sail through the upload
@@ -1328,18 +1611,101 @@ def cmd_package(args):
         if args.strict:
             fail(msg + " (fatal under --strict; ScriptContract §3.4)")
         log("  Warning: " + msg)
+    # The gates run BEFORE anything is copied into build/dist/, deliberately. Copying
+    # first would leave a rejected asset sitting in the delivery staging root, where a
+    # later run that merely deletes the offending wrapper source would not remove it —
+    # nothing re-copies or prunes build/dist/ — and `publish` would then upload it.
+    # SDK-only thin-wrapper gate: fail closed on a fat wrapper rather than relying on
+    # a per-repo copy of the rule (see _assert_thin).
+    _assert_thin(staged, args.strict)
+    # Completeness gate: every language THIS invocation declared must have produced its
+    # asset. Catches a declared language that silently produced nothing, which would
+    # otherwise ship a partial release while the pipeline stays green.
+    assert_complete(staged, args)
+    # Only now does the delivery staging root change.
+    for name, item in staged.items():
+        target = DIST_ROOT / name
+        shutil.copy2(str(item), str(target))
+        log("  -> " + target.name)
     # The sole implementation of name validation lives in app-release-artifact-gate (PackageConfig §8),
     # and this script does not re-copy the regex, to avoid a second source of authority.
     log("  note: asset-name validation is handled by app-release-artifact-gate (PackageConfig §8)")
     return 0
 
 
+# `--lang` → the asset `<language>` token this script produces (ScriptContract §3.1).
+# Used only to CHECK completeness, so a declared language that produced no asset is a
+# loud failure instead of a silently incomplete release. `python` is here on purpose:
+# python_build stages `kylinasr-<v>-python-any.whl`, a real deliverable with a real
+# language segment, so it is checkable exactly like the BINDING_TOKENS languages.
+LANG_ASSET_TOKENS = dict(BINDING_TOKENS)
+LANG_ASSET_TOKENS["python"] = "python"
+
+
+def assert_complete(staged, args):
+    """Fail closed unless every language THIS invocation declared produced its asset.
+
+    The defect this catches is a declared `--lang` that produced NOTHING: the toolchain
+    was missing and the caller was not under `--strict`, or the wrapper staging
+    silently no-oped. The release then ships short and QA pulls a version with a
+    missing binding, while the pipeline is green. A second, subtler case is a declared
+    language with no registered asset token at all — a `LANGS` ↔ token-map drift, which
+    is a synonym token split waiting to happen.
+
+    Scope, stated honestly: this is a ONE-WAY check (declared ⊆ staged). It does not
+    flag a staged asset the caller did not ask for, because that is legitimate here —
+    `build/<p>/<c>/pkg` accumulates across invocations for the same platform, and the CI
+    matrix merges several platforms into one `build/dist`. Stray-file detection belongs to
+    `app-release-artifact-gate` (PackageConfig §8), which owns asset-name validation.
+
+    Local best-effort runs only WARN; `--strict` (i.e. every CI call) fails.
+    """
+    staged_languages = set()
+    for name in staged:
+        match = ASSET_NAME_RE.match(name)
+        if match and match.group("language"):
+            staged_languages.add(match.group("language"))
+    requested = [lang for lang in (args.lang or "").split(",") if lang.strip()]
+    missing = []
+    for lang in requested:
+        lang = lang.strip()
+        if lang in CHECK_ONLY_LANGS:
+            # A CHECK-ONLY language stages no asset carrying a `<language>` segment
+            # (swift has no wrappers/swift; rust's asset is the bare <platform> core
+            # slice). Its absence from the staged set is correct, not a missing asset.
+            continue
+        if lang == "all":
+            # `all` is not a language and cannot be expanded into one reliably here: a
+            # `package` row legitimately follows a `build` row that built only a subset
+            # (one platform's core slice, or the python wheel), so expanding `all` would
+            # report a missing asset for work this invocation was never asked to do.
+            # The per-language rows the workflows actually pass are what get checked.
+            continue
+        token = LANG_ASSET_TOKENS.get(lang)
+        if not token:
+            # A declared language with no registered asset token has no way to produce a
+            # checkable asset. `select_langs` rejects an unregistered `--lang` value
+            # earlier, so reaching here means the LANGS set and this map have drifted —
+            # exactly the "synonym token split" the contract forbids. Fail closed.
+            missing.append("%s (no asset token registered — LANGS and the "
+                           "--lang → token map have drifted)" % lang)
+        elif token not in staged_languages:
+            missing.append("%s (expected token '%s')" % (lang, token))
+    if not missing:
+        return
+    msg = ("staged assets do not match the declared languages — missing: "
+           + ", ".join(missing))
+    if getattr(args, "strict", False):
+        fail(msg + " (fatal under --strict: a release must never ship a partial "
+                   "language set)")
+    log("  Warning: " + msg)
+
+
 def kyart_cli():
     """Resolve the KylinArtifacts CLI (`scripts/kyart.py`) — NOT a package-manager install.
 
     It ships inside the central-store checkout: env KYLINARTIFACTS_DIR, else
-    $KYLIN_OPC_DIR/KylinArtifacts (Engine term mapping table).
-    Returns (store_dir, cli_path) or (None, None).
+    $KYLIN_OPC_DIR/KylinArtifacts (Engine term mapping table). Returns (store_dir, cli_path).
     """
     candidates = []
     env_dir = os.environ.get("KYLINARTIFACTS_DIR", "").strip()
@@ -1352,7 +1718,182 @@ def kyart_cli():
         cli = base / "scripts" / "kyart.py"
         if cli.is_file():
             return base, cli
-    return None, None
+    return provision_kyart()
+
+
+# Central-store checkout coordinates (Engine term mapping table). CI pins the ref with
+# KYLINARTIFACTS_VERSION; the default is `master`, which the store tooling keeps
+# backward compatible (additive-only manifest schema).
+KYLINARTIFACTS_REPO = os.environ.get(
+    "KYLINARTIFACTS_REPO", "https://gitee.com/KylinLab/KylinArtifacts.git").strip()
+KYLINARTIFACTS_VERSION = os.environ.get("KYLINARTIFACTS_VERSION", "master").strip() or "master"
+
+
+def provision_kyart():
+    """Last-resort: clone the store tooling so a LOCAL `publish` works out of the box.
+
+    The store checkout is what carries `kyart.py`; without it `publish` can only fail
+    with "CLI not found". Every CI backend already clones it explicitly into
+    $KYLINARTIFACTS_DIR, so this path is the local-dev convenience — it is best
+    effort by design and NEVER masks a hard failure: if the clone cannot complete we
+    return (None, None) and `cmd_publish` fails loudly with the actionable message.
+    """
+    base = Path(os.environ.get("KYLINARTIFACTS_DIR", "").strip()
+                or (Path(os.environ["KYLIN_OPC_DIR"]) / "KylinArtifacts"
+                    if os.environ.get("KYLIN_OPC_DIR", "").strip() else
+                    CACHE_ROOT / "KylinArtifacts"))
+    cli = base / "scripts" / "kyart.py"
+    if cli.is_file():
+        return base, cli
+    # An EXPLICIT destination that exists but has no scripts/kyart.py is a wrong
+    # checkout, not a missing one. Cloning into it would always fail with git's opaque
+    # "destination path already exists and is not an empty directory", so say what is
+    # actually wrong instead of attempting an operation that cannot succeed.
+    if base.exists():
+        occupied = not base.is_dir()
+        if not occupied:
+            # A permission-denied directory must not escape as a raw traceback: the
+            # docstring promises (None, None) so cmd_publish prints the actionable
+            # message instead.
+            try:
+                occupied = any(base.iterdir())
+            except OSError as exc:
+                log("  notice: cannot inspect %s (%s) — set KYLINARTIFACTS_DIR to a "
+                    "readable KylinArtifacts checkout" % (base, exc))
+                return None, None
+        if occupied:
+            log("  notice: %s already exists but has no scripts/kyart.py — it is not a "
+                "KylinArtifacts checkout. Point KYLINARTIFACTS_DIR at the real store "
+                "checkout (or unset it to clone a fresh one)." % base)
+            return None, None
+    log("  store tooling not found — cloning %s @ %s into %s"
+        % (KYLINARTIFACTS_REPO, KYLINARTIFACTS_VERSION, base))
+    try:
+        base.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        # Kept OUT of the git try/except below: a mkdir failure is not "could not run
+        # git", and reporting it as such sent the reader after the wrong problem.
+        log("  notice: cannot create %s (%s) — set KYLINARTIFACTS_DIR to a writable "
+            "path or an existing KylinArtifacts checkout" % (base.parent, exc))
+        return None, None
+    try:
+        result = subprocess.run(
+            ["git", "clone", "--depth", "1", "--branch", KYLINARTIFACTS_VERSION,
+             KYLINARTIFACTS_REPO, str(base)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    except OSError as exc:
+        log("  notice: could not run git (%s) — set KYLINARTIFACTS_DIR to an existing "
+            "KylinArtifacts checkout" % exc)
+        return None, None
+    if result.returncode != 0 or not cli.is_file():
+        # Surface git's own LAST diagnostic line: "could not read Username" (private
+        # repo, no credentials), "Remote branch not found", a proxy/TLS failure — the
+        # actionable part that a bare exit code throws away.
+        detail = (result.stderr or result.stdout or "").strip().splitlines()
+        tail = detail[-1] if detail else "no diagnostic"
+        log("  notice: clone failed (exit %d): %s" % (result.returncode, tail.strip()))
+        log("  notice: set KYLINARTIFACTS_DIR to an existing KylinArtifacts checkout")
+        return None, None
+    return base, cli
+
+
+def _git(args):
+    """Run git and return (returncode, text). Never raises — a missing/odd git is data."""
+    try:
+        result = subprocess.run(["git"] + list(args), cwd=str(REPO_ROOT),
+                                capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", check=False)
+    except OSError:
+        return 1, ""
+    return result.returncode, result.stdout
+
+
+def read_release_notes(version, notes_file=""):
+    """The store release body for `<version>` — the annotated tag message.
+
+    The store keeps ONE release per product+version holding every platform's asset,
+    so its description cannot be per-asset. `kyart publish` only takes `--notes` from
+    its caller and never refreshes a body afterwards, so without this the release page
+    reads `"<product> <version> for <platform>"` (whichever asset uploaded FIRST) and
+    carries no changelog at all — a green pipeline and a useless page.
+
+    Resolution order:
+      1. `--notes-file <path>` — the explicit override. A wrong path or an empty file is
+         a hard failure BEFORE anything uploads: a typo must not publish a note-less
+         release that can then only be fixed by re-publishing.
+      2. the ANNOTATED tag message of `<version>`, i.e. the same text a release-creation
+         step passes as `--notes "$(git tag -l --format='%(contents)' "$TAG")"`. One
+         authoring path, so local and CI cannot drift.
+
+    A LIGHTWEIGHT tag (no message of its own) is rejected rather than smuggling the
+    commit message in as a changelog. "Could not read the tag" and "tag has an empty
+    message" are distinguished because their remedies differ (fix access vs re-annotate),
+    and re-creating an already-published tag is forbidden (Engine §14).
+
+    Decoding is pinned to UTF-8 with errors="replace" everywhere: the note is routinely
+    bilingual, and plain text=True decodes with the strict LOCALE codec, so an
+    LC_ALL=C / cp936 host would raise UnicodeDecodeError inside the one path whose job
+    is to carry that text.
+
+    Returns (text, source-description).
+    """
+    if notes_file:
+        # Resolved against the repo root, like every other path this script takes
+        # (`kyart` is run with cwd=REPO_ROOT): a relative --notes-file typed from a
+        # subdirectory must not silently resolve to a different file.
+        path = Path(notes_file)
+        if not path.is_absolute():
+            path = REPO_ROOT / path
+        if not path.is_file():
+            # Report the RESOLVED path, so a relative value that landed somewhere else
+            # is diagnosable from the message itself.
+            fail("--notes-file '%s' is not a readable regular file" % path)
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            fail("--notes-file '%s' could not be read (%s)" % (path, exc))
+        if not text.strip():
+            fail("--notes-file '%s' is empty — a release body must never be blank" % path)
+        return text, "--notes-file %s" % path
+
+    if not shutil.which("git") or not (REPO_ROOT / ".git").exists():
+        return "", "no git repository"
+
+    # A lightweight tag must be REJECTED, not silently upgraded to its commit message.
+    rc, kind = _git(["cat-file", "-t", version])
+    if rc != 0:
+        return "", "tag %s not found in this repository" % version
+    kind = kind.strip()
+    if kind != "tag":
+        return "", ("%s is a LIGHTWEIGHT tag (git object type '%s', not 'tag') — it "
+                    "carries no message of its own, so the commit message is NOT used "
+                    "as a changelog" % (version, kind or "unknown"))
+
+    rc, message = _git(["tag", "-l", "--format=%(contents)", version])
+    if rc != 0:
+        return "", "could not read the annotated tag message for %s" % version
+    # An annotated tag whose message is EMPTY (or whitespace only — `git tag -a -m ""`
+    # yields exactly "\n", which is TRUTHY) must be reported as unresolved, not returned
+    # verbatim. Returning it would attach a blank `--notes` body AND suppress the loud
+    # warning, which is strictly worse than publishing with no note at all: the store
+    # would then overwrite its own default text with whitespace. This is also the same
+    # input the `--notes-file` branch already hard-fails on, so the two paths must agree.
+    if not message.strip():
+        return "", ("the annotated tag message of %s is EMPTY — annotate it "
+                    "(`git tag -a -m '<changelog>' %s`) or pass --notes-file <path>"
+                    % (version, version))
+    return message, "annotated tag message of %s" % version
+
+
+def release_type(version):
+    """PackageConfig §8 / Engine §4.4: the ONE derivation of `--release-type`.
+
+    `--release-type` is mechanically derived from the version suffix and appended by
+    this script, so a caller never passes it. A plain `"-rc" in version` substring
+    check is NOT the contract form — it mis-classifies e.g. `v1.0.0-rc-notes` — so
+    the shape test lives here and nowhere else.
+    """
+    return "non-official" if re.search(r"-rc\d+$", version) else "official"
 
 
 def cmd_publish(args):
@@ -1363,19 +1904,39 @@ def cmd_publish(args):
     # matrix by the CI workflow), publish them directly and do NOT rebuild: a
     # rebuild would target the host platform and ignore the staged multi-platform
     # assets (ScriptContract §2.5 / app-ci-workflow-creator B.4b publish pattern).
-    if DIST_ROOT.is_dir() and any(DIST_ROOT.iterdir()):
+    dist_populated = DIST_ROOT.is_dir() and any(DIST_ROOT.iterdir())
+    if dist_populated:
         log("  build/dist already populated — publishing staged assets (no rebuild)")
+    version = resolve_version(args.version)
+    # Derived by the ONE implementation (see release_type above) — never re-derived here.
+    rel_type = release_type(version)
+    log("publish %s %s -> KylinArtifacts (release-type=%s, mechanically derived from the version suffix)"
+        % (PRODUCT, version, rel_type))
+
+    # The release note becomes the store release BODY. It is attached to EVERY asset
+    # command, not just the first: the store keeps one release per product+version and
+    # never refreshes the body afterwards, so whichever asset arrives first would
+    # otherwise own the description forever (ScriptContract §2.5 / §6.4).
+    # Resolved BEFORE the build+package below (a typo'd --notes-file must not cost a
+    # full rebuild before it is reported) and before the store CLI is located (it must
+    # not fail after a clone or a long network timeout either).
+    notes, notes_src = read_release_notes(version, getattr(args, "notes_file", ""))
+    notes_bytes = len(notes.encode("utf-8"))
+    if notes:
+        log("  release notes: %s (%d bytes — becomes the store release body)"
+            % (notes_src, notes_bytes))
     else:
+        # WARN LOUDLY and CONTINUE. The description must never be able to block the
+        # artifacts — a note-less release is recoverable, a release that cannot ship is
+        # not — but a SILENT fallback is prohibited.
+        log("  WARNING: no release note resolved (%s). Publishing without --notes, so "
+            "the store release body will read \"<product> <version> for <first "
+            "platform>\" with no changelog. Annotate the tag before publishing, or pass "
+            "--notes-file <path>." % notes_src)
+
+    if not dist_populated:
         cmd_build(args)
         cmd_package(args)
-    version = resolve_version(args.version)
-    # PackageConfig §8 is the authoritative implementation: `--release-type` MUST
-    # be derived with this exact test and the derivation must not be written twice
-    # (once for local, once for CI). A plain `"-rc" in version` substring check is
-    # NOT the contract form.
-    release_type = "non-official" if re.search(r"-rc\d+$", version) else "official"
-    log("publish %s %s -> KylinArtifacts (release-type=%s, mechanically derived from the version suffix)"
-        % (PRODUCT, version, release_type))
 
     # Every asset in build/dist/ is parsed BY ITS OWN NAME, so a repo that ships
     # several editions/products from one tree publishes all of them -- see
@@ -1417,13 +1978,26 @@ def cmd_publish(args):
         slot = publish_slot(m.group("language"), platform_slug)
         log("::group::%s (product=%s slot=%s)" % (asset.name, product, slot))
         # --release-type is attached HERE, never by the caller (Engine §4.4).
-        run([sys.executable, str(kyart), "publish",
-             "--kylinartifacts-dir", str(ka_dir),
-             "--product", product,
-             "--version", version,
-             "--platform", slot,
-             "--file", str(asset),
-             "--release-type", release_type])
+        cmd = [sys.executable, str(kyart), "publish",
+               "--kylinartifacts-dir", str(ka_dir),
+               "--product", product,
+               "--version", version,
+               "--platform", slot,
+               "--file", str(asset),
+               "--release-type", rel_type]
+        if notes:
+            # Attaching it on every asset also REPAIRS a body that a previous publish
+            # wrote without notes (the store refreshes the description when --notes
+            # is supplied on an existing release).
+            cmd += ["--notes", notes]
+        # Never echo the note into the log: it is attached once per asset, so printing
+        # it N times floods the step and can leak content into build logs. Summarize it
+        # instead — the executed argv and the printed argv stay separate.
+        shown = list(cmd)
+        if notes:
+            shown[shown.index("--notes") + 1] = \
+                "<%d-byte release note from %s>" % (notes_bytes, notes_src)
+        run(cmd, cwd=REPO_ROOT, display=shown)
         log("::endgroup::")
     return 0
 
@@ -1433,8 +2007,11 @@ def add_common(parser, lang_default="all", lang_help=None):
 
     `--lang` defaults to `all` everywhere EXCEPT `publish`, which may have to build first
     and therefore defaults to the repo's producible set (`PUBLISH_LANGS`) — the `all`
-    default is fatal under `--strict` on every host, because a skeleton wrapper's
-    toolchain probe (`hvigorw` / `ohpm`) is registered but never installed.
+    default is fatal under `--strict` on a host that lacks one of the STILL-PROBED
+    toolchains (e.g. `cpp` → cc, `dart` → flutter, `swift` → xcrun, or the core
+    `rust` → cargo probe). The pure source-copy wrappers (`SOURCE_COPY_ONLY_LANGS`,
+    e.g. arkts) are exempt from the `build`-phase probe and are not what makes `all`
+    fatal.
     """
     parser.add_argument("--lang", default=lang_default,
                         help=lang_help or
@@ -1483,6 +2060,14 @@ def main():
                lang_help="language subset to build when build/dist/ is empty "
                          "(producible set; default %s — `all` is fatal under --strict)"
                          % ",".join(PUBLISH_LANGS))
+    # ScriptContract §2.5: the release note is attached as `--notes` on every asset so
+    # the store release body carries the changelog. `--notes-file` is the explicit
+    # override when no annotated tag exists; it is NOT a way to pass the note as a
+    # literal argument (which would put a bilingual, multi-KB body on a command line).
+    p_publish.add_argument("--notes-file", default="", metavar="PATH",
+                           help="read the store release body from PATH instead of the "
+                                "annotated tag message; a wrong path or empty file is "
+                                "a hard failure before anything uploads")
 
     p_dev = subparsers.add_parser("dev", help="local dev / hot-reload loop (optional; ScriptContract section 2.6)")
     add_common(p_dev)

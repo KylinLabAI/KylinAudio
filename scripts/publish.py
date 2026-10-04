@@ -17,8 +17,8 @@ Usage:
 There is deliberately NO `--dry-run` here: `publish` is the single endpoint and the
 caller passes only parameters it accepts, so a dry run is the two explicit build.py
 subcommands it would otherwise hide. `--lang` must be EXPLICIT on those (the `all`
-default is fatal under `--strict`, since the skeleton wrappers' toolchains are
-registered but never installed):
+default is fatal under `--strict` on a host missing one of the still-probed
+toolchains — `cpp`/`dart`, and `swift` under `all`):
   python3 scripts/build.py build   --lang rust,python --version <v> --strict
   python3 scripts/build.py package --lang rust,python --version <v> --strict
 """
@@ -43,7 +43,7 @@ def main():
     parser.add_argument("--lang", default=None,
                         help="languages publish may build when build/dist/ is empty "
                              "(default: build.py's own publish default, the producible "
-                             "set `rust,python`)")
+                             "set PUBLISH_LANGS = LANGS minus `swift`)")
     args = parser.parse_args()
 
     # Only parameters `build.py publish` actually accepts are forwarded.

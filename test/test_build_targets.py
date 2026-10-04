@@ -7,15 +7,21 @@ on the DELETED legacy `tools/build.py` entry (the contract has exactly one build
 `scripts/build.py` — Engine §2 "there is no `tools/` variant"). AGENTS.md keeps `test/`
 as the centralized test tree, so the guard lives here now.
 
-Guards the behaviours the release process depends on:
-  1. Default (no `--platform`) resolves to the HOST-NATIVE target only.
-  2. A slug outside the host's Engine §3 `HOST_MATRIX` row is a hard ERROR — it must
-     never silently fall back to something buildable (that built/published the wrong
-     artifact).
-  3. A slug INSIDE the matrix that is not host-native requires `--allow-cross`.
-  4. `any` is host-independent and never needs `--allow-cross`.
-  5. Every platform slug the repo's own CI matrices ask a host for is inside that
-     host's matrix row — the row/workflow drift that makes a pipeline fail mid-build.
+Guards the behaviours the release process depends on. The authoritative, itemised list is
+`scripts/README.md` §Tests (12 items); the groups below map onto it, and the two are kept in
+lockstep — a new guard is added to both or to neither:
+  1. Platform selection: host-native default; a slug outside the host's Engine §3
+     `HOST_MATRIX` row is a hard ERROR (never a silent fallback to something buildable,
+     which built and published the wrong artifact); a non-native slug inside the row
+     requires `--allow-cross`; `any` is host-independent.
+  2. Cross-file workflow guards: every `--platform` / `--lang` a real workflow file asks
+     for is registered, reachable from that host, and listed in `WORKFLOW_ROWS` (5).
+  3. Store slots, the `cplusplus` token, and the completeness + thin-wrapper gates (6, 7).
+  4. The release note and `--release-type` derivation (8, 9), including that `cmd_publish`
+     really attaches the note to EVERY asset command.
+  5. Gate ORDERING — a rejected asset never reaches `build/dist/` — and archive inspection
+     for every format the contract accepts (10, 11).
+  6. Toolchain-probe scope: which languages are exempt on `build`, and why (12).
 
 Run: python3 test/test_build_targets.py
 """
@@ -23,7 +29,11 @@ Run: python3 test/test_build_targets.py
 from __future__ import annotations
 
 import importlib.util
+import shutil
+import tempfile
+import types
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -43,18 +53,38 @@ HOSTS = {
 # The per-host rows the repo's own workflows build (ci-macos / ci-windows / ci-hub and
 # the release mirrors), as (host, [slugs]). A row here that is NOT in HOST_MATRIX would
 # fail `resolve_platform` mid-pipeline.
+#
+# This table is DERIVED FROM THE WORKFLOWS, not hand-picked: it must list every slug a
+# `.woodpecker/*.yaml` row (and the `.github` matrices) asks its host for. It previously
+# omitted `android-arm64` and `ohos-arm64` even though both are built, which is exactly
+# how the missing `ohos-arm64` cargo triple shipped unnoticed — `test_every_rust_target_
+# has_a_triple` only ever checked the slugs listed here, so the coverage gap and the bug
+# hid each other. Keep this table and the workflow rows in lockstep.
 WORKFLOW_ROWS = {
-    "darwin": ["darwin-arm64", "darwin-x64", "ios-arm64"],
-    "windows": ["windows-x64"],
+    # ci-macos.yaml / release-macos.yaml: three Apple core slices + android-arm64 (NDK,
+    # crossed from the Intel macOS agent) + platform `any` for the python wheel. `any` is
+    # host-independent, so it is deliberately not here.
+    "darwin": ["darwin-arm64", "darwin-x64", "ios-arm64", "android-arm64"],
+    # ci-windows.yaml / release-windows.yaml: windows-x64 native + ohos-arm64 (the
+    # DevEco SDK is Windows-only). `linux-x64` is built in WSL2, where the host key is
+    # `linux`, so it is a linux row, not a windows one.
+    "windows": ["windows-x64", "ohos-arm64"],
     "linux": ["linux-x64"],
 }
 
 
 def resolve(host: str, native: str, platform_arg, allow_cross: bool = False):
-    """resolve_platform() against a simulated host. Returns the slug or raises SystemExit."""
-    build.host_key = lambda: host
-    build.host_native = lambda: native
-    return build.resolve_platform(platform_arg, allow_cross)
+    """resolve_platform() against a simulated host. Returns the slug or raises SystemExit.
+
+    The host simulation is applied with `mock.patch.object` so it is ALWAYS undone —
+    permanently replacing `build.host_key` / `build.host_native` leaked a simulated host
+    into every later test in the process, which made unrelated tests (e.g. the gate-order
+    test, which calls the real `cmd_package`) pass or fail depending on test execution
+    ORDER. The patches are stacked for the duration of the call only.
+    """
+    with mock.patch.object(build, "host_key", return_value=host), \
+            mock.patch.object(build, "host_native", return_value=native):
+        return build.resolve_platform(platform_arg, allow_cross)
 
 
 class HostMatrixTest(unittest.TestCase):
@@ -73,16 +103,35 @@ class HostMatrixTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             resolve("windows", "windows-x64", "linux-x64", allow_cross=True)
 
-    def test_slug_with_no_registered_triple_dies_fast(self):
-        # The Engine §3 envelope is a CAPABILITY table, not a promise that THIS repo can
-        # produce every slug in it: `ohos-arm64` is in the macOS row, but the repo
-        # registers no `ohos-*` cargo triple, so a rust row asking for it must die with a
-        # one-line reason in `cargo_triple()` — before cargo is ever invoked — instead of
-        # mid-build at a missing linker.
-        self.assertIn("ohos-arm64", build.HOST_MATRIX["darwin"])
-        self.assertNotIn("ohos-arm64", build.CARGO_TARGETS)
-        with self.assertRaises(SystemExit):
-            build.cargo_triple("ohos-arm64")
+    def test_only_build_stage_slugs_lack_a_cargo_triple(self):
+        # Engine §3 is a CAPABILITY envelope; this repo's PRODUCIBLE set is the subset it
+        # can actually reach. The honest invariant is therefore two-sided, and it is
+        # asserted here rather than by naming one slug:
+        #   * every PUBLISHABLE slug in every HOST_MATRIX row has a cargo triple — a slug
+        #     the workflows ask for with `--lang rust` and no triple dies in
+        #     cargo_triple(), before cargo is ever invoked, instead of mid-build at a
+        #     missing linker;
+        #   * the only matrix slugs WITHOUT a triple are the BUILD_STAGE_ONLY ones
+        #     (`wasm32`, `ios-sim-*`), which are build-time directories that never enter
+        #     an asset name and are therefore never built with `--lang rust` for delivery.
+        # This previously asserted only `ohos-arm64 not in CARGO_TARGETS`, i.e. it
+        # ENFORCED the gap — while `test_every_rust_target_has_a_triple` could not see
+        # the bug because the workflow rows omitted ohos. Both halves now guard it.
+        for host, slugs in build.HOST_MATRIX.items():
+            for slug in slugs:
+                with self.subTest(host=host, slug=slug):
+                    if slug in build.BUILD_STAGE_ONLY:
+                        self.assertNotIn(slug, build.CARGO_TARGETS)
+                        # ...and asking for one with --lang rust must still fail FAST,
+                        # with the one-line "no cargo target triple registered" reason,
+                        # instead of dying mid-build at a missing linker or, worse,
+                        # silently building the host triple.
+                        with self.assertRaises(SystemExit):
+                            build.cargo_triple(slug)
+                    else:
+                        self.assertIn(slug, build.CARGO_TARGETS)
+                        self.assertEqual(build.cargo_triple(slug),
+                                         build.CARGO_TARGETS[slug])
 
     def test_unknown_slug_errors(self):
         with self.assertRaises(SystemExit):
@@ -123,6 +172,148 @@ class WorkflowMatrixTest(unittest.TestCase):
             for slug in slugs:
                 with self.subTest(slug=slug):
                     self.assertIn(slug, build.CARGO_TARGETS)
+
+
+def _workflow_files():
+    """Every workflow file on BOTH tracks, both extensions.
+
+    Scanning only `*.yaml` in `.woodpecker` and only `*.yml` in `.github` is the kind of
+    silent gap that lets a renamed file drop out of every cross-file guard at once.
+    """
+    files = []
+    for directory in (REPO_ROOT / ".woodpecker", REPO_ROOT / ".github" / "workflows"):
+        for pattern in ("*.yaml", "*.yml"):
+            files.extend(sorted(directory.glob(pattern)))
+    return files
+
+
+# GitHub runner -> host key; Woodpecker uses the workflow-level `labels.platform` instead.
+RUNNER_HOST = {
+    "ubuntu-latest": "linux", "ubuntu-22.04": "linux", "ubuntu-24.04": "linux",
+    "macos-latest": "darwin", "macos-13": "darwin", "macos-14": "darwin",
+    "macos-15": "darwin",
+    "windows-latest": "windows", "windows-2022": "windows", "windows-2019": "windows",
+}
+
+
+def _workflow_command_lines():
+    r"""(path, lineno, logical-line, host) for every command that invokes the build script.
+
+    * `\`-continued lines are JOINED first: a YAML plain scalar folds the newline into a
+      space, so the `--platform`/`--lang` of a multi-line call sits on its own physical
+      line and would otherwise never be seen by the guards.
+    * Only build-script lines are considered, so the guards cannot pick up the `--lang`
+      of another program (the conformance harness takes `--lang all`, a different value
+      set).
+    * `host` is the host key of the runner/label in scope, or None when the runner is
+      itself a matrix expression (the guard then skips the per-host assertion).
+    """
+    import re as _re
+    runs_on = _re.compile(r"^\s*runs-on:\s*\S*\{\{\s*matrix\.\w+\s*\}\}|\s*runs-on:\s*([A-Za-z0-9_.-]+)\s*$")
+    labels = _re.compile(r"labels:\s*\{\s*platform:\s*([a-z]+)/")
+    for path in _workflow_files():
+        # Encoding is pinned: these files carry bilingual comments, and the default locale
+        # codec (LC_ALL=C on a Linux agent) would raise UnicodeDecodeError inside the
+        # guard instead of reporting a workflow problem.
+        text = path.read_text(encoding="utf-8", errors="replace")
+        host = None
+        pending, start = "", None
+        for lineno, raw in enumerate(text.splitlines(), 1):
+            labelled = labels.search(raw)
+            if labelled:
+                host = labelled.group(1)
+            matched = runs_on.match(raw)
+            if matched:
+                host = RUNNER_HOST.get(matched.group(1) or "", None)
+            code = raw.split("#")[0]
+            if start is None:
+                start = lineno
+            if code.rstrip().endswith("\\"):
+                pending += code.rstrip()[:-1].rstrip() + " "
+                continue
+            logical = pending + code
+            pending = ""
+            first, start = start, None
+            if any(token in logical for token in ("build.py", "$SCRIPT", "%SCRIPT%")):
+                yield path, first, logical, host
+        if pending:  # a trailing continuation: never a complete command, but do not hide it
+            yield path, start or 0, pending, host
+
+
+class WorkflowPlatformTest(unittest.TestCase):
+    """The REVERSE of `WorkflowMatrixTest`: parse the platforms out of the real workflow
+    files and hold the hand-maintained table to them.
+
+    `WORKFLOW_ROWS` is a table a human keeps in step with the workflows; asserting only
+    "the table ⊆ HOST_MATRIX" means a NEW workflow row (or a new matrix entry) that the
+    table does not list is never checked at all. That is the exact mechanism by which the
+    missing `ohos-arm64` cargo triple survived: the table omitted ohos, and the guard
+    only ever looked at the table.
+    """
+
+    @staticmethod
+    def _matrix_slugs(path):
+        """Literal `platform:` / `artifact_suffix:` values a matrix feeds into the flag."""
+        import re as _re
+        # MULTILINE is a COMPILE flag here — passing it to finditer() would set `pos`
+        # instead, and `^` would then only ever match at offset 0 (an empty result that
+        # looks like "this workflow has no matrix").
+        keyed = _re.compile(
+            r"^\s*(?:platform|artifact_suffix):\s*\"?([A-Za-z0-9_.-]+)\"?\s*$",
+            _re.MULTILINE)
+        return set(keyed.findall(path.read_text(encoding="utf-8", errors="replace")))
+
+    def test_every_platform_a_workflow_asks_for_is_reachable(self):
+        import re as _re
+        flag = _re.compile(r"""--platform[= ]+["']?([A-Za-z0-9_.$*{}-]+)["']?""")
+        tabled = {slug for slugs in WORKFLOW_ROWS.values() for slug in slugs}
+        self.assertTrue(tabled, "WORKFLOW_ROWS is empty — the guard is vacuous")
+        seen = 0
+        host_checked = 0
+        for path, lineno, code, host in _workflow_command_lines():
+            if "wsl" in code:
+                # The Windows agent builds linux-x64 inside WSL2, where the host key IS
+                # `linux` — without this the row looks like a Windows host asking for a
+                # linux target, which the matrix check would (correctly) reject.
+                host = "linux"
+            for raw in flag.findall(code):
+                if "${{" in raw or "$(" in raw:
+                    # matrix-driven: every literal the file's matrix can produce is in scope
+                    slugs = self._matrix_slugs(path)
+                    self.assertTrue(
+                        slugs, "%s:%d passes a matrix --platform but no literal matrix "
+                               "value was found — extend this guard instead of leaving "
+                               "the row unchecked" % (path.name, lineno))
+                else:
+                    slugs = {raw}
+                for slug in slugs:
+                    seen += 1
+                    with self.subTest(workflow=path.name, line=lineno, slug=slug):
+                        self.assertIn(slug, build.PLATFORM_SLUGS,
+                                      "%s:%d asks for --platform %s, which is not a "
+                                      "registered slug" % (path.name, lineno, slug))
+                        if slug == "any":
+                            # host-independent; deliberately absent from the per-host table
+                            continue
+                        self.assertIn(slug, tabled,
+                                      "%s:%d asks for --platform %s, which WORKFLOW_ROWS "
+                                      "does not list — the per-host guards above cannot "
+                                      "see it, so add it there" % (path.name, lineno, slug))
+                        if slug not in build.BUILD_STAGE_ONLY:
+                            self.assertIn(slug, build.CARGO_TARGETS,
+                                          "%s:%d builds --platform %s with --lang rust but "
+                                          "no cargo triple is registered"
+                                          % (path.name, lineno, slug))
+                        if host is not None:
+                            host_checked += 1
+                            self.assertIn(slug, build.HOST_MATRIX[host],
+                                          "%s:%d asks a %s host for --platform %s, which "
+                                          "is outside that host's Engine §3 row"
+                                          % (path.name, lineno, host, slug))
+        self.assertGreater(seen, 0, "no --platform values parsed — the guard is vacuous")
+        self.assertGreater(host_checked, 0,
+                           "no --platform could be attributed to a host — the per-host "
+                           "half of this guard is vacuous")
 
 
 class CargoTargetDirTest(unittest.TestCase):
@@ -173,6 +364,643 @@ class AssetSlotTest(unittest.TestCase):
         # loudly by `publish`, never published as if they were assets.
         self.assertIsNone(
             build.ASSET_NAME_RE.match("._kylinasr-v0.1.0-rc1-darwin-arm64.zip"))
+
+    def test_cpp_binding_uses_the_cplusplus_token(self):
+        # ScriptContract §3.1: `cpp` is only a CLI alias; the ASSET TOKEN is `cplusplus`.
+        # `+` cannot appear in the store slot or in the asset filename on every consumer
+        # path, so a `c++` asset either collapses onto the bare `any` slot (where every
+        # language overwrites ONE stored asset) or is rejected by the filename gate.
+        # `cplusplus` must therefore be the token AND a legal slot — if it were not, the
+        # publish would warn "slot is not expressible".
+        self.assertEqual(build.BINDING_TOKENS["cpp"], "cplusplus")
+        # publish_slot() composes whatever TOKEN it is handed, so the asset must be built
+        # from the token, never from the CLI alias — otherwise the asset name would carry
+        # `cpp-any` alongside `cplusplus-any` (a synonym token split).
+        slot = build.publish_slot(build.BINDING_TOKENS["cpp"], "any")
+        self.assertEqual(slot, "cplusplus-any")
+        self.assertNotIn("+", slot)
+        # The CLI alias must never leak into a token: `cpp` and `cplusplus` would then
+        # be two names for one deliverable (a synonym token split).
+        self.assertNotIn("cpp", build.BINDING_TOKENS.values())
+        m = build.ASSET_NAME_RE.match(
+            "kylinasr-v0.1.0-rc1-" + slot + ".tar.gz")
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group("language"), "cplusplus")
+
+    def test_every_declared_binding_token_is_a_legal_store_slot(self):
+        # A registered token that the slot grammar cannot express is a LOUD warning at
+        # publish time (never a silent fallback, never a re-spelled synonym). Assert it
+        # here so a new language cannot be added with an inexpressible token.
+        for lang, token in build.BINDING_TOKENS.items():
+            with self.subTest(lang=lang, token=token):
+                slot = build.publish_slot(token, "any")
+                self.assertTrue(
+                    slot == "any" or build.STORE_SLOT_RE.fullmatch(slot),
+                    "%s -> slot '%s' is not expressible in the store grammar" % (lang, slot))
+
+    def test_declared_langs_and_the_token_map_agree(self):
+        # Every LANGS entry must be EITHER check-only (stages no asset) OR carry a token.
+        # The completeness gate fails closed on a `--lang` with no registered token, so a
+        # drift between LANGS and the token map would turn every CI row red. This is the
+        # guard that must have caught the `swift` regression: `swift` was dropped from
+        # LANGS while ci.yml's `swift-native` job still passed `--lang swift`, so the
+        # job died on "unknown --lang" and the whole pre-release workflow was red.
+        #
+        # EQUALITY, not a one-way OR: a language that is BOTH check-only and token-mapped
+        # satisfies the weaker form while the gate silently skips it — that is exactly how
+        # `python` was exempted from a check it should have been passing.
+        checked = set(build.LANGS) - set(build.CHECK_ONLY_LANGS)
+        self.assertEqual(set(build.LANG_ASSET_TOKENS), checked,
+                         "LANG_ASSET_TOKENS must be exactly LANGS minus CHECK_ONLY_LANGS")
+        self.assertTrue(set(build.CHECK_ONLY_LANGS) <= set(build.LANGS),
+                        "a check-only language that is not declared in LANGS is unspellable")
+        for lang in checked:
+            with self.subTest(lang=lang):
+                self.assertTrue(build.LANG_ASSET_TOKENS[lang])
+
+    def test_every_lang_a_workflow_asks_for_is_registered(self):
+        # The guard that would have caught the `swift` regression at commit time: parse
+        # EVERY `--lang` value out of the real workflow files and assert it is a
+        # registered `--lang`. A workflow row that names an unregistered language dies
+        # instantly with "unknown --lang" and turns the whole track red, and no unit
+        # test on build.py alone can see it — the mismatch only exists across files.
+        import re as _re
+        # Optional quotes around the value: a workflow is free to write
+        # `--lang "rust,python"`, and a parser that only accepts the bare form silently
+        # stops seeing that row.
+        # The value class is deliberately WIDER than a bare token (it admits `${{ … }}`),
+        # so a matrix-driven value is CAPTURED and then reported as unparseable below
+        # instead of being silently skipped by a regex that never matched it.
+        pattern = _re.compile(r"""--lang[= ]+["']?([^\s"']+)["']?""")
+        self.assertTrue(_workflow_files(), "no workflow files found — the guard is vacuous")
+        seen = 0
+        for path, lineno, code, _host in _workflow_command_lines():
+                for raw in pattern.findall(code):
+                    seen += 1
+                    self.assertNotIn("${{", raw,
+                                     "%s:%d passes a matrix-driven --lang; list the value "
+                                     "literally or extend this guard" % (path.name, lineno))
+                    for lang in [item.strip() for item in raw.split(",") if item.strip()]:
+                        if lang == "all":
+                            # `all` is a legal --lang value (select_langs expands it to
+                            # LANGS), and ci.yml also passes it to the conformance
+                            # harness, which is a different program.
+                            continue
+                        with self.subTest(workflow=path.name, line=lineno, lang=lang):
+                            self.assertIn(
+                                lang, build.LANGS,
+                                "%s:%d asks for --lang %s, which is not in LANGS — "
+                                "the row fails with 'unknown --lang' and reds the track"
+                                % (path.name, lineno, lang))
+        self.assertGreater(seen, 0, "no --lang values parsed — the guard is vacuous")
+
+
+class CompletenessGateTest(unittest.TestCase):
+    """The staged asset set must equal the declared language set, and every `<language>`
+    -any wrapper must be THIN. Both are gates rather than prose because a release that
+    ships a partial language set, or a fat wrapper, is green in CI and wrong for QA.
+    """
+
+    class _Args:
+        strict = True
+        platform = "darwin-x64"
+        lang = ""
+
+    def _staged(self, names):
+        # `src` is a path the thin gate will try to open; completeness only needs names.
+        # It points into the temp dir, never into the repo tree, so nothing here can
+        # leave a stray file behind (Runtime & Temp Files).
+        return {name: Path(tempfile.gettempdir()) / "does-not-exist" for name in names}
+
+    def test_a_complete_language_set_passes(self):
+        args = self._Args()
+        args.lang = "cpp,dart,go,node,js-lite,kotlin,arkts"
+        build.assert_complete(self._staged([
+            "kylinasr-v0.1.0-rc1-cplusplus-any.tar.gz",
+            "kylinasr-v0.1.0-rc1-dart-any.tar.gz",
+            "kylinasr-v0.1.0-rc1-go-any.tar.gz",
+            "kylinasr-v0.1.0-rc1-ts-any.tar.gz",
+            "kylinasr-v0.1.0-rc1-wasm-any.tar.gz",
+            "kylinasr-v0.1.0-rc1-kotlin-any.tar.gz",
+            "kylinasr-v0.1.0-rc1-arkts-any.tar.gz",
+        ]), args)
+
+    def test_a_missing_language_fails_closed_under_strict(self):
+        args = self._Args()
+        args.lang = "cpp,go"
+        with self.assertRaises(SystemExit):
+            build.assert_complete(self._staged(["kylinasr-v0.1.0-rc1-cplusplus-any.tar.gz"]), args)
+
+    def test_a_declared_language_with_no_token_fails_closed(self):
+        # The synonym-token-split guard: a LANGS entry with no token has no checkable asset.
+        args = self._Args()
+        args.lang = "cpp,notalanguage"
+        with self.assertRaises(SystemExit):
+            build.assert_complete(self._staged(["kylinasr-v0.1.0-rc1-cplusplus-any.tar.gz"]), args)
+
+    def test_local_best_effort_only_warns(self):
+        # Local must WARN, not pass silently: assert on the printed warning, or a gate
+        # that stopped reporting anything at all would still satisfy this test.
+        import contextlib
+        import io
+        args = self._Args()
+        args.strict = False
+        args.lang = "cpp,go"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            build.assert_complete(
+                self._staged(["kylinasr-v0.1.0-rc1-cplusplus-any.tar.gz"]), args)
+        self.assertIn("Warning", buf.getvalue())
+        self.assertIn("go", buf.getvalue())
+
+    def test_a_core_slice_is_never_treated_as_a_missing_language(self):
+        # `rust` is CHECK-ONLY: its asset is the bare `<platform>` slice, which carries
+        # no language segment, so the gate cannot and must not look for one.
+        args = self._Args()
+        args.lang = "rust"
+        build.assert_complete(self._staged(["kylinasr-v0.1.0-rc1-darwin-x64.zip"]), args)
+
+    def test_the_python_wheel_is_checked_not_exempt(self):
+        # Regression guard for the classification itself: `python` stages
+        # `kylinasr-<v>-python-any.whl`, a real deliverable WITH a language segment, so
+        # it is NOT check-only — a declared `--lang python` that produced no wheel is the
+        # missing-asset defect this gate exists to catch. Listing python in
+        # CHECK_ONLY_LANGS made LANG_ASSET_TOKENS["python"] dead code and let a
+        # wheel-less publish through green.
+        self.assertNotIn("python", build.CHECK_ONLY_LANGS)
+        self.assertEqual(build.LANG_ASSET_TOKENS["python"], "python")
+        args = self._Args()
+        args.lang = "python"
+        build.assert_complete(self._staged(["kylinasr-v0.1.0-rc1-python-any.whl"]), args)
+        with self.assertRaises(SystemExit):
+            build.assert_complete(self._staged(["kylinasr-v0.1.0-rc1-darwin-x64.zip"]), args)
+
+    def test_a_core_slice_is_never_inspected_by_the_thin_gate(self):
+        # The thin gate is SDK-only by construction: a per-platform core slice carries no
+        # `<language>` segment, so it is skipped even though it legitimately embeds a lib.
+        build._assert_thin(self._staged(["kylinasr-v0.1.0-rc1-darwin-x64.zip"]), True)
+
+
+class ReleaseNotesTest(unittest.TestCase):
+    """`publish` must attach the annotated tag message as the store release body.
+
+    Without it the store writes "<product> <version> for <first platform>" and never
+    refreshes it, so a multi-platform release page advertises one platform and carries no
+    changelog — a green pipeline and a useless page.
+    """
+
+    def test_a_missing_notes_file_is_a_hard_failure(self):
+        with self.assertRaises(SystemExit):
+            build.read_release_notes("v0.1.0-rc1", str(REPO_ROOT / "no-such-notes.md"))
+
+    def test_an_empty_notes_file_is_a_hard_failure(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False,
+                                         encoding="utf-8") as handle:
+            handle.write("   \n")
+            empty = handle.name
+        try:
+            with self.assertRaises(SystemExit):
+                build.read_release_notes("v0.1.0-rc1", empty)
+        finally:
+            Path(empty).unlink()
+
+    def test_notes_file_is_read_as_the_body(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False,
+                                         encoding="utf-8") as handle:
+            handle.write("Release: v0.1.0-rc1\n\n- 中文说明\n")
+            path = handle.name
+        try:
+            text, source = build.read_release_notes("v0.1.0-rc1", path)
+        finally:
+            Path(path).unlink()
+        self.assertIn("中文说明", text)
+        self.assertIn(path, source)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not available")
+    def test_an_unresolvable_version_warns_and_continues(self):
+        # Never a silent fallback and never a hard failure: the description must not be
+        # able to block the artifacts, so this returns "" and `cmd_publish` warns loudly.
+        # The reason must name the version — without git (a source tarball) this returns
+        # "no git repository" and would pass for the wrong reason.
+        version = "v99.99.99-rc1"
+        text, source = build.read_release_notes(version)
+        self.assertEqual(text, "")
+        self.assertTrue(source)
+        self.assertIn(version, source,
+                      "expected the tag-lookup branch, got '%s'" % source)
+
+    def test_release_type_is_derived_from_the_version_shape(self):
+        # PackageConfig §8, the single derivation. Driven through build.release_type()
+        # so it is the IMPLEMENTATION that is guarded: a plain "-rc" substring test is
+        # not the contract form and would mis-classify e.g. `v1.0.0-rc-notes`.
+        for version, expected in (("v1.2.3", "official"), ("v0.1.0-rc1", "non-official"),
+                                  ("v0.1.0-rc12", "non-official"), ("v1.0.0-rc", "official")):
+            with self.subTest(version=version):
+                self.assertEqual(build.release_type(version), expected)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not available")
+    def test_an_empty_annotated_message_is_unresolved_not_a_blank_body(self):
+        # `git tag -a -m ""` yields exactly "\n" from `%(contents)`, which is TRUTHY.
+        # Returning it verbatim attached a blank `--notes` body AND suppressed the loud
+        # warning — strictly worse than publishing with no note, because the store then
+        # overwrites its own default text with whitespace. An empty message must be
+        # reported as unresolved so the warning fires, matching the `--notes-file` branch
+        # which already hard-fails on identical input.
+        import subprocess
+        with tempfile.TemporaryDirectory() as scratch:
+            def git(*args):
+                # Every setup call is checked: an unchecked `git init` that failed
+                # (no git, no user template, read-only FS) used to surface much later as
+                # an assertion about tag messages, hiding the real cause.
+                #
+                # `-c` isolation: the host's global config (commit.gpgSign / tag.gpgSign /
+                # an init template with hooks) is inherited by default, and any of those
+                # can fail a commit or tag on a machine that is otherwise fine — the test
+                # would then report a git problem that is really a host-config problem.
+                result = subprocess.run(
+                    ["git", "-C", scratch,
+                     "-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false", *args],
+                    capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", check=False)
+                self.assertEqual(result.returncode, 0,
+                                 "git %s failed: %s" % (" ".join(args), result.stderr))
+                return result
+            # An EMPTY template: no host hooks are copied into the scratch repo.
+            git("init", "-q", "--template=")
+            git("config", "user.email", "t@example.invalid")
+            git("config", "user.name", "t")
+            (Path(scratch) / "f").write_text("x")
+            git("add", "f")
+            git("commit", "-qm", "the commit message")
+            git("tag", "-a", "v1.0.0", "-m", "")
+            git("tag", "v2.0.0")
+
+            saved_root, saved_git = build.REPO_ROOT, build._git
+
+            def fake_git(args):
+                result = subprocess.run(["git", "-C", scratch, *args],
+                                        capture_output=True, text=True,
+                                        encoding="utf-8", errors="replace", check=False)
+                return result.returncode, result.stdout
+            try:
+                build.REPO_ROOT = Path(scratch)
+                build._git = fake_git
+
+                empty_note, empty_src = build.read_release_notes("v1.0.0")
+                self.assertEqual(empty_note, "", "an empty tag message must not be a note")
+                self.assertIn("EMPTY", empty_src)
+
+                light_note, light_src = build.read_release_notes("v2.0.0")
+                self.assertEqual(light_note, "")
+                self.assertIn("LIGHTWEIGHT", light_src)
+                # ...and the reason must name the object type it actually found, so a
+                # "tag not found" and a "lightweight tag" cannot be confused: the two
+                # have different remedies (fetch the tag vs re-annotate it).
+                self.assertIn("'commit'", light_src)
+
+                # Both unresolved cases must be FALSY so cmd_publish takes the
+                # warn-and-continue branch rather than attaching a blank body.
+                self.assertFalse(empty_note)
+                self.assertFalse(light_note)
+            finally:
+                build.REPO_ROOT, build._git = saved_root, saved_git
+
+
+class PublishNoteAttachmentTest(unittest.TestCase):
+    """`cmd_publish` must put the resolved note on EVERY asset command.
+
+    Testing `read_release_notes` alone proves the note can be found, not that it reaches
+    the store: the store keeps ONE release per product+version and never refreshes the body
+    afterwards, so whichever asset arrives first owns the description forever unless every
+    command carries it.
+    """
+
+    def test_every_asset_command_carries_the_note_and_the_derived_release_type(self):
+        import shutil
+        import tempfile
+        scratch = Path(tempfile.mkdtemp())
+        try:
+            dist = scratch / "dist"
+            dist.mkdir()
+            for name in ("kylinasr-v0.1.0-darwin-arm64.zip",
+                         "kylinasr-v0.1.0-python-any.whl"):
+                (dist / name).write_bytes(b"payload")
+            notes = scratch / "notes.md"
+            notes.write_text("- 中文说明\n", encoding="utf-8")
+
+            saved = (build.BUILD_ROOT, build.DIST_ROOT, build.CACHE_ROOT)
+            captured = []
+            try:
+                build.BUILD_ROOT = scratch
+                build.DIST_ROOT = dist
+                build.CACHE_ROOT = scratch / ".cache"
+                args = types.SimpleNamespace(
+                    version="v0.1.0", notes_file=str(notes), strict=True, lang="all",
+                    platform="auto", allow_cross=False, config="release")
+
+                def fake_run(cmd, **_kwargs):
+                    captured.append(cmd)
+
+                with mock.patch.object(build, "kyart_cli",
+                                       return_value=(scratch, scratch / "kyart.py")), \
+                        mock.patch.object(build, "run", side_effect=fake_run):
+                    build.cmd_publish(args)
+            finally:
+                build.BUILD_ROOT, build.DIST_ROOT, build.CACHE_ROOT = saved
+
+            self.assertEqual(len(captured), 2, "one publish command per staged asset")
+            for cmd in captured:
+                with self.subTest(cmd=cmd[2:5]):
+                    self.assertIn("--notes", cmd)
+                    self.assertEqual(cmd[cmd.index("--notes") + 1], "- 中文说明\n")
+                    self.assertIn("--release-type", cmd)
+                    self.assertEqual(cmd[cmd.index("--release-type") + 1], "official")
+                    # the note is never echoed in the argv the log prints instead
+                    self.assertNotIn("--notes", cmd[cmd.index("--notes") + 2:])
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+class GateOrderingTest(unittest.TestCase):
+    """The package gates must run BEFORE anything is copied into build/dist/.
+
+    Copying first leaves a rejected asset sitting in the delivery staging root, where a
+    later run that merely deletes the offending wrapper source does NOT remove it —
+    nothing re-copies or prunes build/dist/ — so `publish` would upload it.
+    """
+
+    def test_a_fat_wrapper_never_reaches_the_delivery_staging_root(self):
+        import contextlib
+        import io
+        import shutil
+        import tarfile
+        import tempfile
+        scratch = Path(tempfile.mkdtemp())
+        try:
+            # A wrapper that illegally embeds a core lib, staged the way cmd_package
+            # expects to find it: build/<platform>/<config>/pkg/<asset>.
+            stage = scratch / "fat" / "lib" / "darwin-arm64"
+            stage.mkdir(parents=True)
+            (stage / "libkylin_asr.dylib").write_bytes(b"\xcf\xfa\xed\xfe")
+            pkg = scratch / "darwin-x64" / "release" / "pkg"
+            pkg.mkdir(parents=True)
+            wrapper = pkg / ("%s-v0.1.0-rc1-go-any.tar.gz" % build.PRODUCT)
+            with tarfile.open(wrapper, "w:gz") as tar:
+                tar.add(str(scratch / "fat" / "lib"), arcname="lib")
+
+            # Redirect the whole artifact root so nothing touches the real build/.
+            saved = (build.BUILD_ROOT, build.DIST_ROOT, build.CACHE_ROOT)
+            try:
+                build.BUILD_ROOT = scratch
+                build.DIST_ROOT = scratch / "dist"
+                build.CACHE_ROOT = scratch / ".cache"
+                args = types.SimpleNamespace(
+                    platform="darwin-x64", version="v0.1.0-rc1", config="release",
+                    allow_cross=True, strict=True, lang="go")
+                # Pin the host for this call: cmd_package runs the REAL
+                # resolve_platform, so without this the outcome depends on whatever
+                # simulated host another test happened to leave installed.
+                with mock.patch.object(build, "host_key", return_value="darwin"), \
+                        mock.patch.object(build, "host_native",
+                                          return_value="darwin-x64"):
+                    # Capture the failure text of THIS call: asserting only "it exited"
+                    # would also pass if cmd_package died for an unrelated reason (or
+                    # stopped calling the thin gate at all).
+                    buf = io.StringIO()
+                    with contextlib.redirect_stderr(buf), self.assertRaises(SystemExit):
+                        build.cmd_package(args)
+                self.assertIn("thin-wrapper gate FAILED", buf.getvalue(),
+                              "cmd_package must exit BECAUSE the thin gate rejected the "
+                              "wrapper, not for some unrelated reason")
+                # cmd_package aborted, so the staging root must hold NOTHING — a later
+                # run that merely deletes the wrapper SOURCE would not remove a copy
+                # that had already been made here. (The directory itself is created
+                # before the gates run, so assert on its contents, not its absence.)
+                self.assertEqual(sorted(p.name for p in build.DIST_ROOT.iterdir()), [],
+                                 "a gate-rejected asset must not be copied into the "
+                                 "delivery staging root")
+                self.assertTrue(wrapper.is_file(),
+                                "the source asset must be left in place for diagnosis")
+            finally:
+                build.BUILD_ROOT, build.DIST_ROOT, build.CACHE_ROOT = saved
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    def test_the_gate_actually_ran_and_rejected_the_fat_wrapper(self):
+        # Guards the guard: if `assert_complete`/the thin gate stopped firing, the test
+        # above would pass for the wrong reason (e.g. an unrelated hard failure). Assert
+        # the rejection message names the offending core-lib path.
+        import io
+        import contextlib
+        import shutil
+        import tarfile
+        import tempfile
+        scratch = Path(tempfile.mkdtemp())
+        try:
+            stage = scratch / "lib" / "darwin-arm64"
+            stage.mkdir(parents=True)
+            (stage / "libkylin_asr.dylib").write_bytes(b"\xcf\xfa\xed\xfe")
+            wrapper = scratch / ("%s-v0.1.0-rc1-go-any.tar.gz" % build.PRODUCT)
+            with tarfile.open(wrapper, "w:gz") as tar:
+                tar.add(str(scratch / "lib"), arcname="lib")
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf), self.assertRaises(SystemExit):
+                build._assert_thin({wrapper.name: wrapper}, True)
+            self.assertIn("thin-wrapper gate FAILED", buf.getvalue())
+            self.assertIn("lib/darwin-arm64", buf.getvalue())
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+class ArchiveFormatTest(unittest.TestCase):
+    """`_archive_members` must genuinely INSPECT every legal wrapper archive format.
+
+    An extension that `COMPOUND_EXTS` accepts but the inspector does not recognise
+    returns [], which `_assert_thin` reports as "cannot inspect wrapper — unsupported
+    archive format". That is a FALSE failure: it reads like a bug report rather than
+    naming the real problem, and under `--strict` it aborts the release.
+
+    These tests call the function for real against archives built on disk. An earlier
+    version of them only asserted on a literal list inside the test (and grepped
+    build.py's source text for ".tar.zst", which also appears in COMPOUND_EXTS), so they
+    passed even with the extension removed from the inspector.
+    """
+
+    def _members(self, name, builder):
+        import shutil
+        import tempfile
+        scratch = Path(tempfile.mkdtemp())
+        try:
+            archive = scratch / name
+            builder(archive, scratch)
+            members = build._archive_members(archive)
+            self.assertTrue(members, "%s returned no members" % name)
+            return members
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    @staticmethod
+    def _tar(archive, scratch):
+        import tarfile
+        payload = scratch / "hello.txt"
+        payload.write_text("hi")
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(str(payload), arcname="hello.txt")
+
+    @staticmethod
+    def _zip(archive, scratch):
+        import zipfile
+        with zipfile.ZipFile(str(archive), "w") as zf:
+            zf.writestr("hello.txt", "hi")
+
+    def test_tar_gz_wrapper_is_inspected(self):
+        members = self._members("%s-v0.1.0-rc1-go-any.tar.gz" % build.PRODUCT,
+                                self._tar)
+        self.assertIn("hello.txt", members)
+
+    def test_a_real_binding_bundle_layout_is_inspected(self):
+        # The shape the thin gate actually has to open — what `binding_build` really
+        # stages: a NESTED tree (`./kylinasr.json`, `./include/…`,
+        # `./wrappers/<dir>/…`), not a flat member. A flat-only test would pass on an
+        # inspector that mishandled nested arcnames, which is the real risk here.
+        import tarfile as _tarfile
+        import shutil
+        import tempfile
+        scratch = Path(tempfile.mkdtemp())
+        try:
+            payload = scratch / "src"
+            (payload / "wrappers" / "go").mkdir(parents=True)
+            (payload / "include").mkdir()
+            (payload / "kylinasr.json").write_text('{"product": "kylinasr"}')
+            (payload / "include" / "kylin_asr.h").write_text("/* c abi */")
+            (payload / "wrappers" / "go" / "kylin_asr.go").write_text("package kylinasr")
+            archive = scratch / ("%s-v0.1.0-rc1-go-any.tar.gz" % build.PRODUCT)
+            with _tarfile.open(str(archive), "w:gz") as tar:
+                tar.add(str(payload), arcname=".")
+            members = build._archive_members(archive)
+            self.assertTrue(members)
+            # The nested in-package metadata and the nested header must both be visible:
+            # the thin gate's whole job is to walk this tree looking for core-lib paths.
+            self.assertTrue(
+                any(m.endswith(build.PRODUCT + ".json") for m in members), members)
+            self.assertTrue(any(m.endswith("include/kylin_asr.h") for m in members), members)
+            self.assertTrue(
+                any("wrappers/go/kylin_asr.go" in m for m in members), members)
+            # And it is genuinely THIN: no core-lib path anywhere in the tree.
+            build._assert_thin({archive.name: archive}, True)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    def test_zip_family_wrapper_is_inspected(self):
+        # The python wheel path is a .whl, i.e. the ZIP branch — previously untested.
+        members = self._members("%s-v0.1.0-rc1-python-any.whl" % build.PRODUCT,
+                                self._zip)
+        self.assertIn("hello.txt", members)
+
+    def test_every_tar_extension_the_contract_accepts_is_recognised(self):
+        # A .tar.bz2 / .tar.xz wrapper must not fall through to the "unsupported archive
+        # format" branch purely because the inspector forgot it. Every extension the
+        # stdlib can WRITE is built here and must return members; an empty result is
+        # never accepted silently.
+        #
+        # `.tar.zst` is deliberately NOT covered: the stdlib `tarfile` has no zstd
+        # codec, so it cannot produce a sample and cannot open one either. It stays in
+        # COMPOUND_EXTS because the contract accepts it, but its inspection path can
+        # only be exercised by a fixture built with an external zstd.
+        import tarfile
+        import shutil
+        for ext, mode in ((".tar", "w"), (".tar.gz", "w:gz"), (".tgz", "w:gz"),
+                          (".tar.bz2", "w:bz2"), (".tar.xz", "w:xz")):
+            with self.subTest(ext=ext):
+                scratch = Path(tempfile.mkdtemp())
+                try:
+                    archive = scratch / ("kylinasr-v0.1.0-rc1-go-any" + ext)
+                    payload = scratch / "hello.txt"
+                    payload.write_text("hi")
+                    with tarfile.open(str(archive), mode) as tar:
+                        tar.add(str(payload), arcname="hello.txt")
+                    self.assertTrue(build._archive_members(archive),
+                                    "%s is a legal asset extension the inspector "
+                                    "does not recognise" % ext)
+                finally:
+                    shutil.rmtree(scratch, ignore_errors=True)
+
+    def test_an_unreadable_archive_returns_empty_rather_than_raising(self):
+        # The fail-closed contract: the inspector never raises out, it returns [] and
+        # lets _assert_thin decide (fatal under --strict, warn locally).
+        import tempfile
+        import shutil
+        scratch = Path(tempfile.mkdtemp())
+        try:
+            corrupt = scratch / ("%s-v0.1.0-rc1-go-any.tar.gz" % build.PRODUCT)
+            corrupt.write_bytes(b"this is not a gzip stream")
+            self.assertEqual(build._archive_members(corrupt), [])
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+class ThinPackagingProbeTest(unittest.TestCase):
+    """Which languages the `build` phase exempts from the toolchain probe, and why.
+
+    The exemption exists because thin-wrapper packaging is a pure source copy: probing it
+    silently DROPPED `arkts` (probe `hvigorw`/`ohpm`, neither installed on the macOS
+    agent) from an otherwise complete staging, so a declared language produced no asset.
+
+    It must NOT extend to languages whose build step genuinely compiles or resolves
+    packages: `cpp` builds the C ABI example with `cc`, and `dart` runs
+    `flutter pub get` + `flutter analyze`. Exempting them meant a host without those
+    tools sailed past the probe and then died deep inside the step with a bare
+    "toolchain executable 'flutter' not found" instead of this script's actionable
+    "missing toolchain for --lang dart".
+    """
+
+    def test_pure_source_copy_wrappers_are_exempt_on_build(self):
+        for lang in ("go", "node", "js-lite", "kotlin", "arkts"):
+            with self.subTest(lang=lang):
+                self.assertIn(lang, build.SOURCE_COPY_ONLY_LANGS)
+                self.assertIn(lang, build.BINDING_TOKENS)
+
+    def test_compiling_wrappers_are_not_exempt_even_though_they_stage_a_bundle(self):
+        for lang in ("cpp", "dart"):
+            with self.subTest(lang=lang):
+                self.assertIn(lang, build.BINDING_TOKENS,
+                              "%s does stage a binding bundle" % lang)
+                self.assertNotIn(lang, build.SOURCE_COPY_ONLY_LANGS,
+                                 "%s compiles/typechecks first, so it needs the probe"
+                                 % lang)
+
+    def test_a_missing_toolchain_is_skipped_locally_and_fatal_under_strict(self):
+        # The two-tier semantics, driven through the real selector with the probe forced
+        # to "absent" — this is the behaviour the CI rows depend on.
+        import contextlib
+        import io
+        for lang, exempt in (("arkts", True), ("dart", False)):
+            with self.subTest(lang=lang, exempt=exempt):
+                with mock.patch.object(build, "toolchain_present", return_value=False):
+                    # build phase: an exempt language survives, a probed one is skipped
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        got = build.select_langs(lang, strict=False, phase="build")
+                    self.assertEqual(got, [lang] if exempt else [])
+                    # The local tier must SAY it skipped — a silent drop is the defect
+                    # this two-tier contract exists to prevent ("green but missing").
+                    self.assertEqual(("skip [%s]" % lang) in buf.getvalue(), not exempt,
+                                     "expected a printed skip for a probed language and "
+                                     "none for an exempt one: %r" % buf.getvalue())
+                    if not exempt:
+                        with self.assertRaises(SystemExit):
+                            build.select_langs(lang, strict=True, phase="build")
+                    # test phase: the probe ALWAYS applies, exemption or not
+                    self.assertEqual(build.select_langs(lang, strict=False,
+                                                        phase="test"), [])
+                    with self.assertRaises(SystemExit):
+                        build.select_langs(lang, strict=True, phase="test")
+
+    def test_an_unknown_lang_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            build.select_langs("notalanguage", strict=False, phase="build")
 
 
 if __name__ == "__main__":

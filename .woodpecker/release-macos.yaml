@@ -6,15 +6,30 @@
 # The official track is FOUR files (one `.woodpecker/<name>.yaml` = exactly ONE workflow):
 #   release-verify.yaml   linux/amd64   version gate (seeds the graph)
 #   release-macos.yaml    darwin/amd64  <- this file
-#   release-windows.yaml  windows/amd64 windows-x64 + linux-x64 (via WSL2)
+#   release-windows.yaml  windows/amd64 windows-x64 / ohos-arm64 + linux-x64 (via WSL2)
 #   release-hub.yaml      linux/amd64   gathers the bridge + publishes
 #
+# ── Backend coverage (this repo runs BOTH tracks) ─────────────────────────────
+# This file is the WOODPECKER track (the source of truth: the repo is Gitee-hosted, and
+# this fleet has no forge webhook, so an official release is started manually with
+# RELEASE_TAG via the app-release-woodpecker-trigger skill). The `.github/workflows/`
+# files run on the private MIRROR KylinLabAI/KylinASR and cover a SUBSET — they cannot
+# build `android-arm64` (needs the agent's NDK) or `ohos-arm64` (the DevEco native SDK
+# is Windows-only and is not installed on a GitHub-hosted runner), and they do not stage
+# the thin wrappers. So the tracks are COMPLEMENTARY, not identical: this track is the
+# one that produces the full platform matrix plus the seven `<token>-any` wrappers, and
+# the mirror track is the independent GitHub-hosted quality gate. Do not describe either
+# as shipping the other's asset set.
+#
 # ── What this host produces ──────────────────────────────────────────────────
-# The asset set is byte-for-byte the one `.github/workflows/release.yml` ships:
-#   kylinasr-<v>-darwin-arm64.zip, kylinasr-<v>-darwin-x64.zip,
-#   kylinasr-<v>-ios-arm64.zip,    kylinasr-<v>-python-any.whl
-# `windows-x64` and `linux-x64` come from release-windows.yaml. There is NO android/ohos
-# row: `CARGO_TARGETS` in scripts/build.py registers no `ohos-*` triple (Engine §4.2).
+#   kylinasr-<v>-darwin-x64.zip,  kylinasr-<v>-darwin-arm64.zip,
+#   kylinasr-<v>-ios-arm64.zip,   kylinasr-<v>-android-arm64.zip,
+#   kylinasr-<v>-python-any.whl,  and the seven thin wrappers
+#   (cplusplus/dart/go/ts/wasm/kotlin/arkts -any.tar.gz)
+# `windows-x64`, `linux-x64` and `ohos-arm64` come from release-windows.yaml.
+# There is NO `wasm32` row: `wasm32` is a BUILD-STAGE-ONLY slug that never enters an
+# asset name (Engine §3) — the `wasm-any` deliverable is the js-lite wrapper staged
+# from the same source-only row.
 # The Python wheel is built HERE (platform `any`): it needs `pip`, which the Linux hub
 # does not have — and the fleet rule is that the hub never compiles.
 #
@@ -64,7 +79,11 @@ steps:
       GITEE_RELEASE_TOKEN:
         from_secret: GITEE_RELEASE_TOKEN
     commands:
-      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # `$${...}`, not `${...}`: Woodpecker substitutes the single-dollar form at PARSE
+      # time, which splices the tag text into this shell source (a tag name may contain
+      # `$( )`, backticks or `;`). The doubled form survives to runtime, where the shell
+      # reads it from the environment.
+      - export TAG="$${RELEASE_TAG:-$${CI_COMMIT_TAG}}"
       # Protect everything below (Rule 19: a step's commands are ONE shell script).
       - set -e
       # Official-track guard (the symmetric pair of the ci-* guard): an -rc tag belongs to
@@ -112,9 +131,18 @@ steps:
       #   rust   fmt + clippy + cargo test (ScriptContract §2.2 has NO separate lint)
       #   python pytest + test_infra + test_build_targets + test/run_test.py + the E2E
       #   cpp    builds + runs examples/c_example against the C ABI
-      #   swift  typecheck + the fake-recognizer self-test seam (macOS-only backend)
-      # `dart` is deliberately NOT in the list: the GitHub matrix does not gate on it and
-      # `flutter pub get` would make this step network-dependent.
+      # `swift` is NOT in this list either: its typecheck + fake-recognizer self-test
+      # seam is a SEPARATE macOS-only job (ci.yml's `swift-native`), because it
+      # needs `xcrun swiftc` and stages no asset.
+      # `dart` is deliberately NOT in THIS list — the `test` phase. That is a different
+      # decision from the `build` row below, which DOES include `dart` because its
+      # `dart-any` bundle is a declared deliverable. Excluding it from `test` keeps
+      # `flutter pub get` out of the gate; including it in `build` means the network
+      # dependency is ACCEPTED there — so a `pub.dev` hiccup fails this builder, and
+      # because the hub `depends_on` it, the run publishes nothing. That trade is
+      # deliberate: shipping the bundle matters more than insulating the release from one
+      # registry, and `--strict` makes the failure loud and early rather than a silently
+      # missing asset.
       # NOTE — the cross-language conformance gate (kylin-sdk-architecture §6, second
       # layer) is NOT run on this track: `build.py test` only invokes it for `--lang all`
       # (fatal here) and the harness needs a ggml model a fresh fleet workspace lacks (it
@@ -133,7 +161,14 @@ steps:
       # Thin wrappers: source-only bundles (no compiler required), so ONE row stages
       # them all. Before this only `python` produced a wrapper asset, so 9 of the
       # declared languages shipped nothing.
-      - python3 "$SCRIPT" build --platform darwin-x64 --lang cpp,dart,go,node,js-lite,kotlin,arkts --version "$TAG" --strict
+      # The matching `package` call is REQUIRED, not implied: `package` only collects
+      # build/<p>/<c>/pkg -> build/dist (ScriptContract §2.4), so without it the seven
+      # `<token>-any` bundles stayed in build/darwin-x64/release/pkg, were never pushed
+      # to the bridge, and were never published — while the run stayed green. This row
+      # re-collects that dir, which also re-copies the darwin-x64 core zip already
+      # staged above (same canonical name, so it is an idempotent overwrite).
+      - python3 "$SCRIPT" build --platform darwin-x64 --lang cpp,dart,go,node,js-lite,kotlin,arkts --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform darwin-x64 --lang cpp,dart,go,node,js-lite,kotlin,arkts --version "$TAG" --allow-cross --strict
       # ios-arm64 — `rust_build` additionally runs scripts/package_apple.sh and zips the
       # KylinASR.xcframework, which IS the iOS deliverable.
       - python3 "$SCRIPT" build --platform ios-arm64 --lang rust --version "$TAG" --allow-cross --strict

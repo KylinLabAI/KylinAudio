@@ -8,9 +8,26 @@ name: CI — Internal Test Environment
 #   - v* tags      -> official release via release.yml (Stage K) — never here
 #
 # Every build/test/package/publish step is a single line `scripts/build.py <cmd>`
-# and carries --strict (CI never best-effort). The full YAML yields 0 hits for
-# inlined `cargo build` / `npm run` / `gradle` / `swift build` — all build logic
-# lives in scripts/build.py (app-ci-workflow-creator + app-release-build-script-creator).
+# and carries --strict (CI never best-effort). No step inlines a toolchain
+# compile-step — every build/test goes through scripts/build.py, so a grep for an
+# inlined tool invocation finds 0 hits (app-ci-workflow-creator +
+# app-release-build-script-creator).
+#
+# ── Backend coverage (this repo runs BOTH tracks) ─────────────────────────────
+# This is the GITHUB-HOSTED MIRROR track (KylinLabAI/KylinASR). The SOURCE OF TRUTH is
+# the Woodpecker track in `.woodpecker/`, because the repo is Gitee-hosted and this fleet
+# has no forge webhook — a pre-release there is started manually with RELEASE_TAG. The two
+# tracks are COMPLEMENTARY, not identical, and the split is deliberate:
+#   * `.github` (this file) — linux-x64, darwin-x64, darwin-arm64, windows-x64,
+#     ios-arm64, python-any.
+#     It cannot build `android-arm64` (needs the agent NDK, absent on a GitHub runner) or
+#     `ohos-arm64` (the DevEco native SDK is Windows-only), and it does not stage the
+#     thin wrappers (one of those, `dart`, needs `flutter`).
+#   * `.woodpecker/ci-*.yaml` — the full matrix INCLUDING android-arm64, ohos-arm64 and
+#     the seven `<token>-any` thin wrappers. That is the complete track.
+# Both publish to the same KylinArtifacts product+version, and each derives release-type
+# and the release note through `build.py publish`, so a version republished by the other
+# track lands in the same slots and repairs the same release body.
 
 on:
   push:
@@ -28,6 +45,13 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  # The tag reaches every step through the ENVIRONMENT, never by interpolating
+  # `${{ github.ref_name }}` into a shell script: that substitution is textual, so a tag
+  # name containing `$( )`, backticks or `;` would be executed by the shell. (`if:`
+  # expressions and `with:` inputs are not shell, so they keep reading github.ref_name.)
+  TAG: ${{ github.ref_name }}
 
 jobs:
   # ------------------------------------------------------------------
@@ -53,10 +77,10 @@ jobs:
           # Build native only; test --lang python auto-builds the native lib it
           # ctypes-loads (ScriptContract §2.2), so no wheel is needed here.
           python3 scripts/build.py build --lang rust \
-            --platform "${{ matrix.platform }}" --version "${{ github.ref_name }}" \
+            --platform "${{ matrix.platform }}" --version "$TAG" \
             --allow-cross --strict
           python3 scripts/build.py test --lang rust,python \
-            --platform "${{ matrix.platform }}" --version "${{ github.ref_name }}" \
+            --platform "${{ matrix.platform }}" --version "$TAG" \
             --strict
     strategy:
       fail-fast: false
@@ -83,7 +107,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build + test Swift backend (script-owned)
-        run: python3 scripts/build.py test --lang swift --version "${{ github.ref_name }}" --strict
+        run: python3 scripts/build.py test --lang swift --version "$TAG" --strict
 
   # ------------------------------------------------------------------
   # GC-P2 real-speech accuracy gate — tag-only. Fetches the ggml-base model
@@ -106,7 +130,7 @@ jobs:
           KYLINASR_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
         # `--allow-cross` belongs on `build`/`package` only; `test` runs on the host
         # target, so the flag is neither needed nor contract-compliant here.
-        run: python3 scripts/build.py test --lang rust --version "${{ github.ref_name }}" --strict
+        run: python3 scripts/build.py test --lang rust --version "$TAG" --strict
       - name: Upload baseline JSON
         if: always()
         uses: actions/upload-artifact@v4
@@ -141,7 +165,7 @@ jobs:
       - name: Fetch whisper.cpp base model
         run: bash scripts/fetch_model.sh base
       - name: Build + stage native lib (script-owned)
-        run: python3 scripts/build.py build --lang rust --platform linux-x64 --version "${{ github.ref_name }}" --allow-cross --strict
+        run: python3 scripts/build.py build --lang rust --platform linux-x64 --version "$TAG" --allow-cross --strict
       - name: Cross-language conformance (script-owned)
         env:
           KYLINASR_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
@@ -164,7 +188,7 @@ jobs:
       - name: Core whisper smoke (script-owned)
         env:
           KYLINASR_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
-        run: python3 scripts/build.py test --lang rust --version "${{ github.ref_name || 'v0.0.0' }}" --strict
+        run: python3 scripts/build.py test --lang rust --version "${TAG:-v0.0.0}" --strict
 
   # ------------------------------------------------------------------
   # Test packages — only when a pre-release (vX.Y.Z-rcN) tag is pushed.
@@ -192,10 +216,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/build.py build --lang rust \
-            --platform "${{ matrix.artifact_suffix }}" --version "${{ github.ref_name }}" \
+            --platform "${{ matrix.artifact_suffix }}" --version "$TAG" \
             --allow-cross --strict
           python3 scripts/build.py package --lang rust \
-            --platform "${{ matrix.artifact_suffix }}" --version "${{ github.ref_name }}" \
+            --platform "${{ matrix.artifact_suffix }}" --version "$TAG" \
             --allow-cross --strict
       - name: List staged assets (debug)
         run: ls -la build/dist/ || echo "  (no matching files found)"
@@ -203,9 +227,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kylinasr-${{ github.ref_name }}-${{ matrix.artifact_suffix }}
-          # Only the native zip per platform — the python wheel is built once in
-          # build-python-wheel, so build/dist/*.zip keeps filenames unique.
-          path: build/dist/*.zip
+          # Upload the WHOLE delivery staging root, never an extension- or
+          # product-prefixed filter (Rule 15): a `<product>-<version>-*` or `*.ext`
+          # filter silently drops every sibling a `package` run staged under another
+          # name while the job stays green. This row builds `--lang rust` only, so
+          # build/dist holds exactly the one native zip — and if a wrapper bundle is
+          # ever staged in this job it is carried, not dropped.
+          path: build/dist/*
           retention-days: 1
           if-no-files-found: error
     strategy:
@@ -248,11 +276,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "build/${{ matrix.artifact_suffix }}/release/stage"
-          unzip -o dl/kylinasr-${{ github.ref_name }}-${{ matrix.artifact_suffix }}.zip \
+          unzip -o dl/kylinasr-$TAG-${{ matrix.artifact_suffix }}.zip \
             -d "build/${{ matrix.artifact_suffix }}/release/stage"
       - name: Python E2E (script-owned)
-        run: python3 scripts/build.py test --lang python \
-          --platform "${{ matrix.artifact_suffix }}" --version "${{ github.ref_name }}" --strict
+        # One physical line, and `shell: bash` explicitly: a plain multi-line scalar folds
+        # the newline into a space, so the `\` continuation reached the shell as an escaped
+        # space (and on the windows-latest row the default shell is PowerShell, where `\`
+        # is not a continuation and `$TAG` is not an env reference at all).
+        shell: bash
+        run: python3 scripts/build.py test --lang python --platform "${{ matrix.artifact_suffix }}" --version "$TAG" --strict
     strategy:
       fail-fast: false
       matrix:
@@ -283,9 +315,13 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/build.py build --lang rust --platform ios-arm64 \
-            --version "${{ github.ref_name }}" --allow-cross --strict
+            --version "$TAG" --allow-cross --strict
           python3 scripts/build.py package --lang rust --platform ios-arm64 \
-            --version "${{ github.ref_name }}" --allow-cross --strict
+            --version "$TAG" --allow-cross --strict
+      # Mirrors the release track's `build-apple`: the same job shape on both tracks, so
+      # a missing asset is diagnosed the same way on either one.
+      - name: List staged assets (debug)
+        run: ls -la build/dist/ || echo "  (no matching files found)"
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -309,16 +345,20 @@ jobs:
       - name: Build + package wheel (script-owned)
         run: |
           set -euo pipefail
+          # `--platform any`: a language binding is platform-independent by definition
+          # (PackageConfig §2.2 / §4) — building it under linux-x64 only parks the wheel
+          # in build/linux-x64/ and reads as if the wheel were tied to that host.
           python3 scripts/build.py build --lang python \
-            --platform linux-x64 --version "${{ github.ref_name }}" --strict
+            --platform any --version "$TAG" --strict
           python3 scripts/build.py package --lang python \
-            --platform linux-x64 --version "${{ github.ref_name }}" --strict
+            --platform any --version "$TAG" --strict
       - name: List staged assets (debug)
         run: ls -la build/dist/ || echo "  (no matching files found)"
       - uses: actions/upload-artifact@v4
         with:
           name: kylinasr-${{ github.ref_name }}-python
-          path: build/dist/*.whl
+          # Whole staging root (Rule 15), not a `*.whl` filter.
+          path: build/dist/*
           retention-days: 1
           if-no-files-found: error
 
@@ -335,23 +375,68 @@ jobs:
     runs-on: ubuntu-latest
     env:
       KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
+      # The store is PRIVATE, so BOTH tokens are load-bearing here and neither is
+      # optional: GH_CI_PUBLIC_TOKEN creates the release + uploads the assets on the
+      # GitHub mirror (KylinLabAI/KylinArtifacts), and GITEE_RELEASE_TOKEN authenticates
+      # the Gitee primary that carries manifest.json / checksums.txt. Without them the
+      # tooling clone dies with "could not read Username for 'https://gitee.com'" and the
+      # publish never happens — which is exactly how a green pipeline shipped nothing.
+      # Neither PAT is declared here: a job-level env var is visible to EVERY step in the
+      # job, third-party actions included (checkout, the toolchain action, artifact
+      # up/download). Each is set on the single step that needs it instead.
+      GITEE_RELEASE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
+      # kyart reads the GitHub credential from the environment (publish.py reads
+      # GITHUB_TOKEN; never from argv). It is set on the ONE step that needs it, not at
+      # job level: a job-level env var would also hand that PAT to actions/checkout, to
+      # the toolchain action and to every other step in this job. GITEE_TOKEN is NOT read
+      # on the publish path — the load-bearing Gitee credential is the GIT_CONFIG_*
+      # insteadOf rewrite below, so do not delete that block thinking this var covers it.
+      GITEE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
+      # Gitee git access through git's ENV-CONFIG, declared at JOB level so it is
+      # inherited by EVERY step. This MUST NOT be a plain `export` inside the clone
+      # step: each `run:` is a separate process, so an export there is gone by the time
+      # `build.py publish` runs — and publish DOES need it, because it pushes the
+      # `<product>-v<version>` tag and `manifest.json` / `checksums.txt` to the private
+      # Gitee primary with PLAIN GIT (publish.py takes no token of its own: "push auth
+      # comes from the system git credential config"). Without it the publish dies at
+      # `ensure_owned_tag` with "the primary has no branch 'master'". Child git
+      # processes inherit it, and nothing is written to disk.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: 'url.https://oauth2:${{ secrets.GITEE_RELEASE_TOKEN }}@gitee.com/.insteadOf'
+      GIT_CONFIG_VALUE_0: 'https://gitee.com/'
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The release note comes from the ANNOTATED tag message, so the tag object
+          # itself must be present — a shallow single-branch clone of a tag ref omits it.
+          fetch-depth: 0
       - name: Download all staged packages into build/dist
         # build.py publish reads build/dist/, so merge the matrix artifacts there
         # (each platform ships a unique-named zip; the wheel comes from build-python-wheel).
+        # The pattern keeps unrelated run artifacts — notably the `accuracy-baseline`
+        # report — out of the delivery staging root.
         uses: actions/download-artifact@v4
         with:
+          pattern: kylinasr-*
           merge-multiple: true
           path: build/dist
       - name: Provision KylinArtifacts tooling
         shell: bash
         run: |
           set -euo pipefail
+          # Auth comes from the job-level GIT_CONFIG_* env-config (see the env: block
+          # above) — the token is never on a command line and nothing is written to disk.
           git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" \
             https://gitee.com/KylinLab/KylinArtifacts.git "$RUNNER_TEMP/kylinartifacts"
           echo "KYLINARTIFACTS_DIR=$RUNNER_TEMP/kylinartifacts" >> "$GITHUB_ENV"
       - name: Publish to KylinArtifacts (script-owned)
-        run: python3 scripts/build.py publish --version "${{ github.ref_name }}" --strict
+        # Thin caller. The script owns BOTH the release-type (derived mechanically from
+        # the -rcN suffix — the caller never passes --release-type, Engine §4.4) and the
+        # release note (`--notes` from the annotated tag message, attached to every
+        # asset so the store release body carries the changelog instead of
+        # "<product> <version> for <first platform>").
+        env:
+          GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
+        run: python3 scripts/build.py publish --version "$TAG" --strict
       - name: Notify
-        run: echo "Internal test packages published to KylinArtifacts for ${{ github.ref_name }}"
+        run: echo "Internal test packages published to KylinArtifacts for $TAG"

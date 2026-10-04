@@ -5,8 +5,8 @@
 #
 # ONE `.woodpecker/<name>.yaml` file is exactly ONE workflow (named after the file), so the
 # pre-release pipeline is THREE files:
-#   ci-macos.yaml    darwin/amd64   darwin-x64 / darwin-arm64 / ios-arm64 core + the python-any wheel
-#   ci-windows.yaml  windows/amd64  windows-x64 core + linux-x64 core (built in WSL2)
+#   ci-macos.yaml    darwin/amd64   darwin-x64 / darwin-arm64 / ios-arm64 / android-arm64 core + python-any + the thin wrappers
+#   ci-windows.yaml  windows/amd64  windows-x64 / ohos-arm64 core + linux-x64 core (built in WSL2)
 #   ci-hub.yaml      linux/amd64    gathers the bridge + publishes  <- this file
 # Order is enforced by the WORKFLOW-level `depends_on:` below, whose entries are the other
 # FILES' names (never step names).
@@ -65,7 +65,11 @@ steps:
       GITEE_RELEASE_TOKEN:
         from_secret: GITEE_RELEASE_TOKEN
     commands:
-      - export TAG="${RELEASE_TAG:-${CI_COMMIT_TAG}}"
+      # `$${...}`, not `${...}`: Woodpecker substitutes the single-dollar form at PARSE
+      # time, which splices the tag text into this shell source (a tag name may contain
+      # `$( )`, backticks or `;`). The doubled form survives to runtime, where the shell
+      # reads it from the environment.
+      - export TAG="$${RELEASE_TAG:-$${CI_COMMIT_TAG}}"
       # Protect everything below (Rule 19: a step's commands are ONE shell script).
       - set -e
       # Pre-release guard: the ci-* track is for -rc PRE-RELEASES only; an official
@@ -136,6 +140,27 @@ steps:
       - mkdir -p build/dist
       - cp -r "$BRIDGE/macos/dist/." build/dist/
       - cp -r "$BRIDGE/windows/dist/." build/dist/
+      # The merge is the LAST place with no collision tripwire: `cp -r` overwrites
+      # silently, and cmd_package's `asset-name collision:` guard is per-invocation, so
+      # it never sees these two trees combined. If both builders ever stage the same
+      # asset name, one package is lost while `publish` reports success — exactly the
+      # "green but published nothing" class. Fail BEFORE the upload.
+      # `comm -12` over two SORTED listings gives the intersection; a per-directory
+      # duplicate check is meaningless (a directory cannot hold two identical names).
+      - |
+        # `ls -1A`, not `ls -1`: the merge above is `cp -r <src>/.`, which copies dotfiles
+        # too, and the Samba bridge really does carry AppleDouble `._<asset>` sidecars —
+        # a collision on a HIDDEN name would therefore be invisible to a plain `ls -1`.
+        clashed="$(LC_ALL=C comm -12 \
+                    <(ls -1A "$BRIDGE/macos/dist" | LC_ALL=C sort) \
+                    <(ls -1A "$BRIDGE/windows/dist" | LC_ALL=C sort))"
+        if [ -n "$clashed" ]; then
+          echo "ERROR: macos and windows both delivered the same asset name(s):"
+          echo "$clashed" | sed 's/^/    /'
+          echo "       one package would be silently lost in the merged build/dist"
+          exit 1
+        fi
+        echo "no asset-name collisions across the merged staging trees"
       - ls -l build/dist/
       # KylinArtifacts tooling (kyart.py) — cloned OUTSIDE the worktree. The script
       # resolves the CLI from $KYLINARTIFACTS_DIR/scripts/kyart.py and HARD-FAILS when it
@@ -149,4 +174,29 @@ steps:
       # caller NEVER passes --release-type (Engine §4.4 / PackageConfig §8). The store
       # tooling creates the mirror release itself, anchored on the tag ref its
       # ensure_owned_tag() has already waited for — do NOT pre-create it here.
+      #
+      # The script also attaches the release note (`--notes`, from the ANNOTATED tag
+      # message of $TAG) to every asset command, so the store release body carries the
+      # changelog instead of "<product> <version> for <first platform>". That is why THIS
+      # WORKSPACE must carry the annotated tag: the note is read here with
+      # `git tag -l --format='%(contents)'`, and neither the KylinArtifacts clone above
+      # nor a manual (`RELEASE_TAG`) pipeline brings tag objects with it — this fleet has
+      # no forge webhook, so a tag event is not what populates them. Fetch explicitly and
+      # report loudly when the tag is still not an annotated object; the script then
+      # warns and still publishes (the description must never block the artifacts), and
+      # the remedy is `build.py publish --notes-file <path>`.
+      - |
+        if ! git fetch --tags --force origin 'refs/tags/*:refs/tags/*'; then
+          echo "WARNING: could not fetch tags into this workspace — the store release body"
+          echo "         may carry no changelog; pass --notes-file to publish if $TAG is"
+          echo "         not reachable here."
+        fi
+      - |
+        kind="$(git cat-file -t "$TAG" 2>/dev/null || true)"
+        if [ "$kind" != "tag" ]; then
+          echo "WARNING: $TAG is not an annotated tag object in this workspace"
+          echo "         (got '${kind:-missing}') — the store release body will read"
+          echo "         \"<product> <version> for <first platform>\" with no changelog."
+          echo "         Annotate the tag or override with --notes-file <path>."
+        fi
       - python3 "$SCRIPT" publish --version "$TAG" --strict

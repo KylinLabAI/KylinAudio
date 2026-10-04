@@ -54,8 +54,10 @@ KylinASR/
 ```bash
 # Build the core (produces libkylin_asr + header) and stage a platform package.
 # scripts/build.py is the single build entry point (local + CI share it).
-# `--lang` is always EXPLICIT: the default `all` is fatal under `--strict` on every
-# host (the skeleton wrappers have no toolchain wired yet).
+# `--lang` is EXPLICIT in the examples below. The default is `all`, which is fatal under
+# `--strict` on a host missing one of the still-probed toolchains (`cpp` → cc,
+# `dart` → flutter, `swift` → xcrun); the pure source-copy wrappers are exempt from the
+# `build`-phase probe and are not what makes it fatal.
 PLATFORM=darwin-arm64          # host slug: darwin-arm64 | darwin-x64 | linux-x64 | windows-x64
 VERSION=v0.1.0
 python3 scripts/build.py build   --lang rust,python --platform "$PLATFORM" --version "$VERSION" --strict
