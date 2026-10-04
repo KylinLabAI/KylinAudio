@@ -34,7 +34,13 @@ DIST_ROOT = BUILD_ROOT / "dist"
 # rust core plus nine language wrappers: python, swift, cpp, dart, go, node,
 # js-lite, kotlin, arkts). rust is the core provider (it builds the native lib the
 # other wrappers ctypes-load); it is listed first in LANGS for build ordering.
-LANGS = ("rust", "python", "swift", "cpp", "dart", "go", "node", "js-lite", "kotlin", "arkts")
+# `swift` is deliberately NOT declared: wrappers/swift does not exist (not even an
+# empty dir), so the language can produce no asset. This repo's own convention is
+# explicit about that (wrappers/jslite/README.md in the sibling SDK): "a binding that
+# can produce no asset must never be reported as green", and it must not be listed in
+# LANGS. Authoring the Swift wrapper is tracked as its own task; the moment one exists,
+# add "swift" back here and to the CI --lang lists.
+LANGS = ("rust", "python", "cpp", "dart", "go", "node", "js-lite", "kotlin", "arkts")
 
 # Skeleton wrappers: registered so `--lang all` is complete, but they have no
 # in-repo build/test tooling wired yet (Phase 4 conformance). run_step no-ops them.
@@ -58,7 +64,7 @@ PUBLISH_LANGS = ("rust", "python", "cpp", "dart", "go", "node", "js-lite",
 # The Rust core is the provider: the Python wrapper's tests and E2E load the
 # native library that `rust` produced, so rust MUST be built first (ScriptContract
 # §3.1 — never rely on LANGS declaration order for a real dependency).
-BUILD_ORDER = ["rust", "python", "swift", "cpp", "dart", "go", "node", "js-lite", "kotlin", "arkts"]
+BUILD_ORDER = ["rust", "python", "cpp", "dart", "go", "node", "js-lite", "kotlin", "arkts"]
 
 # OutputFolder §3.1: full set of platform slugs
 PLATFORM_SLUGS = (
@@ -210,7 +216,6 @@ LANG_TOOL_PROBES = {
     "go": ("go",),
     # Apple: the Swift system backend is compiled with xcrun swiftc, so the probe
     # must look for the compiler (not just the `swift` REPL driver).
-    "swift": ("swiftc", "swift", "xcrun"),
     # The Dart wrapper is a Flutter package (pubspec depends on the flutter SDK) and
     # its build/test steps invoke `flutter`, so the probe must require the flutter
     # driver — not the bare `dart` SDK, which cannot run `flutter pub get`/`test`.
@@ -832,7 +837,6 @@ BINDING_TOKENS = {
     "arkts": "arkts",
     "cpp": "cplusplus",
     "dart": "dart",
-    "swift": "swift",
 }
 # `--lang` -> wrapper directory (where the token differs, e.g. node ships from ts/)
 BINDING_DIRS = {
@@ -843,7 +847,6 @@ BINDING_DIRS = {
     "arkts": "arkts",
     "cpp": "cpp",
     "dart": "dart",
-    "swift": "swift",
 }
 # Header the bindings compile against — shipped alongside so the unpacked package
 # is usable. Kept repo-relative depth (`include/`) matching how the bindings
