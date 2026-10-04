@@ -296,8 +296,16 @@ def toolchain_present(lang):
     return any(shutil.which(tool) for tool in probes)
 
 
-def select_langs(lang_arg, strict):
-    """ScriptContract §3.4: by default best-effort prints skip [lang]; --strict escalates to fatal."""
+def select_langs(lang_arg, strict, phase="build"):
+    """ScriptContract §3.4: by default best-effort prints skip [lang]; --strict escalates to fatal.
+
+    `phase` matters for the THIN wrappers: packaging one is a pure source copy, so
+    it needs no compiler and must not be gated by a toolchain probe. Probing them
+    on `build` is what silently dropped `arkts` (probe `hvigorw`/`ohpm`, neither
+    installed on a macOS agent) even though its wrapper source is complete and
+    packageable — so a declared language produced no asset. The probe still
+    applies to `test`, where that language's toolchain genuinely is required.
+    """
     if lang_arg in (None, "", "all"):
         wanted = list(LANGS)
     else:
@@ -305,7 +313,10 @@ def select_langs(lang_arg, strict):
     for lang in wanted:
         if lang not in LANGS:
             fail("unknown --lang '%s' (full value set: ScriptContract §3.1)" % lang)
-    missing = [lang for lang in wanted if not toolchain_present(lang)]
+    thin_packaging = phase == "build"
+    missing = [lang for lang in wanted
+               if not toolchain_present(lang)
+               and not (thin_packaging and lang in BINDING_TOKENS)]
     for lang in missing:
         if strict:
             fail("missing toolchain for --lang %s (fatal under --strict; see ScriptContract §3.4)" % lang)
@@ -1160,7 +1171,7 @@ def cmd_build(args):
                            if f.strip())
     if "cuda" in CARGO_FEATURES and host_key() == "darwin":
         fail("--features cuda is Linux/Windows only: there is no CUDA backend on macOS")
-    langs = ordered_langs(select_langs(args.lang, args.strict))
+    langs = ordered_langs(select_langs(args.lang, args.strict, "build"))
     platform_slug = resolve_platform(args.platform, args.allow_cross)
     # ScriptContract §2.4 / §3.3: the version is resolved ONCE per invocation and
     # handed to run_step(), so a version-stamped artifact is named identically by
@@ -1206,7 +1217,7 @@ def run_conformance():
 
 def cmd_test(args):
     """ScriptContract §2.2: per-language smoke + cross-language conformance (mandatory CI gate)."""
-    langs = ordered_langs(select_langs(args.lang, args.strict))
+    langs = ordered_langs(select_langs(args.lang, args.strict, "test"))
     platform_slug = resolve_platform(args.platform, args.allow_cross)
     root = ensure_layout(platform_slug, args.config)
     version = resolve_version(args.version)
