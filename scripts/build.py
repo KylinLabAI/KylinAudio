@@ -19,6 +19,7 @@ import os
 import platform as platform_mod
 import re
 import shutil
+import tarfile
 import subprocess
 import sys
 from pathlib import Path
@@ -47,7 +48,8 @@ SKELETON_LANGS = ("go", "node", "js-lite", "kotlin", "arkts")
 # `all` default is FATAL under `--strict` on every host because a skeleton wrapper's
 # toolchain (`hvigorw` / `ohpm`) is registered but never installed — which would make
 # the documented local `build.py publish` impossible (ScriptContract §2.5).
-PUBLISH_LANGS = ("rust", "python")
+PUBLISH_LANGS = ("rust", "python", "cpp", "dart", "go", "node", "js-lite",
+                "kotlin", "arkts")
 
 # ScriptContract §3.1: multi-language build order. When one language's output feeds
 # another (a Rust core consumed by a Node binding, a C++ core wrapped for ArkTS, ...),
@@ -800,6 +802,83 @@ def rust_test(root, platform_slug, config, version):
             cwd=REPO_ROOT, env=model_env)
 
 
+
+# ── Thin-wrapper packaging ────────────────────────────────────────────────────
+# PackageConfig §2.2: a language binding is platform-INDEPENDENT (it loads the
+# core at runtime), so it ships as ONE `<language>-any` bundle. Before this, only
+# `python` produced an asset: `go` / `node` / `js-lite` / `kotlin` / `arkts` were
+# SKELETON_LANGS whose `build` no-oped, and `cpp` / `dart` / `swift` were
+# check-only. The declared 10-language matrix therefore published 1 of 10.
+#
+# Token naming follows the store slot grammar `any` or `[a-z0-9]+(-[a-z0-9]+)*`:
+# `cpp` -> `cplusplus` (never `c++`, which has no legal slot and collapses onto
+# bare `any`), `node` -> `ts`, `js-lite` -> `wasm`.
+BINDING_TOKENS = {
+    "go": "go",
+    "node": "ts",
+    "js-lite": "wasm",
+    "kotlin": "kotlin",
+    "arkts": "arkts",
+    "cpp": "cplusplus",
+    "dart": "dart",
+    "swift": "swift",
+}
+# `--lang` -> wrapper directory (where the token differs, e.g. node ships from ts/)
+BINDING_DIRS = {
+    "go": "go",
+    "node": "ts",
+    "js-lite": "js-lite",
+    "kotlin": "kotlin",
+    "arkts": "arkts",
+    "cpp": "cpp",
+    "dart": "dart",
+    "swift": "swift",
+}
+# Header the bindings compile against — shipped alongside so the unpacked package
+# is usable. Kept repo-relative depth (`include/`) matching how the bindings
+# reference it.
+C_ABI_HEADERS = ("wrappers/c/include/kylin_asr.h", "core/include/kylin_asr.h",
+                 "wrappers/c/kylin_asr.h", "include/kylin_asr.h")
+
+
+def binding_build(lang, root, version):
+    """Stage `<product>-<version>-<token>-any.tar.gz` for a thin wrapper.
+
+    The bundle carries ONLY the wrapper's glue sources plus the stable C ABI
+    header it binds — never a core library (the core is the separate
+    per-platform slice), so the package stays thin and platform-independent.
+    """
+    token = BINDING_TOKENS[lang]
+    wrapper = REPO_ROOT / "wrappers" / BINDING_DIRS[lang]
+    if not wrapper.is_dir():
+        fail("--lang %s has no wrapper directory at %s — a declared language must "
+             "be able to produce its asset (nothing is silently skipped)" % (lang, wrapper))
+    base = artifact_root(root)
+    pkg_dir = base / "pkg"
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    stage = base / "stage" / token
+    if stage.exists():
+        rmtree(stage)
+    (stage / "include").mkdir(parents=True, exist_ok=True)
+    shutil.copytree(str(wrapper), str(stage / "wrappers" / BINDING_DIRS[lang]),
+                    dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("node_modules", ".dart_tool", "target",
+                                                  "build", "__pycache__", ".build"))
+    for rel in C_ABI_HEADERS:
+        header = REPO_ROOT / rel
+        if header.is_file():
+            shutil.copy2(str(header), str(stage / "include" / header.name))
+            break
+    name = asset_name(version, "any", ".tar.gz", language=token)
+    target = pkg_dir / name
+    if target.exists():
+        target.unlink()
+    with tarfile.open(target, "w:gz") as tar:
+        tar.add(str(stage), arcname=".")
+    log("  -> %s" % target.relative_to(BUILD_ROOT))
+    return target
+
+
 def python_build(root, platform_slug, config, version):
     """Thin Python binding: a pure-python wheel (no native payload) → pkg/.
 
@@ -1023,16 +1102,23 @@ def run_step(lang, phase, root, platform_slug, config, version=""):
     elif lang == "cpp":
         (cpp_build if phase == "build" else cpp_test)(
             root, platform_slug, config, version)
+        # The C ABI example / Flutter analyze above are CHECKS only — they staged
+        # nothing, so `cpp` and `dart` never appeared in build/dist even though both
+        # are declared languages with real wrapper directories. Stage the thin
+        # `<token>-any` bundle too (token `cplusplus` for cpp — `c++` has no legal
+        # store slot).
+        if phase == "build":
+            binding_build(lang, root, version)
     elif lang == "dart":
         (dart_build if phase == "build" else dart_test)(
             root, platform_slug, config, version)
-    elif lang in SKELETON_LANGS:
-        # Phase 4 (kylin-sdk-architecture conformance): these wrapper languages are
-        # scaffolded but have no in-repo build/test tooling wired yet. They are in
-        # LANGS so `--lang all` is complete; when their toolchain is present they
-        # no-op (skip) instead of failing the build (ScriptContract §3.4: toolchain
-        # readiness is best-effort for skeletons — flip to a real handler as they land).
-        log("  skip [%s] (skeleton wrapper — no build tooling wired yet)" % lang)
+        if phase == "build":
+            binding_build(lang, root, version)
+    elif lang in BINDING_TOKENS:
+        # Thin wrapper: stage its `<token>-any` bundle. Previously these were
+        # SKELETON_LANGS that no-oped, so 9 of the 10 declared languages produced
+        # no asset at all.
+        binding_build(lang, root, version)
         return
     else:
         fail("run_step(): no toolchain wiring for --lang '%s' (ScriptContract §3.1)" % lang)
