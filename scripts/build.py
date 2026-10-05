@@ -609,6 +609,35 @@ def artifact_root(root):
     return root.parent if root.name == "test" else root
 
 
+def _sysroot_flag(sysroot):
+    """`--sysroot=<path>`, quoted when the path contains a space.
+
+    A cross SDK can live under a path with spaces in it — the DevEco native SDK
+    ships as `C:\\Program Files\\Huawei\\DevEco Studio\\...`, and the Android NDK
+    can be installed the same way. Interpolated bare, the compiler does NOT keep
+    the path together: it splits on the space and treats the fragments as
+    separate inputs, which surfaces as
+
+        warning: FilesHuaweiDevEco: 'linker' input unused
+        fatal error: 'stdbool.h' file not found
+
+    i.e. the sysroot silently stops applying even though the compiler is the
+    right one. Verified on the Windows agent: the same translation unit compiles
+    clean with the quoted flag and fails without it.
+
+    POSIX shells and clang both accept the double-quoted form, so quote
+    unconditionally rather than branching on platform — one rule, no host
+    special-casing. Embedded double quotes are rejected instead of escaped: a
+    path containing one cannot be passed through a shell flag reliably, and
+    failing loudly beats a silently dropped sysroot.
+    """
+    text = str(sysroot)
+    if '"' in text:
+        fail("cross-compiler sysroot path contains a double quote and cannot be "
+             "passed as a compiler flag safely: %r" % text)
+    return '--sysroot="%s"' % text if (" " in text or "\t" in text) else "--sysroot=%s" % text
+
+
 def _wrapper_sysroot(wrapper):
     """The `--sysroot=` a clang wrapper declares for itself, or None.
 
@@ -690,9 +719,15 @@ def _cross_c_toolchain(triple):
         if not sysroot.is_dir():
             fail("NDK sysroot not found at %s" % sysroot)
         target = clang.name.replace("-clang", "")   # e.g. aarch64-linux-android35
-        env["BINDGEN_EXTRA_CLANG_ARGS_" + triple] = "--sysroot=%s --target=%s" % (sysroot, target)
-        env["CFLAGS_" + slug] = "--sysroot=%s" % sysroot
-        env["CXXFLAGS_" + slug] = "--sysroot=%s" % sysroot
+        # Quoted for the same reason as the ohos branch: an NDK installed under a path
+        # with spaces splits at the space and the sysroot silently stops applying. The
+        # fleet's NDK path happens to have no space today, so this is the latent half of
+        # the defect rather than the active one — but it is the same flag and the same
+        # failure, so it is fixed here too rather than waiting for the next install path.
+        sysflag = _sysroot_flag(sysroot)
+        env["BINDGEN_EXTRA_CLANG_ARGS_" + triple] = "%s --target=%s" % (sysflag, target)
+        env["CFLAGS_" + slug] = sysflag
+        env["CXXFLAGS_" + slug] = sysflag
 
         # whisper-rs-sys builds whisper.cpp via CMake; without the NDK toolchain file
         # CMake probes a host compiler and dies at `project()` in ggml/CMakeLists.txt.
@@ -763,16 +798,26 @@ def _cross_c_toolchain(triple):
                  "without one"
                  % (Path(root) / "native",
                     bindir.parent.parent / "sysroot", bindir.parent / "sysroot"))
-        env["BINDGEN_EXTRA_CLANG_ARGS_" + triple] = "--sysroot=%s --target=%s" % (
-            sysroot, triple)
-        env["CFLAGS_" + slug] = "--sysroot=%s" % sysroot
-        env["CXXFLAGS_" + slug] = "--sysroot=%s" % sysroot
+        sysflag = _sysroot_flag(sysroot)
+        env["BINDGEN_EXTRA_CLANG_ARGS_" + triple] = "%s --target=%s" % (sysflag, triple)
+        env["CFLAGS_" + slug] = sysflag
+        env["CXXFLAGS_" + slug] = sysflag
         # Same reason as the android branch: ggml assembles .S files, so CMake probes
         # CMAKE_ASM_COMPILER — and it looks for a BARE `<triple>-clang` name, which this
         # SDK does not put on PATH. Without these it dies at `project()` with
         # "The CMAKE_ASM_COMPILER: <triple>-clang is not a full path and was not found".
         env["ASM"] = str(clang)
         env["CMAKE_ASM_COMPILER"] = str(clang)
+        # C and C++ must be named EXPLICITLY as well. Unlike android — which routes the
+        # whole compiler set through CMAKE_TOOLCHAIN_FILE (android.toolchain.cmake) — the
+        # OHOS SDK ships no toolchain file, so with only the ASM compiler pinned CMake
+        # still probes PATH for C/C++ and finds the HOST MSVC `cl.exe`, then dies at
+        # `project()` with "The C compiler ... cl.exe is not able to compile a simple test
+        # program". That is a host compiler masquerading as a cross build: the arm64 C
+        # objects it would emit are not ohos objects at all. Name all three here so the
+        # C, C++ and ASM legs agree on one toolchain.
+        env["CMAKE_C_COMPILER"] = str(clang)
+        env["CMAKE_CXX_COMPILER"] = str(cxx)
         log("  ohos toolchain: CC=%s sysroot=%s" % (clang.name, sysroot))
 
     return env

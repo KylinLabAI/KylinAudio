@@ -29,6 +29,7 @@ Run: python3 test/test_build_targets.py
 from __future__ import annotations
 
 import importlib.util
+import os
 import shutil
 import tempfile
 import types
@@ -1001,6 +1002,126 @@ class ThinPackagingProbeTest(unittest.TestCase):
     def test_an_unknown_lang_is_rejected(self):
         with self.assertRaises(SystemExit):
             build.select_langs("notalanguage", strict=False, phase="build")
+
+
+class CrossToolchainFlagTest(unittest.TestCase):
+    """Every cross-compiler flag we emit must survive a path with spaces.
+
+    A cross SDK can be installed under a path containing spaces (the DevEco native
+    SDK is `C:\\Program Files\\Huawei\\DevEco Studio\\...`). Interpolated bare, the
+    compiler splits the path and the sysroot silently stops applying — the build
+    then fails much later with `fatal error: 'stdbool.h' file not found`, or with
+    clang warnings about `...: 'linker' input unused`, which reads like a missing
+    toolchain rather than a malformed flag.
+
+    This is a pure-function guard, so it needs no SDK on the host: it pins the flag
+    FORMAT. It is the cheap regression net for the two real failures it was written
+    for (ohos-arm64 on the Windows agent), and it covers the android branch too,
+    whose NDK path has no space today and would otherwise regress silently the day
+    someone installs it under `C:\\Program Files`.
+    """
+
+    def test_a_space_free_path_is_not_quoted(self):
+        # No gratuitous quoting: the bare form is what every existing, working
+        # toolchain expects, and changing it would churn every build for nothing.
+        self.assertEqual(build._sysroot_flag("/opt/ndk/toolchains/sysroot"),
+                         "--sysroot=/opt/ndk/toolchains/sysroot")
+
+    def test_a_path_with_a_space_is_quoted(self):
+        got = build._sysroot_flag(r"C:\Program Files\Huawei\DevEco Studio\native\sysroot")
+        self.assertEqual(got,
+                         '--sysroot="C:\\Program Files\\Huawei\\DevEco Studio\\native\\sysroot"')
+        # The whole point: the flag must parse as ONE argument, so the quoted run
+        # has to start and end at the extremities of the string.
+        self.assertTrue(got.startswith('--sysroot="'))
+        self.assertTrue(got.endswith('"'))
+        self.assertEqual(got.count('"'), 2)
+
+    def test_a_tab_is_treated_as_a_separator_too(self):
+        self.assertIn('"', build._sysroot_flag("/opt/a b\tc/sysroot"))
+
+    def test_a_path_with_a_double_quote_fails_loudly(self):
+        # Cannot be passed through a shell flag safely, and a silently dropped
+        # sysroot is exactly the failure this whole guard exists to prevent.
+        with self.assertRaises(SystemExit):
+            build._sysroot_flag('/opt/we"ird/sysroot')
+
+    def test_no_emitted_sysroot_flag_is_unquoted_when_the_path_has_a_space(self):
+        # End-to-end over BOTH cross branches, so a future edit that re-introduces a
+        # bare `--sysroot=%s` in either one is caught here rather than on the agent.
+        # The tree is built under a real temp dir whose NAME contains a space (that is
+        # the condition under test) rather than a literal Windows path string, which
+        # on a POSIX host would just create a bizarrely-named directory in the repo.
+        spacey = "Program Files"
+        for triple, env_var in (("aarch64-unknown-linux-ohos", "OHOS_SDK_ROOT"),
+                                ("aarch64-linux-android", "ANDROID_NDK_HOME")):
+            with self.subTest(triple=triple):
+                base = Path(tempfile.mkdtemp()) / spacey
+                self.addCleanup(shutil.rmtree, base.parent, ignore_errors=True)
+                if triple == "aarch64-unknown-linux-ohos":
+                    root = base / "sdk"
+                    bindir = root / "native" / "llvm" / "bin"
+                    bindir.mkdir(parents=True)
+                    (root / "native" / "sysroot").mkdir(parents=True)
+                    for name in ("aarch64-unknown-linux-ohos-clang",
+                                 "aarch64-unknown-linux-ohos-clang++",
+                                 "llvm-ar"):
+                        (bindir / name).write_text("")
+                else:
+                    root = base / "ndk"
+                    prebuilt = root / "toolchains" / "llvm" / "prebuilt" / "darwin-x86_64"
+                    bindir = prebuilt / "bin"
+                    bindir.mkdir(parents=True)
+                    # The NDK sysroot is a SIBLING of bin (prebuilt/<host>/sysroot).
+                    (prebuilt / "sysroot").mkdir()
+                    for name in ("aarch64-linux-android35-clang",
+                                 "aarch64-linux-android35-clang++",
+                                 "llvm-ar"):
+                        (bindir / name).write_text("")
+
+                with mock.patch.dict(os.environ, {env_var: str(root)}, clear=False), \
+                        mock.patch.object(build, "host_key", return_value="darwin"):
+                    env = build._cross_c_toolchain(triple)
+                self.assertTrue(env, "expected a toolchain for %s" % triple)
+                for key, value in env.items():
+                    if not value.startswith("--sysroot"):
+                        continue
+                    # A FLAG must be exactly `--sysroot="<path ending in sysroot>"`:
+                    # the quoted form is what keeps the spacey path in one piece.
+                    # Matching the quoted tail (rather than the SDK root) is what makes
+                    # this catch a regression in either branch. Values that carry a bare
+                    # path with no flag (CMAKE_SYSROOT, and any absolute path CMake or
+                    # cc-rs takes as a path) are legitimately UNQUOTED — quoting those
+                    # would embed literal quote characters into a path, so they are out
+                    # of scope here and deliberately not asserted.
+                    self.assertRegex(
+                        value,
+                        r'^--sysroot="[^"]*Program Files[^"]*sysroot"',
+                        "%s did not emit a quoted spacey sysroot: %r" % (key, value))
+
+    def test_the_ohos_branch_names_all_three_cmake_compilers(self):
+        # CMake picks its C/C++ compiler from PATH unless told otherwise, and on the
+        # Windows agent PATH contains MSVC — so a build that pins only the ASM
+        # compiler silently compiles the arm64 C sources with cl.exe and dies at
+        # `project()` claiming cl.exe "is not able to compile a simple test program".
+        base = Path(tempfile.mkdtemp()) / "Program Files"
+        self.addCleanup(shutil.rmtree, base.parent, ignore_errors=True)
+        root = base / "ohos-sdk"
+        bindir = root / "native" / "llvm" / "bin"
+        bindir.mkdir(parents=True)
+        (root / "native" / "sysroot").mkdir(parents=True)
+        (bindir / "aarch64-unknown-linux-ohos-clang").write_text("")
+        (bindir / "aarch64-unknown-linux-ohos-clang++").write_text("")
+        (bindir / "llvm-ar").write_text("")
+        with mock.patch.dict(os.environ, {"OHOS_SDK_ROOT": str(root)}, clear=False), \
+                mock.patch.object(build, "host_key", return_value="darwin"):
+            env = build._cross_c_toolchain("aarch64-unknown-linux-ohos")
+        for var in ("CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER", "CMAKE_ASM_COMPILER"):
+            self.assertIn(var, env, "%s must name the ohos toolchain" % var)
+        self.assertIn("ohos-clang", env["CMAKE_C_COMPILER"])
+        self.assertIn("ohos-clang++", env["CMAKE_CXX_COMPILER"])
+        # And the sysroot it hands CMake must survive the space in the same path.
+        self.assertIn('"%s' % root, env["CFLAGS_aarch64_unknown_linux_ohos"])
 
 
 if __name__ == "__main__":
