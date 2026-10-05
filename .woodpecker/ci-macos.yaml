@@ -106,10 +106,13 @@ steps:
       GITEE_RELEASE_TOKEN:
         from_secret: GITEE_RELEASE_TOKEN
     commands:
-      # `$${...}`, not `${...}`: Woodpecker substitutes the single-dollar form at PARSE
-      # time, which splices the tag text into this shell source (a tag name may contain
-      # `$( )`, backticks or `;`). The doubled form survives to runtime, where the shell
-      # reads it from the environment.
+      # ALWAYS write the doubled-dollar form (`$${NAME}`), never a bare dollar-brace:
+      # Woodpecker substitutes the single-dollar form at PARSE time, which splices the tag
+      # text into this shell source (a tag name may contain `$( )`, backticks or `;`).
+      # The doubled form survives to runtime, where the shell reads it from the environment.
+      # A bare dollar-brace ANYWHERE in this file — a comment included, since the
+      # substitution pass runs over the whole text before YAML parsing — is a PARSE error
+      # that yields 0 workflows ("unable to parse variable name").
       - export TAG="$${RELEASE_TAG:-$${CI_COMMIT_TAG}}"
       # Protect everything below (Rule 19: a step's commands are ONE shell script) —
       # placed FIRST, before any other command, aligned with the other builder files.

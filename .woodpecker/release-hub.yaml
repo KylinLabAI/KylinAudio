@@ -61,10 +61,13 @@ steps:
       GITEE_RELEASE_TOKEN:
         from_secret: GITEE_RELEASE_TOKEN
     commands:
-      # `$${...}`, not `${...}`: Woodpecker substitutes the single-dollar form at PARSE
-      # time, which splices the tag text into this shell source (a tag name may contain
-      # `$( )`, backticks or `;`). The doubled form survives to runtime, where the shell
-      # reads it from the environment.
+      # ALWAYS write the doubled-dollar form (`$${NAME}`), never a bare dollar-brace:
+      # Woodpecker substitutes the single-dollar form at PARSE time, which splices the tag
+      # text into this shell source (a tag name may contain `$( )`, backticks or `;`).
+      # The doubled form survives to runtime, where the shell reads it from the environment.
+      # A bare dollar-brace ANYWHERE in this file — a comment included, since the
+      # substitution pass runs over the whole text before YAML parsing — is a PARSE error
+      # that yields 0 workflows ("unable to parse variable name").
       - export TAG="$${RELEASE_TAG:-$${CI_COMMIT_TAG}}"
       - set -e
       # Official-track guard: an -rc tag belongs to the pre-release track. `$${...}` is
@@ -178,7 +181,7 @@ steps:
         kind="$(git cat-file -t "$TAG" 2>/dev/null || true)"
         if [ "$kind" != "tag" ]; then
           echo "WARNING: $TAG is not an annotated tag object in this workspace"
-          echo "         (got '${kind:-missing}') — the store release body will read"
+          echo "         (got '$${kind:-missing}') — the store release body will read"
           echo "         \"<product> <version> for <first platform>\" with no changelog."
           echo "         Annotate the tag or override with --notes-file <path>."
         fi
