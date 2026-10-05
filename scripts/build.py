@@ -774,6 +774,11 @@ def _cross_c_toolchain(triple):
         # forward-slash form CMake can re-serialize (see _cmake_compiler).
         env["ASM"] = str(clang)
         env["CMAKE_ASM_COMPILER"] = _cmake_compiler(clang)
+        # Same requirement as the ohos branch: a Makefile generator must be available or
+        # CMake falls back to the Visual Studio generator, which forces MSVC and ignores
+        # the CMAKE_*_COMPILER values — the cross build then runs on the host compiler
+        # while still reporting every probe as passed. Pinned so it cannot regress to VS.
+        env["CMAKE_GENERATOR"] = "Ninja"
         env["ANDROID_ABI"] = "arm64-v8a"
         env["ANDROID_PLATFORM"] = "android-24"
         log("  android toolchain: CC=%s sysroot=%s" % (clang.name, sysroot))
@@ -850,6 +855,25 @@ def _cross_c_toolchain(triple):
         # C, C++ and ASM legs agree on one toolchain.
         env["CMAKE_C_COMPILER"] = _cmake_compiler(clang)
         env["CMAKE_CXX_COMPILER"] = _cmake_compiler(cxx)
+        # The sysroot goes through CMAKE_SYSROOT, NOT through the *_FLAGS strings.
+        # CMake stores CMAKE_C_FLAGS as a CMake string and re-splits it when it builds a
+        # compile line, so a spacey path embedded there is torn apart again:
+        #     clang: error: no such file or directory: 'Files/Huawei/DevEco'
+        #     clang: error: no such file or directory: 'Studio/sdk/.../sysroot'
+        # and adding our own quotes does not help, because CMake strips them on the way
+        # through. CMAKE_SYSROOT is a PATH-valued variable: CMake quotes it itself when
+        # it passes --sysroot, which is the only form that survives. Verified on the
+        # Windows agent — the same project fails to configure with the sysroot in
+        # CMAKE_C_FLAGS and configures cleanly (and finds pthread) with it here.
+        env["CMAKE_SYSROOT"] = str(sysroot)
+        # A Makefile generator is REQUIRED for any of the CMAKE_*_COMPILER values above
+        # to be honoured. With no Makefile generator on PATH, CMake falls back to the
+        # Visual Studio generator, which selects MSVC as a matter of design and IGNORES
+        # CMAKE_C_COMPILER outright — the cross build then silently compiles with the
+        # host compiler while every "compiler check" still passes. Ninja is installed on
+        # the fleet's Windows agent for exactly this reason. Pin it rather than letting
+        # CMake pick, so a host with several generators cannot silently regress to VS.
+        env["CMAKE_GENERATOR"] = "Ninja"
         log("  ohos toolchain: CC=%s sysroot=%s" % (clang.name, sysroot))
 
     return env
