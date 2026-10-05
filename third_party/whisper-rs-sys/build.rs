@@ -342,6 +342,21 @@ fn main() {
 
     add_link_search_path(&out.join("build")).unwrap();
 
+    // Local patch: on OHOS the C++ runtime is NOT in the sysroot the wrapper points at,
+    // so the link cannot find libc++ even under the right name. It ships in the SDK's
+    // BiSheng toolchain tree — the very toolchain the ohos clang wrapper invokes — at
+    // <sdk>/default/hms/native/BiSheng/lib/<triple>. Resolved from OHOS_SDK_ROOT when
+    // set, otherwise derived from the sysroot we were already given for bindgen
+    // (…/sdk/default/openharmony/native/sysroot -> …/sdk/default/hms/native/BiSheng/…),
+    // so no extra configuration is needed. A directory that does not exist is simply not
+    // emitted, which leaves the linker's own search to fail loudly as before rather than
+    // erroring here on a host that has a different SDK layout.
+    if target.contains("ohos") {
+        if let Some(dir) = ohos_cxx_runtime_dir(&target) {
+            println!("cargo:rustc-link-search=native={}", dir.display());
+        }
+    }
+
     println!("cargo:rustc-link-search=native={}", destination.display());
     if cfg!(feature = "intel-sycl") {
         println!("cargo:rustc-link-lib=whisper");
@@ -412,9 +427,52 @@ fn get_cpp_link_stdlib(target: &str) -> Option<&'static str> {
         Some("c++")
     } else if target.contains("android") {
         Some("c++_shared")
+    } else if target.contains("ohos") {
+        // Local patch: OHOS is a musl target that ships LLVM's libc++, NOT libstdc++.
+        // Upstream's `else` branch returned "stdc++", so the link died with
+        //   ld.lld: error: unable to find library -lstdc++
+        // on the one fleet agent that can build ohos. Verified on the agent: the SDK
+        // provides libc++.a / libc++_static.a and no libstdc++ anywhere.
+        Some("c++")
     } else {
         Some("stdc++")
     }
+}
+
+// Local patch (KylinASR): locate the OHOS C++ runtime directory.
+//
+// OHOS is built against LLVM libc++, and the archives live in the SDK's BiSheng
+// toolchain tree rather than in the sysroot. Returns the first existing candidate.
+fn ohos_cxx_runtime_dir(target: &str) -> Option<std::path::PathBuf> {
+    let mut bases: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(root) = env::var("OHOS_SDK_ROOT") {
+        bases.push(std::path::PathBuf::from(root).join("sdk").join("default"));
+    }
+    // Fall back to the sysroot already handed to bindgen. THREE pops, not two:
+    // the flag ends `.../default/openharmony/native/sysroot`, and we want `.../default`,
+    // so `sysroot` + `native` + `openharmony` must come off. Popping twice leaves
+    // `.../default/openharmony` and the hms/openharmony join below then misses.
+    if let Ok(args) = env::var("BINDGEN_EXTRA_CLANG_ARGS_aarch64-unknown-linux-ohos") {
+        if let Some(idx) = args.find("--sysroot=") {
+            let raw = args[idx + "--sysroot=".len()..].trim();
+            if let Some(path) = raw.split('"').find(|s| !s.is_empty()) {
+                let mut p = std::path::PathBuf::from(path);
+                for _ in 0..3 {
+                    p.pop();
+                }
+                bases.push(p);
+            }
+        }
+    }
+    for base in bases {
+        for kind in ["hms", "openharmony"] {
+            let dir = base.join(kind).join("native").join("BiSheng").join("lib").join(target);
+            if dir.is_dir() {
+                return Some(dir);
+            }
+        }
+    }
+    None
 }
 
 fn add_link_search_path(dir: &std::path::Path) -> std::io::Result<()> {
