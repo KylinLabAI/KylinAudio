@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import shutil
 import tempfile
 import types
@@ -1122,6 +1123,92 @@ class CrossToolchainFlagTest(unittest.TestCase):
         self.assertIn("ohos-clang++", env["CMAKE_CXX_COMPILER"])
         # And the sysroot it hands CMake must survive the space in the same path.
         self.assertIn('"%s' % root, env["CFLAGS_aarch64_unknown_linux_ohos"])
+
+
+    def test_a_cmake_compiler_path_carries_no_backslash(self):
+        # CMake writes CMAKE_<LANG>_COMPILER into a generated CMake<LANG>Compiler.cmake
+        # as a CMake STRING LITERAL, where a backslash is an escape character — so a
+        # native Windows path fails to parse with "Invalid character escape '\U'".
+        # Forward slashes are accepted everywhere Windows takes a path, so they are
+        # the correct form for these variables specifically.
+        win = r"C:\Users\kylin\dev-tools\ohos-sdk\native\llvm\bin\aarch64-unknown-linux-ohos-clang.cmd"
+        self.assertEqual(build._cmake_compiler(win),
+                         "C:/Users/kylin/dev-tools/ohos-sdk/native/llvm/bin/"
+                         "aarch64-unknown-linux-ohos-clang.cmd")
+        # A POSIX path is already in the right shape and must not be mangled.
+        self.assertEqual(build._cmake_compiler("/opt/ohos/llvm/bin/clang"), "/opt/ohos/llvm/bin/clang")
+        self.assertNotIn("\\", build._cmake_compiler(win))
+
+    def test_no_cmake_compiler_var_is_emitted_with_a_backslash(self):
+        # End-to-end over both cross branches: every CMAKE_*_COMPILER we emit must be
+        # re-serializable by CMake, whichever host the branch runs on. A windows-style
+        # SDK tree is simulated on this POSIX host by handing the branch a path that
+        # *looks* native-Windows (backslashes), which is exactly the shape that used
+        # to reach CMake unnormalised.
+        for triple, env_var, sub in (
+                ("aarch64-unknown-linux-ohos", "OHOS_SDK_ROOT", "native/llvm/bin"),
+                ("aarch64-linux-android", "ANDROID_NDK_HOME",
+                 "toolchains/llvm/prebuilt/windows-x86_64/bin")):
+            with self.subTest(triple=triple):
+                base = Path(tempfile.mkdtemp()) / "sdk root"
+                self.addCleanup(shutil.rmtree, base.parent, ignore_errors=True)
+                bindir = base / sub
+                bindir.mkdir(parents=True)
+                (bindir.parent / "sysroot").mkdir()
+                names = (("aarch64-unknown-linux-ohos-clang.cmd",
+                          "aarch64-unknown-linux-ohos-clang++.cmd", "llvm-ar.exe")
+                         if "ohos" in triple else
+                         ("aarch64-linux-android35-clang",
+                          "aarch64-linux-android35-clang++", "llvm-ar"))
+                for name in names:
+                    (bindir / name).write_text("")
+
+                with mock.patch.dict(os.environ, {env_var: str(base)}, clear=False), \
+                        mock.patch.object(build, "host_key", return_value="windows"):
+                    env = build._cross_c_toolchain(triple)
+                compiler_vars = [k for k in env if k.startswith("CMAKE_") and k.endswith("COMPILER")]
+                self.assertTrue(compiler_vars, "expected CMAKE_*_COMPILER for %s" % triple)
+                for key in compiler_vars:
+                    self.assertNotIn("\\", env[key],
+                                     "%s must be forward-slashed for CMake: %r"
+                                     % (key, env[key]))
+
+    def test_every_cmake_compiler_emission_goes_through_the_helper(self):
+        # A behavioural test CANNOT catch a regressed emission site on a POSIX host: the
+        # temp tree it builds has no backslashes, so `str(path)` and
+        # `_cmake_compiler(path)` are indistinguishable there. So this reads the source
+        # instead: every `env["CMAKE_..."] = ` line must be routed through the helper.
+        # Crude, but it is the only check on this host that actually fails when someone
+        # "simplifies" one of those assignments back to `str(...)` — which is precisely
+        # the bug that shipped. The assignment may wrap onto the next line (the
+        # TOOLCHAIN_FILE one does), so the RHS is the join of this line and the next.
+        lines = BUILD_PY.read_text(encoding="utf-8").splitlines()
+        targets = ("CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER",
+                   "CMAKE_ASM_COMPILER", "CMAKE_TOOLCHAIN_FILE")
+        seen = 0
+        for i, line in enumerate(lines):
+            m = re.search(r'env\["(CMAKE_[A-Z_]+)"\]\s*=\s*(.*)$', line)
+            if not m or m.group(1) not in targets:
+                continue
+            seen += 1
+            # Look at THIS line only, plus the next one ONLY when the RHS wrapped.
+            # Blending in the following line unconditionally would let a neighbouring
+            # `_cmake_compiler(` satisfy an un-normalised assignment.
+            rhs = m.group(2)
+            if not rhs.strip() and i + 1 < len(lines):
+                rhs = lines[i + 1]
+            self.assertIn("_cmake_compiler(", rhs,
+                          "%s is assigned without _cmake_compiler()" % m.group(1))
+        self.assertGreaterEqual(seen, 5, "expected 5 CMAKE_* emissions, found %d" % seen)
+
+    def test_the_flag_paths_keep_their_native_form(self):
+        # The counterpart to the rule above: a shell-style flag takes a RAW path, so
+        # it must keep the platform's own separators. Only the CMake variables get
+        # normalised — normalising these too would hand cc-rs a path shape it was
+        # never asked to accept.
+        raw = r"C:\Users\kylin\dev-tools\ndk\toolchains\llvm\prebuilt\windows-x86_64\sysroot"
+        self.assertIn("\\", build._sysroot_flag(raw))
+        self.assertNotIn("\\", build._cmake_compiler(raw))
 
 
 if __name__ == "__main__":

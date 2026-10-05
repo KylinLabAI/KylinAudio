@@ -638,6 +638,36 @@ def _sysroot_flag(sysroot):
     return '--sysroot="%s"' % text if (" " in text or "\t" in text) else "--sysroot=%s" % text
 
 
+def _cmake_compiler(path):
+    """A compiler path in the form CMake can re-serialize: forward slashes.
+
+    CMake writes `CMAKE_<LANG>_COMPILER` into a generated `CMake<LANG>Compiler.cmake`
+    as a CMake *string literal*, and in that context a backslash is an escape
+    character. A native Windows path therefore fails to parse:
+
+        Syntax error in cmake code
+          C:\\Users\\kylin\\dev-tools\\ohos-sdk\\...\\aarch64-unknown-linux-ohos-clang.cmd
+        Invalid character escape '\\U'.
+
+    Windows accepts forward slashes everywhere a path is expected — CreateProcess,
+    the `.cmd` shim's own `%*` expansion, and CMake's own compiler launch — so
+    normalising here is lossless.
+
+    A plain string replacement, NOT `Path.as_posix()`: that is a method on the
+    *host's* flavour of Path, so on a POSIX host it leaves a backslash path
+    completely untouched — which is precisely the case this has to handle. The
+    substitution is done on the text so the result does not depend on which OS is
+    running the build script.
+
+    Distinct from `_sysroot_flag()`, and the distinction is not cosmetic: a
+    shell-style flag (`CFLAGS`, `BINDGEN_EXTRA_CLANG_ARGS`) takes a RAW path, where
+    a space splits the argument and a backslash is harmless; a CMake variable
+    takes a RE-SERIALIZED path, where a backslash breaks it. Passing the raw form
+    to one or the other is what produced two separate failures for one root cause.
+    """
+    return str(path).replace("\\", "/")
+
+
 def _wrapper_sysroot(wrapper):
     """The `--sysroot=` a clang wrapper declares for itself, or None.
 
@@ -731,7 +761,8 @@ def _cross_c_toolchain(triple):
 
         # whisper-rs-sys builds whisper.cpp via CMake; without the NDK toolchain file
         # CMake probes a host compiler and dies at `project()` in ggml/CMakeLists.txt.
-        env["CMAKE_TOOLCHAIN_FILE"] = str(Path(ndk) / "build" / "cmake" / "android.toolchain.cmake")
+        env["CMAKE_TOOLCHAIN_FILE"] = _cmake_compiler(
+            Path(ndk) / "build" / "cmake" / "android.toolchain.cmake")
         env["CMAKE_SYSROOT"] = str(sysroot)
         # ggml assembles .S files, so CMake also probes CMAKE_ASM_COMPILER — and it
         # looks for the UNSUFFIXED `aarch64-linux-android-clang`, which the NDK does
@@ -739,9 +770,10 @@ def _cross_c_toolchain(triple):
         # at `project()`:
         #   The CMAKE_ASM_COMPILER: aarch64-linux-android-clang
         #   is not a full path and was not found in the PATH.
-        # Point it at the full path of the same clang we already selected.
+        # Point it at the full path of the same clang we already selected, in the
+        # forward-slash form CMake can re-serialize (see _cmake_compiler).
         env["ASM"] = str(clang)
-        env["CMAKE_ASM_COMPILER"] = str(clang)
+        env["CMAKE_ASM_COMPILER"] = _cmake_compiler(clang)
         env["ANDROID_ABI"] = "arm64-v8a"
         env["ANDROID_PLATFORM"] = "android-24"
         log("  android toolchain: CC=%s sysroot=%s" % (clang.name, sysroot))
@@ -807,7 +839,7 @@ def _cross_c_toolchain(triple):
         # SDK does not put on PATH. Without these it dies at `project()` with
         # "The CMAKE_ASM_COMPILER: <triple>-clang is not a full path and was not found".
         env["ASM"] = str(clang)
-        env["CMAKE_ASM_COMPILER"] = str(clang)
+        env["CMAKE_ASM_COMPILER"] = _cmake_compiler(clang)
         # C and C++ must be named EXPLICITLY as well. Unlike android — which routes the
         # whole compiler set through CMAKE_TOOLCHAIN_FILE (android.toolchain.cmake) — the
         # OHOS SDK ships no toolchain file, so with only the ASM compiler pinned CMake
@@ -816,8 +848,8 @@ def _cross_c_toolchain(triple):
         # program". That is a host compiler masquerading as a cross build: the arm64 C
         # objects it would emit are not ohos objects at all. Name all three here so the
         # C, C++ and ASM legs agree on one toolchain.
-        env["CMAKE_C_COMPILER"] = str(clang)
-        env["CMAKE_CXX_COMPILER"] = str(cxx)
+        env["CMAKE_C_COMPILER"] = _cmake_compiler(clang)
+        env["CMAKE_CXX_COMPILER"] = _cmake_compiler(cxx)
         log("  ohos toolchain: CC=%s sysroot=%s" % (clang.name, sysroot))
 
     return env
