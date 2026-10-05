@@ -42,7 +42,10 @@ fn main() {
                 PathBuf::from(openblas_path).join("lib").display()
             );
         }
-        if cfg!(windows) {
+        // Local patch: `cfg!(windows)` was a dead cargo-feature check (no such feature), so the
+        // MSVC-style `lib` prefix was chosen for every host including non-Windows. Keyed
+        // on the TARGET triple. Same host-vs-target defect class as the /utf-8 gate.
+        if target.contains("-windows-") {
             println!("cargo:rustc-link-lib=libopenblas");
         } else {
             println!("cargo:rustc-link-lib=openblas");
@@ -196,7 +199,20 @@ fn main() {
         .very_verbose(true)
         .pic(true);
 
-    if cfg!(target_os = "windows") {
+    // Local patch: gate on the TARGET triple, not the host.
+    //
+    // `cfg!(target_os = "windows")` describes the machine running the build, so on a
+    // Windows host cross-compiling to OHOS/Android it was true and `/utf-8` was handed
+    // to the C++ compiler — an MSVC flag clang does not accept:
+    //
+    //     clang++: error: no such file or directory: '/utf-8'
+    //
+    // which killed the ohos-arm64 C++ leg. The flag and the advapi32 import are both
+    // genuinely WINDOWS-TARGET concerns: they only make sense when the artifact being
+    // produced is a Windows one. Keyed on `target` (already read above) they apply for
+    // windows-x64 and stay off for every cross target. Same host-vs-target confusion as
+    // the ggml-blas gate patched below.
+    if target.contains("-windows-") {
         config.cxxflag("/utf-8");
         println!("cargo:rustc-link-lib=advapi32");
     }
@@ -233,7 +249,16 @@ fn main() {
 
     if cfg!(feature = "vulkan") {
         config.define("GGML_VULKAN", "ON");
-        if cfg!(windows) {
+        // Local patch: gate on the TARGET triple, and drop a dead feature check.
+        //
+        // Upstream tested `cfg!(windows)` — a cargo FEATURE named "windows", which does
+        // not exist, so that branch was dead — and `cfg!(target_os = "macos")`, which
+        // describes the host. On a Windows or Linux host cross-compiling to OHOS/Android
+        // the wrong branch was taken, producing host-shaped link flags and paths. Keyed
+        // on `target`, the Windows and Apple SDK layouts are chosen by the artifact
+        // actually being produced. Not hit by the default feature set, but the same
+        // host-vs-target defect as the /utf-8 gate above.
+        if target.contains("-windows-") {
             println!("cargo:rerun-if-env-changed=VULKAN_SDK");
             println!("cargo:rustc-link-lib=vulkan-1");
             let vulkan_path = match env::var("VULKAN_SDK") {
@@ -244,7 +269,7 @@ fn main() {
             };
             let vulkan_lib_path = vulkan_path.join("Lib");
             println!("cargo:rustc-link-search={}", vulkan_lib_path.display());
-        } else if cfg!(target_os = "macos") {
+        } else if target.contains("-apple-") {
             println!("cargo:rerun-if-env-changed=VULKAN_SDK");
             println!("cargo:rustc-link-lib=vulkan");
             let vulkan_path = match env::var("VULKAN_SDK") {
