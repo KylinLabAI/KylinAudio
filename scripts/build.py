@@ -835,10 +835,21 @@ def _cross_c_toolchain(triple):
                  "without one"
                  % (Path(root) / "native",
                     bindir.parent.parent / "sysroot", bindir.parent / "sysroot"))
-        sysflag = _sysroot_flag(sysroot)
-        env["BINDGEN_EXTRA_CLANG_ARGS_" + triple] = "%s --target=%s" % (sysflag, triple)
-        env["CFLAGS_" + slug] = sysflag
-        env["CXXFLAGS_" + slug] = sysflag
+        # cc-rs deliberately does NOT pass --sysroot for ohos: the SDK's clang WRAPPER bakes
+        # the sysroot into itself (`clang.exe -target aarch64-linux-ohos --sysroot=...`),
+        # so the compiler already resolves its own headers and C runtime. Adding
+        # --sysroot here is not just redundant, it is harmful — cc-rs splits CFLAGS on
+        # whitespace (it is not a shell), so a sysroot path containing a space arrives
+        # as several fragments:
+        #     clang: error: no such file or directory: 'Files\Huawei\DevEco'
+        # Verified on the agent: with --sysroot passed, compilation fails; without it,
+        # a real aarch64-linux-ohos object and static lib build cleanly.
+        #
+        # bindgen still gets the sysroot explicitly, because it drives libclang directly
+        # rather than through the wrapper. It parses its args with clang's own rules,
+        # where the quoted form is honoured, so the quoted flag is correct there.
+        env["BINDGEN_EXTRA_CLANG_ARGS_" + triple] = "%s --target=%s" % (
+            _sysroot_flag(sysroot), triple)
         # Same reason as the android branch: ggml assembles .S files, so CMake probes
         # CMAKE_ASM_COMPILER — and it looks for a BARE `<triple>-clang` name, which this
         # SDK does not put on PATH. Without these it dies at `project()` with
@@ -848,11 +859,15 @@ def _cross_c_toolchain(triple):
         # C and C++ must be named EXPLICITLY as well. Unlike android — which routes the
         # whole compiler set through CMAKE_TOOLCHAIN_FILE (android.toolchain.cmake) — the
         # OHOS SDK ships no toolchain file, so with only the ASM compiler pinned CMake
-        # still probes PATH for C/C++ and finds the HOST MSVC `cl.exe`, then dies at
+        # still probes PATH for C/C++ and picks up the HOST MSVC `cl.exe`, then dies at
         # `project()` with "The C compiler ... cl.exe is not able to compile a simple test
         # program". That is a host compiler masquerading as a cross build: the arm64 C
         # objects it would emit are not ohos objects at all. Name all three here so the
         # C, C++ and ASM legs agree on one toolchain.
+        #
+        # Naming them is NECESSARY BUT NOT SUFFICIENT: see CMAKE_GENERATOR below — with
+        # no Makefile generator available these values are ignored outright and MSVC
+        # wins regardless.
         env["CMAKE_C_COMPILER"] = _cmake_compiler(clang)
         env["CMAKE_CXX_COMPILER"] = _cmake_compiler(cxx)
         # The sysroot goes through CMAKE_SYSROOT, NOT through the *_FLAGS strings.

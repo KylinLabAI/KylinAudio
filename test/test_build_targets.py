@@ -1121,8 +1121,19 @@ class CrossToolchainFlagTest(unittest.TestCase):
             self.assertIn(var, env, "%s must name the ohos toolchain" % var)
         self.assertIn("ohos-clang", env["CMAKE_C_COMPILER"])
         self.assertIn("ohos-clang++", env["CMAKE_CXX_COMPILER"])
-        # And the sysroot it hands CMake must survive the space in the same path.
-        self.assertIn('"%s' % root, env["CFLAGS_aarch64_unknown_linux_ohos"])
+        # The sysroot reaches CMake as a PATH-valued CMAKE_SYSROOT, never inside the
+        # *_FLAGS strings — CMake re-splits those on whitespace and a spacey path is
+        # torn apart again (verified on the agent).
+        self.assertEqual(env["CMAKE_SYSROOT"], str(root / "native" / "sysroot"))
+        # cc-rs gets NO --sysroot at all: the ohos clang wrapper bakes it in, and cc-rs
+        # splits CFLAGS on whitespace rather than parsing shell quotes, so passing a
+        # spacey sysroot there breaks the build (verified on the agent — compilation
+        # fails with it, and produces a real aarch64-linux-ohos object without it).
+        self.assertNotIn("CFLAGS_aarch64_unknown_linux_ohos", env)
+        self.assertNotIn("CXXFLAGS_aarch64_unknown_linux_ohos", env)
+        # bindgen still gets it explicitly, since it drives libclang directly rather
+        # than through the wrapper.
+        self.assertIn("--sysroot=", env["BINDGEN_EXTRA_CLANG_ARGS_aarch64-unknown-linux-ohos"])
 
 
     def test_a_cmake_compiler_path_carries_no_backslash(self):
