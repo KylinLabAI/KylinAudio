@@ -609,6 +609,34 @@ def artifact_root(root):
     return root.parent if root.name == "test" else root
 
 
+def _wrapper_sysroot(wrapper):
+    """The `--sysroot=` a clang wrapper declares for itself, or None.
+
+    An SDK that ships per-target wrappers may bake the sysroot into the wrapper
+    itself instead of exposing a sibling `sysroot/` directory — a `.cmd` shim on
+    Windows, a shell wrapper elsewhere. That is a working layout: the compiler
+    finds its own headers, so a build driven purely through the wrapper needs no
+    sysroot of its own. Probing only for the directory would then fail a toolchain
+    that demonstrably compiles.
+
+    Read the wrapper as text and return the declared path only when it actually
+    exists, so a stale or hand-edited wrapper still fails closed below rather than
+    handing cc-rs a `--sysroot` that points nowhere.
+    """
+    try:
+        text = wrapper.read_text(encoding="utf-8", errors="replace")
+    except (OSError, UnicodeDecodeError):
+        return None
+    m = re.search(r'--sysroot=(?:"([^"]+)"|\'([^\']+)\'|(\S+))', text)
+    if not m:
+        return None
+    declared = next((g for g in m.groups() if g), None)
+    if not declared:
+        return None
+    candidate = Path(declared.strip())
+    return candidate if candidate.is_dir() else None
+
+
 def _cross_c_toolchain(triple):
     """C/C++ cross toolchain for a non-host target (skill Rule 23).
 
@@ -715,11 +743,24 @@ def _cross_c_toolchain(triple):
         # one level deeper — so probe BOTH rather than hard-failing on a layout
         # difference whose only symptom would be "SDK sysroot not found" on the one
         # agent in the fleet that can build ohos.
-        sysroot = next((p for p in (bindir.parent.parent / "sysroot",
-                                    bindir.parent / "sysroot") if p.is_dir()), None)
+        #
+        # A wrapper-declared sysroot is equally authoritative and is checked FIRST:
+        # this fleet's Windows agent is provisioned with a shim root whose only file
+        # is the `.cmd` wrapper, and that wrapper bakes in --sysroot itself (it points
+        # into the real DevEco SDK). Probing only for a sibling directory reported that
+        # working toolchain as missing and blocked the whole ohos-arm64 slice, while
+        # the wrapper compiles C for ohos perfectly well — verified on the agent with a
+        # real `#include <stdio.h>` translation unit. When the wrapper declares the
+        # sysroot we therefore pass it through so bindgen/cc-rs/CMake agree with the
+        # compiler instead of each guessing.
+        sysroot = _wrapper_sysroot(clang)
         if sysroot is None:
-            fail("OHOS SDK sysroot not found under %s (looked for %s and %s) — "
-                 "bindgen/cc-rs cannot compile C for ohos-arm64 without it"
+            sysroot = next((p for p in (bindir.parent.parent / "sysroot",
+                                        bindir.parent / "sysroot") if p.is_dir()), None)
+        if sysroot is None:
+            fail("OHOS SDK sysroot not found under %s (looked for the wrapper-declared "
+                 "--sysroot, %s and %s) — bindgen/cc-rs cannot compile C for ohos-arm64 "
+                 "without one"
                  % (Path(root) / "native",
                     bindir.parent.parent / "sysroot", bindir.parent / "sysroot"))
         env["BINDGEN_EXTRA_CLANG_ARGS_" + triple] = "--sysroot=%s --target=%s" % (
