@@ -58,6 +58,12 @@ require_rustup_target() {
   fi
 }
 
+# CMAKE_OSX_DEPLOYMENT_TARGET is the one variable the darwin and ios slices
+# SHARE, and this script builds both in a single shell process — so a `:-`
+# default inside the case below keeps whatever the previous slice exported.
+# Remember the caller's value once; each slice then picks its own default.
+KYLIN_CALLER_CMAKE_OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET:-}"
+
 build_target() {
   local triple="$1"
   # Align deployment targets across rustc and CMake. The aarch64-apple-ios
@@ -68,11 +74,11 @@ build_target() {
   case "$triple" in
     *ios*)
       export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-13.0}"
-      export CMAKE_OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET:-13.0}"
+      export CMAKE_OSX_DEPLOYMENT_TARGET="${KYLIN_CALLER_CMAKE_OSX_DEPLOYMENT_TARGET:-13.0}"
       ;;
     *darwin*)
       export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
-      export CMAKE_OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET:-11.0}"
+      export CMAKE_OSX_DEPLOYMENT_TARGET="${KYLIN_CALLER_CMAKE_OSX_DEPLOYMENT_TARGET:-11.0}"
       ;;
   esac
   log "cargo build --release --target $triple"
