@@ -774,11 +774,16 @@ def _cross_c_toolchain(triple):
         # forward-slash form CMake can re-serialize (see _cmake_compiler).
         env["ASM"] = str(clang)
         env["CMAKE_ASM_COMPILER"] = _cmake_compiler(clang)
-        # Same requirement as the ohos branch: a Makefile generator must be available or
-        # CMake falls back to the Visual Studio generator, which forces MSVC and ignores
-        # the CMAKE_*_COMPILER values — the cross build then runs on the host compiler
-        # while still reporting every probe as passed. Pinned so it cannot regress to VS.
-        env["CMAKE_GENERATOR"] = "Ninja"
+        # Scoped, not global: pin Ninja only on Windows, the one host where CMake
+        # defaults to an IDE generator (Visual Studio, which forces MSVC). The
+        # unconditional pin that used to sit here was copied from the ohos branch below —
+        # the branch whose VS-generator failure was actually measured — and it made a
+        # Windows-only prerequisite a hard dependency of the mac build: that host's
+        # toolchain inventory (`.woodpecker/ci-macos.yaml`, re-verified 2026-09-26) lists
+        # cmake but no ninja, while every other non-Windows CMake build in this repo runs
+        # on CMake's default `Unix Makefiles` and needs no such tool.
+        if host_key() == "windows":
+            env["CMAKE_GENERATOR"] = "Ninja"
         env["ANDROID_ABI"] = "arm64-v8a"
         env["ANDROID_PLATFORM"] = "android-24"
         log("  android toolchain: CC=%s sysroot=%s" % (clang.name, sysroot))
@@ -888,7 +893,11 @@ def _cross_c_toolchain(triple):
         # host compiler while every "compiler check" still passes. Ninja is installed on
         # the fleet's Windows agent for exactly this reason. Pin it rather than letting
         # CMake pick, so a host with several generators cannot silently regress to VS.
-        env["CMAKE_GENERATOR"] = "Ninja"
+        # Guarded, not unconditional: on a host with no Visual Studio generator the
+        # default (Unix Makefiles) is already correct, and a prerequisite must stay
+        # inside the host class that needs it.
+        if host_key() == "windows":
+            env["CMAKE_GENERATOR"] = "Ninja"
         log("  ohos toolchain: CC=%s sysroot=%s" % (clang.name, sysroot))
 
     return env
