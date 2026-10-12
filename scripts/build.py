@@ -995,6 +995,9 @@ def rust_build(root, platform_slug, config, version):
     if CARGO_FEATURES:
         cargo_cmd += ["--features", ",".join(CARGO_FEATURES)]
     run(cargo_cmd, cwd=REPO_ROOT, env=cargo_env(base, triple))
+    if DRY_RUN:
+        log("  [dry-run] would stage bin/ + lib/ and zip the asset")
+        return
 
     out = cargo_out_dir(base, triple, config)
     if not out.is_dir():
@@ -1147,6 +1150,9 @@ def binding_build(lang, root, version):
     header it binds — never a core library (the core is the separate
     per-platform slice), so the package stays thin and platform-independent.
     """
+    if DRY_RUN:
+        log("  [dry-run] would stage the %s binding bundle" % lang)
+        return
     token = BINDING_TOKENS[lang]
     wrapper = REPO_ROOT / "wrappers" / BINDING_DIRS[lang]
     if not wrapper.is_dir():
@@ -1203,6 +1209,9 @@ def python_build(root, platform_slug, config, version):
     run([sys.executable, "-m", "pip", "wheel", "--no-deps",
          "--wheel-dir", str(wheel_dir), str(project)],
         cwd=REPO_ROOT)
+    if DRY_RUN:
+        log("  [dry-run] would stage the python wheel into pkg/")
+        return
     built = sorted(wheel_dir.glob("*.whl"))
     if not built:
         fail("pip wheel produced no wheel in %s" % wheel_dir)
@@ -1490,6 +1499,9 @@ def run_conformance():
     (model present) certifies cross-language consistency.
     """
     log("conformance (cross-language, §6 second layer)")
+    if DRY_RUN:
+        log("  [dry-run] would run the cross-language conformance harness")
+        return
     harness = REPO_ROOT / "test" / "conformance" / "run.py"
     if not harness.is_file():
         fail("conformance harness missing: %s" % harness)
@@ -1953,6 +1965,9 @@ def provision_kyart():
             return None, None
     log("  store tooling not found — cloning %s @ %s into %s"
         % (KYLINARTIFACTS_REPO, KYLINARTIFACTS_VERSION, base))
+    if DRY_RUN:
+        log("  [dry-run] would clone the KylinArtifacts store tooling")
+        return None, None
     try:
         base.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -2127,7 +2142,7 @@ def cmd_publish(args):
     # several editions/products from one tree publishes all of them -- see
     # ASSET_NAME_RE above (a PRODUCT-prefix filter would drop `cexia-client-*`).
     publishable = []
-    for asset in sorted(item for item in DIST_ROOT.iterdir() if item.is_file()):
+    for asset in sorted(item for item in DIST_ROOT.iterdir() if item.is_file()) if DIST_ROOT.is_dir() else []:
         if asset.name.endswith(".sha256"):
             continue
         m = ASSET_NAME_RE.match(asset.name)

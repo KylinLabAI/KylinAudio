@@ -15,7 +15,6 @@ The entry point is `scripts/build.py` — there is no `scripts/build.sh` alias a
 | `clean[:artifact\|:obj\|:cache\|:all]` | graded cleanup | No |
 | `package --platform <p> --version <v> [--allow-cross]` | collect + rename by asset name, land in `build/dist/` | No |
 | `publish …` | build + publish to KylinArtifacts, attaching the release note as the store release body (the only step that necessarily touches the network) | Yes |
-| `dev …` | optional local dev / hot-reload loop (ScriptContract §2.6); a placeholder that fails loudly until the repo fills in its dev phase | No |
 
 `test` also takes `--no-conformance`, which skips the cross-language conformance pass (the
 default runs it whenever `--lang` is `all`).
