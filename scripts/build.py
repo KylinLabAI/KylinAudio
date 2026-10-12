@@ -86,6 +86,10 @@ PUBLISH_LANGS = ("rust", "python", "cpp", "dart", "go", "node", "js-lite",
 # §3.1 — never rely on LANGS declaration order for a real dependency).
 BUILD_ORDER = ["rust", "python", "cpp", "dart", "go", "node", "js-lite", "kotlin", "arkts"]
 
+# Runtime switches -- set from args in main(). Kept module-level so the thin
+# wrappers below stay signature-stable (ScriptContract §0: zero business logic).
+DRY_RUN = False      # --dry-run: print every command, execute nothing
+
 # OutputFolder §3.1: full set of platform slugs
 PLATFORM_SLUGS = (
     "any",
@@ -283,8 +287,18 @@ def host_native():
 
 def rmtree(path):
     if path.exists():
+        if DRY_RUN:
+            log("  [dry-run] would remove " + str(path))
+            return
         shutil.rmtree(str(path))
         log("  removed " + str(path))
+
+
+def copy2(src, dst):
+    if DRY_RUN:
+        log("  [dry-run] would copy -> " + str(dst))
+        return
+    shutil.copy2(str(src), str(dst))
 
 
 def run(cmd, cwd=None, check=True, env=None, display=None):
@@ -309,16 +323,19 @@ def run(cmd, cwd=None, check=True, env=None, display=None):
     # missing-toolchain condition — report it as such instead of letting
     # subprocess raise a bare FileNotFoundError traceback (ScriptContract §3.4).
     exe = shutil.which(argv[0])
-    if not exe:
+    if not exe and not DRY_RUN:
         fail("toolchain executable '%s' not found on PATH (ScriptContract §3.4); "
              "the first token of every command must be resolvable" % argv[0])
-    argv[0] = exe
+    if exe:
+        argv[0] = exe
     child_env = None
     if env:
         child_env = dict(os.environ)
         child_env.update({str(k): str(v) for k, v in env.items()})
     shown = list(display) if display is not None else list(argv)
     log("  $ " + " ".join(shown))
+    if DRY_RUN:
+        return 0
     result = subprocess.run(argv, cwd=str(cwd) if cwd else None,
                             env=child_env, check=False)
     if check and result.returncode != 0:
@@ -529,6 +546,9 @@ def build_dir(platform_slug, config):
 def ensure_layout(platform_slug, config):
     """OutputFolder §0: build/<platform>/<config>/{gen,obj,lib,bin,stage,test,pkg}"""
     root = build_dir(platform_slug, config)
+    if DRY_RUN:
+        log("  [dry-run] would create layout under " + str(root))
+        return root
     for sub in ("gen", "obj", "lib", "bin", "stage", "test", "pkg"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     return root
@@ -1349,14 +1369,6 @@ def dart_test(root, platform_slug, config, version):
     run(["flutter", "test"], cwd=wd)
 
 
-def cmd_dev(args):
-    """ScriptContract section 2.6: local dev / hot-reload loop (optional). Placeholder.
-    Interactive / long-running; not a delivery producer. Implement the repo's dev
-    loop (flutter run / npm run dev / cargo run) here; until then it fails loudly."""
-    fail("dev subcommand is a placeholder - implement the local dev / hot-reload "
-         "loop (ScriptContract section 2.6) before using `build.py dev`.")
-
-
 def run_step(lang, phase, root, platform_slug, config, version=""):
     """Dispatch to this language's standard tool (ScriptContract §0: pure glue).
 
@@ -1368,12 +1380,16 @@ def run_step(lang, phase, root, platform_slug, config, version=""):
     (`<product>-<version>-<platform>.tar.gz`, an installer, a wheel) is named
     identically by `build`, `package` and `publish` (Engine §4.3 / PackageConfig §2).
     """
-    # NOTE: `dev` is NOT a phase here. The optional dev subcommand is dispatched straight
-    # to `cmd_dev` (see the handler table), so `run_step` only ever sees "build"/"test" —
-    # a dev branch here would be dead code that looks like a second implementation.
+    # NOTE: there is deliberately NO `dev` phase and NO `dev` subcommand here: the
+    # Rust/C++/CUDA ASR engine is a library with no runnable app, so no dev loop is
+    # detectable (ScriptContract §2.6 keeps dev optional — omit rather than ship a
+    # fail() placeholder).
     base = artifact_root(root)
-    for sub in ("gen", "obj", "lib", "bin", "stage", "test", "pkg"):
-        (base / sub).mkdir(parents=True, exist_ok=True)
+    if DRY_RUN:
+        log("  [dry-run] would create layout under " + str(base))
+    else:
+        for sub in ("gen", "obj", "lib", "bin", "stage", "test", "pkg"):
+            (base / sub).mkdir(parents=True, exist_ok=True)
     if lang == "rust":
         (rust_build if phase == "build" else rust_test)(
             root, platform_slug, config, version)
@@ -1740,7 +1756,10 @@ def cmd_package(args):
     platform_slug = resolve_platform(args.platform, args.allow_cross)
     version = resolve_version(args.version)
     root = ensure_layout(platform_slug, args.config)
-    DIST_ROOT.mkdir(parents=True, exist_ok=True)
+    if DRY_RUN:
+        log("  [dry-run] would ensure " + str(DIST_ROOT))
+    else:
+        DIST_ROOT.mkdir(parents=True, exist_ok=True)
     log("package %s %s %s" % (PRODUCT, version, platform_slug))
     collected = []
     # PACKAGE_SOURCES (above) decides WHICH subdirectories are delivery-ready.
@@ -1791,7 +1810,7 @@ def cmd_package(args):
     # Only now does the delivery staging root change.
     for name, item in staged.items():
         target = DIST_ROOT / name
-        shutil.copy2(str(item), str(target))
+        copy2(item, target)
         log("  -> " + target.name)
     # The sole implementation of name validation lives in app-release-artifact-gate (PackageConfig §8),
     # and this script does not re-copy the regex, to avoid a second source of authority.
@@ -2190,6 +2209,12 @@ def add_common(parser, lang_default="all", lang_help=None):
                         help="missing toolchain = failure (required for CI; local best-effort)")
     parser.add_argument("--allow-cross", action="store_true",
                         help="open non-host-native targets within the matrix (ScriptContract §3.2)")
+    # Lightweight-task switches: the entry point stays single, but heavy steps can be
+    # switched off so `build.py` is cheap enough to run every day (ScriptContract §0).
+    # The per-language steps here have no separate install/SDK/package phase, so only
+    # the universally applicable switch is generated (skill plan B5).
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print every command, execute nothing (zero side effects)")
 
 
 def main():
@@ -2235,18 +2260,18 @@ def main():
                                 "annotated tag message; a wrong path or empty file is "
                                 "a hard failure before anything uploads")
 
-    p_dev = subparsers.add_parser("dev", help="local dev / hot-reload loop (optional; ScriptContract section 2.6)")
-    add_common(p_dev)
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
         return 1
+    global DRY_RUN
+    DRY_RUN = getattr(args, "dry_run", False)
     handlers = {
         "build": cmd_build,
         "test": cmd_test,
         "clean": cmd_clean,
         "package": cmd_package,
-        "publish": cmd_publish, "dev": cmd_dev,
+        "publish": cmd_publish,
     }
     return handlers[args.command](args)
 

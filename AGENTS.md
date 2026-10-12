@@ -122,12 +122,12 @@ gitignored and never commit them.
 - **C compiler** for `examples/c_example`.
 
 
-## Build script: optional `dev` subcommand
+## Build script dev subcommand (omitted in this repo)
 
-`scripts/build.py dev` is the local dev / hot-reload loop (ScriptContract section 2.6).
-Route the dev loop through it instead of running a bare `npm run dev` / `flutter run` /
-`cargo run`. It is currently a placeholder and fails loudly until the repo fills in its
-`cmd_dev` / `run_step` dev phase.
+KylinASR is a multi-language **SDK library** — there is no runnable app and no
+detectable dev loop, so the optional `dev` subcommand (ScriptContract section 2.6)
+is deliberately **omitted** instead of shipping a `fail()` placeholder. Cheap daily
+check: `python3 scripts/build.py test --dry-run` (zero side effects).
 
 ## Unified Build
 
@@ -139,8 +139,6 @@ Route the dev loop through it instead of running a bare `npm run dev` / `flutter
   `--platform`, `--version`, `--strict`) — the shared part is the script and the build
   steps inside it, so changing those means changing both.
 
-- Dev build: `python3 scripts/build.py dev` (a placeholder in this repo — it fails loudly
-  until its dev phase is implemented).
 - Release-shaped build: `python3 scripts/build.py build` followed by
   `python3 scripts/build.py package`, as `release.yml` invokes them.
 
