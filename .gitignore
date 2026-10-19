@@ -28,6 +28,13 @@ __pycache__/
 .pytest_cache/
 .venv/
 
+# Gradle / Kotlin-JVM wrapper (wrappers/kotlin) — tooling state (.gradle) and
+# generated outputs (build/, bin/) from `gradle` / `kotlinc` runs. Only sources
+# (*.kts, src/) are tracked; these never are.
+wrappers/kotlin/.gradle/
+wrappers/kotlin/build/
+wrappers/kotlin/bin/
+
 # Dart / Flutter (generated artifacts, not source)
 .dart_tool/
 .packages
