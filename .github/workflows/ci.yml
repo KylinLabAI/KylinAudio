@@ -30,10 +30,15 @@ name: CI — Internal Test Environment
 # track lands in the same slots and repairs the same release body.
 
 on:
-  push:
-    tags: ['v*-rc*']
+  # Manual trigger ONLY — tag auto-trigger is disabled (app-ci-workflow-creator).
+  # The tag is checked out via `ref:` in the build jobs; create it first:
+  #   git tag -a vX.Y.Z -m 'release notes' && git push origin vX.Y.Z
   workflow_dispatch:
     inputs:
+      RELEASE_TAG:
+        description: 'Pre-release tag to test & publish, e.g. v0.1.0-rc1 (must match v*-rc*)'
+        required: true
+        type: string
       run_whisper_smoke:
         description: 'Download base model and run whisper.cpp core smoke (P1)'
         type: boolean
@@ -43,15 +48,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.inputs.RELEASE_TAG }}
   cancel-in-progress: true
 
 env:
+  RELEASE_TAG: ${{ github.event.inputs.RELEASE_TAG }}
   # The tag reaches every step through the ENVIRONMENT, never by interpolating
-  # `${{ github.ref_name }}` into a shell script: that substitution is textual, so a tag
+  # `${{ github.event.inputs.RELEASE_TAG }}` into a shell script: that substitution is textual, so a tag
   # name containing `$( )`, backticks or `;` would be executed by the shell. (`if:`
-  # expressions and `with:` inputs are not shell, so they keep reading github.ref_name.)
-  TAG: ${{ github.ref_name }}
+  # expressions and `with:` inputs are not shell, so they keep reading github.event.inputs.RELEASE_TAG.)
+  TAG: ${{ github.event.inputs.RELEASE_TAG }}
 
 jobs:
   # ------------------------------------------------------------------
@@ -63,9 +69,11 @@ jobs:
   static-and-unit:
     name: Static + unit + test-infra (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -103,9 +111,11 @@ jobs:
   swift-native:
     name: Swift system backend (typecheck + selftest)
     runs-on: macos-latest
-    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - name: Build + test Swift backend (script-owned)
         run: python3 scripts/build.py test --lang swift --version "$TAG" --strict
 
@@ -117,9 +127,11 @@ jobs:
   accuracy-gate:
     name: Accuracy gate (real speech, ggml-base)
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
@@ -156,9 +168,11 @@ jobs:
   conformance:
     name: Cross-language conformance (§6)
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
@@ -182,6 +196,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.run_whisper_smoke
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Fetch base model
         run: bash scripts/fetch_model.sh base
@@ -191,22 +207,24 @@ jobs:
         run: python3 scripts/build.py test --lang rust --version "${TAG:-v0.0.0}" --strict
 
   # ------------------------------------------------------------------
-  # Test packages — only when a pre-release (vX.Y.Z-rcN) tag is pushed.
+  # Test packages — only when a pre-release (vX.Y.Z-rcN) tag is dispatched.
   # build.py build + package stage delivery-ready assets into build/dist/.
   # ------------------------------------------------------------------
   build-test-package:
     name: Build test package (${{ matrix.artifact_suffix }})
-    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - name: Verify version matches tag
         shell: bash
         run: |
-          tag="${GITHUB_REF_NAME#v}"; tag="${tag%%-*}"
+          tag="${RELEASE_TAG#v}"; tag="${tag%%-*}"
           version="$(cat kylin_asr.version 2>/dev/null | tr -d '[:space:]')"
           version="${version#v}"
           if [ -z "$version" ]; then echo "::error::version not found in kylin_asr.version"; exit 1; fi
@@ -226,7 +244,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ github.ref_name }}-${{ matrix.artifact_suffix }}
+          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.artifact_suffix }}
           # Upload the WHOLE delivery staging root, never an extension- or
           # product-prefixed filter (Rule 15): a `<product>-<version>-*` or `*.ext`
           # filter silently drops every sibling a `package` run staged under another
@@ -262,14 +280,16 @@ jobs:
     name: E2E core gate (${{ matrix.artifact_suffix }})
     needs: build-test-package
     runs-on: ${{ matrix.os }}
-    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Download staged native package
         uses: actions/download-artifact@v4
         with:
-          name: kylinasr-${{ github.ref_name }}-${{ matrix.artifact_suffix }}
+          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.artifact_suffix }}
           path: dl
       - name: Stage native lib for Python E2E
         shell: bash
@@ -304,9 +324,11 @@ jobs:
   apple-package:
     name: Apple package (xcframework)
     runs-on: macos-latest
-    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios
@@ -325,7 +347,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ github.ref_name }}-ios-arm64
+          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-ios-arm64
           path: build/dist/*
           retention-days: 1
           if-no-files-found: error
@@ -338,9 +360,11 @@ jobs:
   build-python-wheel:
     name: Build Python wheel
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Build + package wheel (script-owned)
         run: |
@@ -356,7 +380,7 @@ jobs:
         run: ls -la build/dist/ || echo "  (no matching files found)"
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ github.ref_name }}-python
+          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-python
           # Whole staging root (Rule 15), not a `*.whl` filter.
           path: build/dist/*
           retention-days: 1
@@ -371,7 +395,7 @@ jobs:
   publish-test-package:
     name: Publish internal test packages (KylinArtifacts)
     needs: [build-test-package, apple-package, build-python-wheel]
-    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-rc')
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ubuntu-latest
     env:
       KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
@@ -407,6 +431,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
           # The release note comes from the ANNOTATED tag message, so the tag object
           # itself must be present — a shallow single-branch clone of a tag ref omits it.
           fetch-depth: 0

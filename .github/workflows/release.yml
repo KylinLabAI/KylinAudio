@@ -22,11 +22,18 @@ name: Release
 # and the release note through `build.py publish`.
 
 on:
-  push:
-    # One filter + negative pattern for the -rc exclusion (app-ci-workflow-creator
-    # Step-3 trigger trap: never `tags:` + `tags-ignore:` together — GitHub rejects
-    # that combination and the workflow silently never runs).
-    tags: ['v*', '!v*-rc*']
+  # Manual trigger ONLY — tag auto-trigger is disabled (app-ci-workflow-creator).
+  # The tag is checked out via `ref:` in the build jobs; create it first:
+  #   git tag -a vX.Y.Z -m 'release notes' && git push origin vX.Y.Z
+  workflow_dispatch:
+    inputs:
+      RELEASE_TAG:
+        description: 'Official release tag to build & publish, e.g. v1.2.0 (v*-rc* is rejected here)'
+        required: true
+        type: string
+
+env:
+  RELEASE_TAG: ${{ github.event.inputs.RELEASE_TAG }}
 
 permissions:
   contents: read
@@ -35,18 +42,22 @@ permissions:
 # tag to the Gitee primary, so two concurrent runs of the same tag would step on each
 # other in `ensure_owned_tag`.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event.inputs.RELEASE_TAG }}
   cancel-in-progress: false
 
 jobs:
   verify-version:
+    # Official releases ONLY: a pre-release (vX.Y.Z-rcN) tag must run ci.yml instead.
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - name: Version must match the tag
         shell: bash
         run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          TAG_VERSION="${RELEASE_TAG#v}"
           version="$(cat kylin_asr.version 2>/dev/null | tr -d '[:space:]')"
           version="${version#v}"
           if [ -z "$version" ]; then
@@ -66,11 +77,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       # The tag reaches the script through the ENVIRONMENT, never by interpolating
-      # `${{ github.ref_name }}` into the shell text: that substitution is textual, so a
+      # `${{ github.event.inputs.RELEASE_TAG }}` into the shell text: that substitution is textual, so a
       # tag named `v1$(...)` would be executed by the shell.
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -88,7 +101,7 @@ jobs:
         run: ls -la build/dist/ || echo "  (no matching files found)"
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ github.ref_name }}-${{ matrix.platform }}
+          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.platform }}
           # Upload the WHOLE delivery staging root, never an extension- or
           # product-prefixed filter (Rule 15): such a filter silently drops every
           # sibling a `package` run staged under another name while the job stays
@@ -120,9 +133,11 @@ jobs:
     needs: verify-version
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Build + package wheel (script-owned)
         run: |
@@ -138,7 +153,7 @@ jobs:
         run: ls -la build/dist/ || echo "  (no matching files found)"
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ github.ref_name }}-python
+          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-python
           # Whole staging root (Rule 15), not a `*.whl` filter.
           path: build/dist/*
           retention-days: 1
@@ -155,9 +170,11 @@ jobs:
     needs: verify-version
     runs-on: macos-latest
     env:
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios
@@ -173,7 +190,7 @@ jobs:
         run: ls -la build/dist/ || echo "  (no matching files found)"
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ github.ref_name }}-ios-arm64
+          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-ios-arm64
           path: build/dist/*
           retention-days: 1
           if-no-files-found: error
@@ -182,6 +199,7 @@ jobs:
   publish-kylinartifacts:
     name: Publish to KylinArtifacts
     needs: [build-libs, build-apple, build-wheel]
+    if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ubuntu-latest
     env:
       KYLINARTIFACTS_VERSION: ${{ vars.KYLINARTIFACTS_VERSION || 'master' }}
@@ -203,7 +221,7 @@ jobs:
       # toolchain action and to every other step in this job. It is set on the one step
       # that needs it, below.
       GITEE_TOKEN: ${{ secrets.GITEE_RELEASE_TOKEN }}
-      TAG: ${{ github.ref_name }}
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
       # Gitee git access through git's ENV-CONFIG, declared at JOB level so it is
       # inherited by EVERY step. This MUST NOT be a plain `export` inside the clone
       # step: each `run:` is a separate process, so an export there is gone by the time
@@ -219,6 +237,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
           # The release note comes from the ANNOTATED tag message, so the tag object
           # itself must be present — a shallow single-branch clone of a tag ref omits it.
           fetch-depth: 0
