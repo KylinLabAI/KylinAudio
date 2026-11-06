@@ -84,8 +84,9 @@ CARGO_TARGET_DIR=build/host/release/obj cargo run -p core_only
 cd wrappers/python && python3 examples/python_example/main.py
 ```
 
-See `docs/engineering/api.md` for the C ABI and `docs/engineering/architecture.md`
-for the module design.
+See `docs/engineering/api.md` for the C ABI, `docs/engineering/architecture.md`
+for the module design, and `docs/engineering/capabilities.md` for the capability
+enum, `config_json` schemas, and engine/backend selection rules.
 
 ## Capabilities (unified API)
 
