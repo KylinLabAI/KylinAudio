@@ -1,8 +1,8 @@
-//! Thin Rust FFI binding for `libkylin_asr` (KylinASR C ABI).
+//! Thin Rust FFI binding for `libkylin_audio` (KylinAudio C ABI).
 //!
 //! kylin-sdk-architecture.md §4: a language wrapper contains ZERO recognition
 //! logic — it only binds the prebuilt cdylib. There is no dependency on the core
-//! source; the binary is resolved at runtime from `KYLINASR_LIB` -> the local
+//! source; the binary is resolved at runtime from `KYLINAUDIO_LIB` -> the local
 //! `build/` tree -> the published `vendor/` dir -> the system linker (same order
 //! as the other wrappers).
 
@@ -28,7 +28,7 @@ pub struct KylinSegment {
     pub confidence: f32,
 }
 
-/// Full recognition result (KylinASR `AsrResult`).
+/// Full recognition result (KylinAudio `AsrResult`).
 #[derive(Clone, Debug, Default)]
 pub struct AsrResult {
     pub full_text: String,
@@ -47,11 +47,11 @@ pub struct AsrSegmentView {
 
 fn lib_name() -> &'static str {
     if cfg!(target_os = "macos") {
-        "libkylin_asr.dylib"
+        "libkylin_audio.dylib"
     } else if cfg!(target_os = "windows") {
-        "kylin_asr.dll"
+        "kylin_audio.dll"
     } else {
-        "libkylin_asr.so"
+        "libkylin_audio.so"
     }
 }
 
@@ -65,7 +65,7 @@ fn resolve_library() -> Result<Library, String> {
     let build_root = repo.join("build");
 
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(ov) = std::env::var("KYLINASR_LIB") {
+    if let Ok(ov) = std::env::var("KYLINAUDIO_LIB") {
         candidates.push(PathBuf::from(ov));
     }
     for entry in ["darwin-arm64/release", "darwin-x64/release", "linux-x64/release",
@@ -92,7 +92,7 @@ fn resolve_library() -> Result<Library, String> {
     }
     Err(format!(
         "Could not find {} — build the SDK first \
-         (`python3 scripts/build.py build --lang rust --strict`) or set KYLINASR_LIB",
+         (`python3 scripts/build.py build --lang rust --strict`) or set KYLINAUDIO_LIB",
         name
     ))
 }
@@ -125,15 +125,15 @@ impl Asr {
         let cfg = config_json.map(|s| CString::new(s).unwrap());
         let handle = unsafe {
             let create: Symbol<CreateFn> = lib
-                .get(b"kylin_asr_create\0")
-                .map_err(|e| format!("kylin_asr_create symbol missing: {}", e))?;
+                .get(b"kylin_audio_asr_create\0")
+                .map_err(|e| format!("kylin_audio_asr_create symbol missing: {}", e))?;
             create(
                 mp.as_ref().map(|s| s.as_ptr()).unwrap_or(std::ptr::null()),
                 cfg.as_ref().map(|s| s.as_ptr()).unwrap_or(std::ptr::null()),
             )
         };
         if handle.is_null() {
-            return Err(format!("kylin_asr_create failed: {}", Self::last_error_of(&lib)));
+            return Err(format!("kylin_audio_asr_create failed: {}", Self::last_error_of(&lib)));
         }
         Ok(Asr { lib, handle })
     }
@@ -152,7 +152,7 @@ impl Asr {
         Self::last_error_of(&self.lib)
     }
 
-    /// Recognize PCM -> `AsrResult` (KylinASR v2 contract).
+    /// Recognize PCM -> `AsrResult` (KylinAudio v2 contract).
     pub fn recognize_v2(&self, pcm: &[i16], sample_rate: i32, max_segments: usize) -> Result<AsrResult, String> {
         let mut lang = vec![0i8; 64];
         let mut dur: i64 = 0;
@@ -165,8 +165,8 @@ impl Asr {
         let rc = unsafe {
             let f: Symbol<RecognizeV2Fn> = self
                 .lib
-                .get(b"kylin_asr_recognize_v2\0")
-                .map_err(|e| format!("kylin_asr_recognize_v2 symbol missing: {}", e))?;
+                .get(b"kylin_audio_asr_recognize_v2\0")
+                .map_err(|e| format!("kylin_audio_asr_recognize_v2 symbol missing: {}", e))?;
             f(
                 self.handle,
                 pcm.as_ptr(),
@@ -180,7 +180,7 @@ impl Asr {
             )
         };
         if rc < 0 {
-            return Err(format!("kylin_asr_recognize_v2 error {}: {}", rc, self.last_error()));
+            return Err(format!("kylin_audio_asr_recognize_v2 error {}: {}", rc, self.last_error()));
         }
         let segments = segs[..rc as usize]
             .iter()
@@ -208,7 +208,7 @@ impl Asr {
 impl Drop for Asr {
     fn drop(&mut self) {
         unsafe {
-            if let Ok(f) = self.lib.get::<DestroyFn>(b"kylin_asr_destroy\0") {
+            if let Ok(f) = self.lib.get::<DestroyFn>(b"kylin_audio_asr_destroy\0") {
                 f(self.handle);
             }
         }

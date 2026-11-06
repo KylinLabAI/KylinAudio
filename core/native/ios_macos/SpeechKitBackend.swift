@@ -13,7 +13,7 @@ struct KylinSegment {
     let text: String
     let startSec: Double
     let endSec: Double
-    /// 1.0 when the platform exposes no per-segment confidence (KylinASR semantics).
+    /// 1.0 when the platform exposes no per-segment confidence (KylinAudio semantics).
     let confidence: Double
 
     init(text: String, startSec: Double, endSec: Double, confidence: Double = 1.0) {
@@ -173,7 +173,7 @@ final class SpeechKitBackend {
         }
     }
 
-    /// KylinASR availability(): speech service supported on this OS && authorized.
+    /// KylinAudio availability(): speech service supported on this OS && authorized.
     /// Authorization must be granted first (see [requestAuthorization]).
     static func availability() -> Bool {
 #if os(iOS)
@@ -199,7 +199,7 @@ final class SpeechKitBackend {
     func recognize(pcm16_16kMono samples: [Int16]) -> [KylinSegment] {
         guard !samples.isEmpty else { return [] }
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kylin_asr_\(UUID().uuidString).wav")
+            .appendingPathComponent("kylin_audio_\(UUID().uuidString).wav")
         do {
             try WavWriter.write16kMonoWav(pcm: samples, to: url)
             defer { try? FileManager.default.removeItem(at: url) }

@@ -12,14 +12,14 @@ staging root; `scripts/build.py` is the only build entry, OutputFolder §0 / §9
 
 ```
 build/
-├── android-arm64/release/stage/libkylin_asr.so   # arm64-v8a devices (minSdk 24)
-├── android-x64/release/stage/libkylin_asr.so     # x86_64 emulator
+├── android-arm64/release/stage/libkylin_audio.so   # arm64-v8a devices (minSdk 24)
+├── android-x64/release/stage/libkylin_audio.so     # x86_64 emulator
 ├── <platform>/release/obj/apple/                 # `--out` target of package_apple.sh
-│   ├── macos/libkylin_asr.dylib                  # universal (arm64 + x86_64), dlopen/FFI
-│   ├── macos/libkylin_asr.a                      # universal static
-│   ├── ios-device/libkylin_asr.a                 # aarch64-apple-ios (static)
-│   ├── ios-simulator/libkylin_asr.a              # aarch64-apple-ios-sim (static)
-│   └── KylinASR.xcframework/                     # assembled macos + ios + ios-sim slices
+│   ├── macos/libkylin_audio.dylib                  # universal (arm64 + x86_64), dlopen/FFI
+│   ├── macos/libkylin_audio.a                      # universal static
+│   ├── ios-device/libkylin_audio.a                 # aarch64-apple-ios (static)
+│   ├── ios-simulator/libkylin_audio.a              # aarch64-apple-ios-sim (static)
+│   └── KylinAudio.xcframework/                     # assembled macos + ios + ios-sim slices
 └── dist/                                         # delivery staging root (package → publish)
 ```
 
@@ -54,11 +54,11 @@ Requirements (one-time):
 
 If nothing is installed, the script prints exact install commands and exits 1.
 
-On-device deployment (consumer side): ship `libkylin_asr.so` as
-`app/src/main/jniLibs/arm64-v8a/libkylin_asr.so`; the JNI glue in
+On-device deployment (consumer side): ship `libkylin_audio.so` as
+`app/src/main/jniLibs/arm64-v8a/libkylin_audio.so`; the JNI glue in
 `core/native/android/SpeechRecognizerBackend.kt` dlopens it through the
-`kylin_asr_*` C ABI. Bundle the ggml model as an asset and pass its
-absolute path to `kylin_asr_create`.
+`kylin_audio_*` C ABI. Bundle the ggml model as an asset and pass its
+absolute path to `kylin_audio_asr_create`.
 
 ## 3. Apple build (macOS + iOS)
 
@@ -76,18 +76,18 @@ Requirements:
 
 The macOS part produces both a universal **dylib** (for dlopen consumers such
 as the Python wrapper and `scripts/mobile_bench.py`) and a universal **static
-lib**. iOS slices are static (`libkylin_asr.a`) because iOS apps link static
+lib**. iOS slices are static (`libkylin_audio.a`) because iOS apps link static
 libraries. `xcodebuild -create-xcframework` assembles
-`<OUT>/KylinASR.xcframework` (default `build/host/release/obj/apple/`, or
+`<OUT>/KylinAudio.xcframework` (default `build/host/release/obj/apple/`, or
 `build/ios-arm64/release/obj/apple/` when driven by `scripts/build.py`) with
-`kylin_asr.h` as the module header.
+`kylin_audio.h` as the module header.
 
 If the iOS toolchain/SDK is missing, the script skips the iOS slices with
 clear instructions and still produces a macOS-only xcframework.
 
-Xcode consumption: drag `KylinASR.xcframework` into the app target ("Embed &
+Xcode consumption: drag `KylinAudio.xcframework` into the app target ("Embed &
 Sign" is only needed for dynamic slices; the static slices link directly),
-then call the `kylin_asr_*` / `kylin_vad_*` C ABI from Swift/C.
+then call the `kylin_audio_*` / `kylin_audio_vad_*` C ABI from Swift/C.
 
 ## 4. Benchmark procedure
 
@@ -95,8 +95,8 @@ then call the `kylin_asr_*` / `kylin_vad_*` C ABI from Swift/C.
 
 | Metric | Definition |
 | --- | --- |
-| cold load | native lib load (module import → `ctypes.CDLL`) + engine/model load (`kylin_asr_create`) |
-| wall time | per-`kylin_asr_recognize` call; mean / min / max over N runs (1 untimed warmup) |
+| cold load | native lib load (module import → `ctypes.CDLL`) + engine/model load (`kylin_audio_asr_create`) |
+| wall time | per-`kylin_audio_asr_recognize` call; mean / min / max over N runs (1 untimed warmup) |
 | RTF | `audio_secs / wall_secs` (mean) — > 1.0 means faster than real time |
 | peak RSS | Python host: `resource.getrusage(RUSAGE_SELF).ru_maxrss` (bytes on macOS, KiB on Linux, normalized to MB) |
 
@@ -112,16 +112,16 @@ python3 scripts/mobile_bench.py --model models/whisper/ggml-tiny.bin --runs 10
 
 Android/iOS device measurement (PENDING HUMAN VERIFICATION) — the Python
 wrapper does not run on device, so use a thin native host that loads the
-same artifacts and times the same two call sites (`kylin_asr_create`,
-`kylin_asr_recognize`):
+same artifacts and times the same two call sites (`kylin_audio_asr_create`,
+`kylin_audio_asr_recognize`):
 
 - **Android**: build a small CLI from `examples/core_only` for
-  `aarch64-linux-android`, then `adb push` the binary + `libkylin_asr.so` +
+  `aarch64-linux-android`, then `adb push` the binary + `libkylin_audio.so` +
   ggml model + a 16 kHz mono WAV into `/data/local/tmp/` and run it via
   `adb shell`. Read peak memory from `VmHWM` in `/proc/<pid>/status` (or
   `Debug.getMemoryInfo()` in an app host).
 - **iOS**: run an equivalent Swift/C harness on device (or simulator)
-  linked against `KylinASR.xcframework`, e.g. an XCTest `measure` block.
+  linked against `KylinAudio.xcframework`, e.g. an XCTest `measure` block.
   iOS peak-memory equivalent of RSS: `task_vm_info.phys_footprint` via
   `mach task_info` (includes compressed memory; the number to record).
 

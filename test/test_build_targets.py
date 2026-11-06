@@ -40,7 +40,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_PY = REPO_ROOT / "scripts" / "build.py"
-_spec = importlib.util.spec_from_file_location("kylinasr_build", BUILD_PY)
+_spec = importlib.util.spec_from_file_location("kylinaudio_build", BUILD_PY)
 build = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(build)
 
@@ -349,13 +349,13 @@ class CargoTargetDirTest(unittest.TestCase):
 class AssetSlotTest(unittest.TestCase):
     def test_language_binding_publishes_under_a_composite_slot(self):
         # PackageConfig §2.2 / §4: a binding must NOT collapse onto the bare platform.
-        m = build.ASSET_NAME_RE.match("kylinasr-v0.1.0-rc1-python-any.whl")
+        m = build.ASSET_NAME_RE.match("kylinaudio-v0.1.0-rc1-python-any.whl")
         self.assertIsNotNone(m)
         self.assertEqual(build.publish_slot(m.group("language"), m.group("platform")),
                          "python-any")
 
     def test_native_core_publishes_under_its_platform_slot(self):
-        m = build.ASSET_NAME_RE.match("kylinasr-v0.1.0-rc1-darwin-arm64.zip")
+        m = build.ASSET_NAME_RE.match("kylinaudio-v0.1.0-rc1-darwin-arm64.zip")
         self.assertIsNotNone(m)
         self.assertIsNone(m.group("language"))
         self.assertEqual(build.publish_slot(m.group("language"), m.group("platform")),
@@ -365,7 +365,7 @@ class AssetSlotTest(unittest.TestCase):
         # macOS rsync carries `._<asset>` sidecars to the bridge; they must be skipped
         # loudly by `publish`, never published as if they were assets.
         self.assertIsNone(
-            build.ASSET_NAME_RE.match("._kylinasr-v0.1.0-rc1-darwin-arm64.zip"))
+            build.ASSET_NAME_RE.match("._kylinaudio-v0.1.0-rc1-darwin-arm64.zip"))
 
     def test_cpp_binding_uses_the_cplusplus_token(self):
         # ScriptContract §3.1: `cpp` is only a CLI alias; the ASSET TOKEN is `cplusplus`.
@@ -385,7 +385,7 @@ class AssetSlotTest(unittest.TestCase):
         # be two names for one deliverable (a synonym token split).
         self.assertNotIn("cpp", build.BINDING_TOKENS.values())
         m = build.ASSET_NAME_RE.match(
-            "kylinasr-v0.1.0-rc1-" + slot + ".tar.gz")
+            "kylinaudio-v0.1.0-rc1-" + slot + ".tar.gz")
         self.assertIsNotNone(m)
         self.assertEqual(m.group("language"), "cplusplus")
 
@@ -478,27 +478,27 @@ class CompletenessGateTest(unittest.TestCase):
         args = self._Args()
         args.lang = "cpp,dart,go,node,js-lite,kotlin,arkts"
         build.assert_complete(self._staged([
-            "kylinasr-v0.1.0-rc1-cplusplus-any.tar.gz",
-            "kylinasr-v0.1.0-rc1-dart-any.tar.gz",
-            "kylinasr-v0.1.0-rc1-go-any.tar.gz",
-            "kylinasr-v0.1.0-rc1-ts-any.tar.gz",
-            "kylinasr-v0.1.0-rc1-wasm-any.tar.gz",
-            "kylinasr-v0.1.0-rc1-kotlin-any.tar.gz",
-            "kylinasr-v0.1.0-rc1-arkts-any.tar.gz",
+            "kylinaudio-v0.1.0-rc1-cplusplus-any.tar.gz",
+            "kylinaudio-v0.1.0-rc1-dart-any.tar.gz",
+            "kylinaudio-v0.1.0-rc1-go-any.tar.gz",
+            "kylinaudio-v0.1.0-rc1-ts-any.tar.gz",
+            "kylinaudio-v0.1.0-rc1-wasm-any.tar.gz",
+            "kylinaudio-v0.1.0-rc1-kotlin-any.tar.gz",
+            "kylinaudio-v0.1.0-rc1-arkts-any.tar.gz",
         ]), args)
 
     def test_a_missing_language_fails_closed_under_strict(self):
         args = self._Args()
         args.lang = "cpp,go"
         with self.assertRaises(SystemExit):
-            build.assert_complete(self._staged(["kylinasr-v0.1.0-rc1-cplusplus-any.tar.gz"]), args)
+            build.assert_complete(self._staged(["kylinaudio-v0.1.0-rc1-cplusplus-any.tar.gz"]), args)
 
     def test_a_declared_language_with_no_token_fails_closed(self):
         # The synonym-token-split guard: a LANGS entry with no token has no checkable asset.
         args = self._Args()
         args.lang = "cpp,notalanguage"
         with self.assertRaises(SystemExit):
-            build.assert_complete(self._staged(["kylinasr-v0.1.0-rc1-cplusplus-any.tar.gz"]), args)
+            build.assert_complete(self._staged(["kylinaudio-v0.1.0-rc1-cplusplus-any.tar.gz"]), args)
 
     def test_local_best_effort_only_warns(self):
         # Local must WARN, not pass silently: assert on the printed warning, or a gate
@@ -511,7 +511,7 @@ class CompletenessGateTest(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             build.assert_complete(
-                self._staged(["kylinasr-v0.1.0-rc1-cplusplus-any.tar.gz"]), args)
+                self._staged(["kylinaudio-v0.1.0-rc1-cplusplus-any.tar.gz"]), args)
         self.assertIn("Warning", buf.getvalue())
         self.assertIn("go", buf.getvalue())
 
@@ -520,11 +520,11 @@ class CompletenessGateTest(unittest.TestCase):
         # no language segment, so the gate cannot and must not look for one.
         args = self._Args()
         args.lang = "rust"
-        build.assert_complete(self._staged(["kylinasr-v0.1.0-rc1-darwin-x64.zip"]), args)
+        build.assert_complete(self._staged(["kylinaudio-v0.1.0-rc1-darwin-x64.zip"]), args)
 
     def test_the_python_wheel_is_checked_not_exempt(self):
         # Regression guard for the classification itself: `python` stages
-        # `kylinasr-<v>-python-any.whl`, a real deliverable WITH a language segment, so
+        # `kylinaudio-<v>-python-any.whl`, a real deliverable WITH a language segment, so
         # it is NOT check-only — a declared `--lang python` that produced no wheel is the
         # missing-asset defect this gate exists to catch. Listing python in
         # CHECK_ONLY_LANGS made LANG_ASSET_TOKENS["python"] dead code and let a
@@ -533,14 +533,14 @@ class CompletenessGateTest(unittest.TestCase):
         self.assertEqual(build.LANG_ASSET_TOKENS["python"], "python")
         args = self._Args()
         args.lang = "python"
-        build.assert_complete(self._staged(["kylinasr-v0.1.0-rc1-python-any.whl"]), args)
+        build.assert_complete(self._staged(["kylinaudio-v0.1.0-rc1-python-any.whl"]), args)
         with self.assertRaises(SystemExit):
-            build.assert_complete(self._staged(["kylinasr-v0.1.0-rc1-darwin-x64.zip"]), args)
+            build.assert_complete(self._staged(["kylinaudio-v0.1.0-rc1-darwin-x64.zip"]), args)
 
     def test_a_core_slice_is_never_inspected_by_the_thin_gate(self):
         # The thin gate is SDK-only by construction: a per-platform core slice carries no
         # `<language>` segment, so it is skipped even though it legitimately embeds a lib.
-        build._assert_thin(self._staged(["kylinasr-v0.1.0-rc1-darwin-x64.zip"]), True)
+        build._assert_thin(self._staged(["kylinaudio-v0.1.0-rc1-darwin-x64.zip"]), True)
 
 
 class ReleaseNotesTest(unittest.TestCase):
@@ -686,8 +686,8 @@ class PublishNoteAttachmentTest(unittest.TestCase):
         try:
             dist = scratch / "dist"
             dist.mkdir()
-            for name in ("kylinasr-v0.1.0-darwin-arm64.zip",
-                         "kylinasr-v0.1.0-python-any.whl"):
+            for name in ("kylinaudio-v0.1.0-darwin-arm64.zip",
+                         "kylinaudio-v0.1.0-python-any.whl"):
                 (dist / name).write_bytes(b"payload")
             notes = scratch / "notes.md"
             notes.write_text("- 中文说明\n", encoding="utf-8")
@@ -745,7 +745,7 @@ class GateOrderingTest(unittest.TestCase):
             # expects to find it: build/<platform>/<config>/pkg/<asset>.
             stage = scratch / "fat" / "lib" / "darwin-arm64"
             stage.mkdir(parents=True)
-            (stage / "libkylin_asr.dylib").write_bytes(b"\xcf\xfa\xed\xfe")
+            (stage / "libkylin_audio.dylib").write_bytes(b"\xcf\xfa\xed\xfe")
             pkg = scratch / "darwin-x64" / "release" / "pkg"
             pkg.mkdir(parents=True)
             wrapper = pkg / ("%s-v0.1.0-rc1-go-any.tar.gz" % build.PRODUCT)
@@ -803,7 +803,7 @@ class GateOrderingTest(unittest.TestCase):
         try:
             stage = scratch / "lib" / "darwin-arm64"
             stage.mkdir(parents=True)
-            (stage / "libkylin_asr.dylib").write_bytes(b"\xcf\xfa\xed\xfe")
+            (stage / "libkylin_audio.dylib").write_bytes(b"\xcf\xfa\xed\xfe")
             wrapper = scratch / ("%s-v0.1.0-rc1-go-any.tar.gz" % build.PRODUCT)
             with tarfile.open(wrapper, "w:gz") as tar:
                 tar.add(str(scratch / "lib"), arcname="lib")
@@ -864,7 +864,7 @@ class ArchiveFormatTest(unittest.TestCase):
 
     def test_a_real_binding_bundle_layout_is_inspected(self):
         # The shape the thin gate actually has to open — what `binding_build` really
-        # stages: a NESTED tree (`./kylinasr.json`, `./include/…`,
+        # stages: a NESTED tree (`./kylinaudio.json`, `./include/…`,
         # `./wrappers/<dir>/…`), not a flat member. A flat-only test would pass on an
         # inspector that mishandled nested arcnames, which is the real risk here.
         import tarfile as _tarfile
@@ -875,9 +875,9 @@ class ArchiveFormatTest(unittest.TestCase):
             payload = scratch / "src"
             (payload / "wrappers" / "go").mkdir(parents=True)
             (payload / "include").mkdir()
-            (payload / "kylinasr.json").write_text('{"product": "kylinasr"}')
-            (payload / "include" / "kylin_asr.h").write_text("/* c abi */")
-            (payload / "wrappers" / "go" / "kylin_asr.go").write_text("package kylinasr")
+            (payload / "kylinaudio.json").write_text('{"product": "kylinaudio"}')
+            (payload / "include" / "kylin_audio.h").write_text("/* c abi */")
+            (payload / "wrappers" / "go" / "kylin_audio.go").write_text("package kylinaudio")
             archive = scratch / ("%s-v0.1.0-rc1-go-any.tar.gz" % build.PRODUCT)
             with _tarfile.open(str(archive), "w:gz") as tar:
                 tar.add(str(payload), arcname=".")
@@ -887,9 +887,9 @@ class ArchiveFormatTest(unittest.TestCase):
             # the thin gate's whole job is to walk this tree looking for core-lib paths.
             self.assertTrue(
                 any(m.endswith(build.PRODUCT + ".json") for m in members), members)
-            self.assertTrue(any(m.endswith("include/kylin_asr.h") for m in members), members)
+            self.assertTrue(any(m.endswith("include/kylin_audio.h") for m in members), members)
             self.assertTrue(
-                any("wrappers/go/kylin_asr.go" in m for m in members), members)
+                any("wrappers/go/kylin_audio.go" in m for m in members), members)
             # And it is genuinely THIN: no core-lib path anywhere in the tree.
             build._assert_thin({archive.name: archive}, True)
         finally:
@@ -918,7 +918,7 @@ class ArchiveFormatTest(unittest.TestCase):
             with self.subTest(ext=ext):
                 scratch = Path(tempfile.mkdtemp())
                 try:
-                    archive = scratch / ("kylinasr-v0.1.0-rc1-go-any" + ext)
+                    archive = scratch / ("kylinaudio-v0.1.0-rc1-go-any" + ext)
                     payload = scratch / "hello.txt"
                     payload.write_text("hi")
                     with tarfile.open(str(archive), mode) as tar:

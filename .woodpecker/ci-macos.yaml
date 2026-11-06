@@ -1,6 +1,6 @@
 # .woodpecker/ci-macos.yaml
 #
-# KylinASR SDK — PRE-RELEASE (vX.Y.Z-rcN): the macOS BUILDER workflow.
+# KylinAudio SDK — PRE-RELEASE (vX.Y.Z-rcN): the macOS BUILDER workflow.
 # Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml).
 #
 # The pre-release pipeline is THREE files, because ONE `.woodpecker/<name>.yaml` file is
@@ -16,7 +16,7 @@
 # This file is the WOODPECKER track (the source of truth: the repo is Gitee-hosted, and
 # this fleet has no forge webhook, so a pre-release is started manually with
 # RELEASE_TAG via the app-release-woodpecker-trigger skill). The `.github/workflows/`
-# files run on the private MIRROR KylinLabAI/KylinASR and cover a SUBSET — they cannot
+# files run on the private MIRROR KylinLabAI/KylinAudio and cover a SUBSET — they cannot
 # build `android-arm64` (needs the agent's NDK) or `ohos-arm64` (the DevEco native SDK
 # is Windows-only and is not installed on a GitHub-hosted runner), and they do not stage
 # the thin wrappers. So the tracks are COMPLEMENTARY, not identical: this track is the
@@ -26,9 +26,9 @@
 #
 # ── What this host produces ──────────────────────────────────────────────────
 # This host produces (see the coverage note above for how the two tracks divide):
-#   kylinasr-<v>-darwin-x64.zip,  kylinasr-<v>-darwin-arm64.zip,
-#   kylinasr-<v>-ios-arm64.zip,   kylinasr-<v>-android-arm64.zip,
-#   kylinasr-<v>-python-any.whl,  and the seven thin wrappers
+#   kylinaudio-<v>-darwin-x64.zip,  kylinaudio-<v>-darwin-arm64.zip,
+#   kylinaudio-<v>-ios-arm64.zip,   kylinaudio-<v>-android-arm64.zip,
+#   kylinaudio-<v>-python-any.whl,  and the seven thin wrappers
 #   (cplusplus/dart/go/ts/wasm/kotlin/arkts -any.tar.gz)
 # `linux-x64`, `windows-x64` and `ohos-arm64` come from ci-windows.yaml.
 # There is NO `wasm32` row: `wasm32` is a BUILD-STAGE-ONLY slug that never enters an
@@ -43,15 +43,15 @@
 #   * full local proof of the script contract for this repo:
 #       python3 scripts/build.py build --lang rust --platform darwin-x64 \
 #         --version v0.1.0-rc1 --allow-cross --strict
-#     → build/darwin-x64/release/pkg/kylinasr-v0.1.0-rc1-darwin-x64.zip
+#     → build/darwin-x64/release/pkg/kylinaudio-v0.1.0-rc1-darwin-x64.zip
 #   * the Intel agent is `darwin/amd64`, so darwin-arm64 is a CROSS build and carries
 #     `--allow-cross` (ScriptContract §3.2); ios-arm64 likewise.
 #
 # ── Distribution policy ──────────────────────────────────────────────────────
-# Pre-release = KylinArtifacts ONLY (internal QA channel, product `kylinasr`), published
+# Pre-release = KylinArtifacts ONLY (internal QA channel, product `kylinaudio`), published
 # by the hub as a non-official release. Never a GitHub/Gitee release on this track.
 # `publish` attaches --release-type itself (non-official for -rcN); the caller never
-# passes it (Engine §4.4). QA pulls with `kyart pull --product kylinasr --version <tag>`.
+# passes it (Engine §4.4). QA pulls with `kyart pull --product kylinaudio --version <tag>`.
 #
 # ── Backend notes (this fork: self-hosted agents, LOCAL backend) ──────────────
 # * image: the local backend EXECUTES `image` — it IS the step's shell. Use `bash`
@@ -89,12 +89,12 @@ steps:
   - name: build-macos
     image: bash
     environment:
-      PRODUCT: kylinasr
+      PRODUCT: kylinaudio
       SCRIPT: scripts/build.py
       ANDROID_NDK_HOME: '/Users/kylin/Library/Android/sdk/ndk/28.2.13676358'
       # KylinArtifacts tooling for the pull step — provisioned EXPLICITLY, never via an
       # ambient agent-env anchor: whether the launcher exports KYLIN_OPC_DIR is not a
-      # fleet guarantee, and the store is PRIVATE, so pull-kylinasr.py's unauthenticated
+      # fleet guarantee, and the store is PRIVATE, so pull-kylinaudio.py's unauthenticated
       # fallback clone would 401. Same shape as ci-hub.yaml (one credential vocabulary
       # across the whole pipeline).
       KYLINARTIFACTS_VERSION: master
@@ -128,26 +128,26 @@ steps:
       # Version gate (Rule 8): the tag must agree with the repo's version file
       # before any build minute is spent. A pre-release tag carries the -rcN
       # suffix on top of the base version, so the base is what is compared
-      # (v0.1.0-rc1 -> 0.1.0 vs kylin_asr.version v0.1.0).
+      # (v0.1.0-rc1 -> 0.1.0 vs kylin_audio.version v0.1.0).
       - |
         tag_base="$${TAG#v}"; tag_base="$${tag_base%%-*}"
-        file_ver="$(tr -d '[:space:]' < kylin_asr.version)"; file_ver="$${file_ver#v}"
+        file_ver="$(tr -d '[:space:]' < kylin_audio.version)"; file_ver="$${file_ver#v}"
         if [ -z "$file_ver" ]; then
-          echo "ERROR: no version in kylin_asr.version"; exit 1
+          echo "ERROR: no version in kylin_audio.version"; exit 1
         fi
         if [ "$tag_base" != "$file_ver" ]; then
-          echo "ERROR: tag $TAG base '$tag_base' != kylin_asr.version '$file_ver'"; exit 1
+          echo "ERROR: tag $TAG base '$tag_base' != kylin_audio.version '$file_ver'"; exit 1
         fi
       # Materialize the declared KylinArtifacts closure BEFORE build/test
       # (woodpecker-setup.md §6 / consume-kylin-sdk: the canonical consumer flow is
-      # scripts/pull-kylinasr.py -> `kyart install`, never a git clone of a source package
+      # scripts/pull-kylinaudio.py -> `kyart install`, never a git clone of a source package
       # and never a hand-copied binary). BEST-EFFORT on purpose: the declared package is
       # this repository's own product, so before the first publish `kyart install` fails
       # with "product not found" and the build simply keeps using the tree it just built
-      # (`python_test` pins KYLINASR_LIB to the artifact it staged, so a stale vendor/ copy
+      # (`python_test` pins KYLINAUDIO_LIB to the artifact it staged, so a stale vendor/ copy
       # can never shadow it). It must therefore never fail the build — but once the product
       # exists in the store it materializes on every run, which is what keeps the wrapper's
-      # loader contract (KYLINASR_DIR -> vendor/ -> build/) honest.
+      # loader contract (KYLINAUDIO_DIR -> vendor/ -> build/) honest.
       # The credentials are exported in the SAME command block (Rule 19) so they are in
       # scope for the tooling clone and for the `kyart install` that follows.
       - export GITHUB_TOKEN="$GH_CI_PUBLIC_TOKEN"
@@ -166,7 +166,7 @@ steps:
       # workflows on the local backend, so drop a stale checkout first.
       - rm -rf "$KYLINARTIFACTS_DIR"
       - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" "$KYLINARTIFACTS_REPO" "$KYLINARTIFACTS_DIR"
-      - "python3 scripts/pull-kylinasr.py || echo 'notice kylinasr not materialized (first publish pending) - the build uses the tree it just built'"
+      - "python3 scripts/pull-kylinaudio.py || echo 'notice kylinaudio not materialized (first publish pending) - the build uses the tree it just built'"
       # Smoke tests for every language this agent hosts. `--lang` is EXPLICIT: the script
       # defaults to `all`, and under `--strict` an absent toolchain is FATAL, not a skip —
       # this set is exactly what kylin-mac provably has (see the evidence block):
@@ -217,7 +217,7 @@ steps:
       - python3 "$SCRIPT" build --platform darwin-x64 --lang cpp,dart,go,node,js-lite,kotlin,arkts --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform darwin-x64 --lang cpp,dart,go,node,js-lite,kotlin,arkts --version "$TAG" --allow-cross --strict
       # ios-arm64 — `rust_build` additionally runs scripts/package_apple.sh and zips the
-      # KylinASR.xcframework, which IS the iOS deliverable (the repo's own apple-package job).
+      # KylinAudio.xcframework, which IS the iOS deliverable (the repo's own apple-package job).
       - python3 "$SCRIPT" build --platform ios-arm64 --lang rust --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
       # android-arm64 (NDK): build.py HARD-FAILS without cargo-ndk + ANDROID_NDK_HOME,

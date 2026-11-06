@@ -3,7 +3,7 @@
   "result_contract": {
     "shape": "AsrResult",
     "fields": {
-      "fullText": "string — re-joined segment texts (KylinASR AsrResult)",
+      "fullText": "string — re-joined segment texts (KylinAudio AsrResult)",
       "language": "string — BCP-47-ish tag (zh/en/...)",
       "durationMs": "int — total audio duration in ms",
       "segments": "AsrSegment[] — {text, start_ms, end_ms, confidence}"

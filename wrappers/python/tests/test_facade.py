@@ -1,11 +1,11 @@
 """Tests for the high-level Python facades (P3).
 
 Covers:
-  * `WhisperASR` — KylinASR `transcribe(bytes) -> str`
+  * `WhisperASR` — KylinAudio `transcribe(bytes) -> str`
   * `CloudAsrProvider` — opt-in HTTP provider (whisper `/inference` contract),
-    imported from `kylin_asr.extras` (kept out of the thin wrapper).
+    imported from `kylin_audio.extras` (kept out of the thin wrapper).
 
-The real-model `transcribe` E2E is skipped unless `KYLIN_ASR_MODEL` points at a
+The real-model `transcribe` E2E is skipped unless `KYLIN_AUDIO_MODEL` points at a
 downloaded ggml model (see `scripts/fetch_model.sh`).
 """
 import io
@@ -20,20 +20,20 @@ import urllib.error
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from kylin_asr import (  # noqa: E402
+from kylin_audio import (  # noqa: E402
     AsrResult,
     AsrSegment,
     WhisperASR,
     parse_wav_bytes,
 )
-from kylin_asr.extras import CloudAsrProvider  # noqa: E402
-import kylin_asr.kylin_asr as kylin_asr  # noqa: E402
-import kylin_asr.extras as kylin_extras  # noqa: E402
+from kylin_audio.extras import CloudAsrProvider  # noqa: E402
+import kylin_audio.kylin_audio as kylin_audio  # noqa: E402
+import kylin_audio.extras as kylin_extras  # noqa: E402
 
-MODEL = os.environ.get("KYLIN_ASR_MODEL", "")
+MODEL = os.environ.get("KYLIN_AUDIO_MODEL", "")
 needs_model = pytest.mark.skipif(
     not MODEL or not os.path.exists(MODEL),
-    reason="set KYLIN_ASR_MODEL to a ggml model path to run real-model tests",
+    reason="set KYLIN_AUDIO_MODEL to a ggml model path to run real-model tests",
 )
 
 
@@ -120,7 +120,7 @@ def test_parse_wav_bytes_rejects_truncated_data_chunk():
 
 @needs_model
 def test_whisper_asr_transcribe_bytes_returns_str():
-    # KylinASR ASREngine contract: bytes in, transcript string out.
+    # KylinAudio ASREngine contract: bytes in, transcript string out.
     sr = 16000
     pcm = [0] * sr + sine_pcm(sr, 0.6, 440.0, 0.5) + [0] * (sr // 2)
     wav = build_wav_bytes(sr, pcm)
@@ -140,7 +140,7 @@ def test_whisper_asr_vad_filter_off_still_transcribes():
 
 # ------------------------- D3: injectable engines -------------------------
 
-class _FakeEngine(kylin_asr.AsrEngine):
+class _FakeEngine(kylin_audio.AsrEngine):
     """Deterministic engine stub — no audio parsing, no native model."""
 
     def __init__(self, text="fake transcript"):
@@ -184,12 +184,12 @@ def test_whisper_cpp_engine_demo_transcribe_and_recognize():
     # model_path=None -> deterministic Demo backend (no weights, hermetic).
     sr = 16000
     wav = build_wav_bytes(sr, [0] * sr + sine_pcm(sr, 0.5, 440.0, 0.5) + [0] * (sr // 2))
-    engine = kylin_asr.WhisperCppEngine()
+    engine = kylin_audio.WhisperCppEngine()
     try:
         text = engine.transcribe(wav)
-        assert text.startswith("kylin-asr-demo://tokens/")
+        assert text.startswith("kylin-audio-demo://tokens/")
         res = engine.recognize(wav)
-        assert res.fullText.startswith("kylin-asr-demo://tokens/")
+        assert res.fullText.startswith("kylin-audio-demo://tokens/")
         assert res.durationMs > 0
         assert res.segments and res.segments[0].text
         assert 0.0 <= res.segments[0].confidence <= 1.0
@@ -331,3 +331,4 @@ def test_build_multipart_escapes_disposition_values():
     assert b"\r\n\r\nzh\"x\r\n" in body  # value raw in body
     assert b'filename="a\\"b%0D%0Ac.wav"' in body
     assert b"\r\nc.wav" not in body  # raw CRLF neutralized
+

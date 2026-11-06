@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Consume the `kylinasr` Kylin SDK binary in this repo via kyart (artifact-cli).
+"""Consume the `kylinaudio` Kylin SDK binary in this repo via kyart (artifact-cli).
 
 This is the consumer-side script the `consume-kylin-sdk` skill wraps. It is the
 only place this repo hard-codes the product name; devs and CI run this script,
@@ -17,7 +17,7 @@ never `kyart` flags by hand. It:
      install resolves the whole dependency CLOSURE: each package declares its own
      runtime requirements in its in-package `<product>.json` (`dependencies`), and
      `kylinartifacts.lock` records the closure (each entry direct / transitive).
-  4. Prints the env contract (e.g. `export KYLINASR_DIR=...`) for the loader.
+  4. Prints the env contract (e.g. `export KYLINAUDIO_DIR=...`) for the loader.
 
 Verification (sha256, fail-closed) is built into kyart; the consumer never
 re-implements it. Deterministic and cross-platform (Python 3 stdlib only).
@@ -40,13 +40,13 @@ MANIFEST_SCHEMA_VERSION = "1.0.0"
 # left as None so the repo's committed kylinartifacts.json owns the pin — the skill
 # forbids hard-coded version defaults in the pull wrapper (a repo would otherwise
 # silently freeze on an old rc). Pass --version to override the manifest's pin.
-PRODUCT = "kylinasr"
+PRODUCT = "kylinaudio"
 VERSION = None
-LINK_DIR = Path("vendor") / "kylinasr"  # DEFAULT_LINK_DIR in kyart is "vendor"
+LINK_DIR = Path("vendor") / "kylinaudio"  # DEFAULT_LINK_DIR in kyart is "vendor"
 
 
 def log(msg):
-    print("[pull-kylinasr] " + str(msg), file=sys.stderr)
+    print("[pull-kylinaudio] " + str(msg), file=sys.stderr)
 
 
 def resolve_kyart(explicit_dir):
@@ -123,12 +123,12 @@ def ensure_manifest(repo_root, product, version):
 
 
 def env_var_for(product):
-    """KYLINASR_DIR-style contract name from a product slug."""
+    """KYLINAUDIO_DIR-style contract name from a product slug."""
     return (product.replace("-", "").upper() + "_DIR")
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Consume the kylinasr Kylin SDK binary via kyart.")
+    ap = argparse.ArgumentParser(description="Consume the kylinaudio Kylin SDK binary via kyart.")
     ap.add_argument("--product", default=PRODUCT)
     ap.add_argument("--version", default=VERSION)
     ap.add_argument("--kylinartifacts-dir")
@@ -146,7 +146,7 @@ def main():
     ensure_manifest(repo_root, args.product, args.version)
 
     # `install` reads the committed kylinartifacts.json, pulls + links the pinned
-    # package into vendor/kylinasr/ (DEFAULT_LINK_DIR = "vendor"), and writes the
+    # package into vendor/kylinaudio/ (DEFAULT_LINK_DIR = "vendor"), and writes the
     # lock. NON-frozen on purpose: a single committed lock records one host platform,
     # so `--frozen` would link THAT platform's binary on every runner (a silently
     # wrong arch rather than an error). Non-frozen resolves

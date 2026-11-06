@@ -1,15 +1,15 @@
-# How to build and launch KylinASR
+# How to build and launch KylinAudio
 
-This guide explains how to rebuild KylinASR locally and exercise it, for feature verification and daily development.
+This guide explains how to rebuild KylinAudio locally and exercise it, for feature verification and daily development.
 
-All commands run from the repository root (the directory that contains `scripts/`). The single cross-platform entry point is `scripts/build.py` (stdlib-only Python 3; macOS / Linux / Windows). There is no `dev` subcommand: KylinASR is a multi-language **SDK library** (Rust core + C ABI + language bindings), not an application, so "launch" means loading the built native library from an example, a wrapper, or a test harness.
+All commands run from the repository root (the directory that contains `scripts/`). The single cross-platform entry point is `scripts/build.py` (stdlib-only Python 3; macOS / Linux / Windows). There is no `dev` subcommand: KylinAudio is a multi-language **SDK library** (Rust core + C ABI + language bindings), not an application, so "launch" means loading the built native library from an example, a wrapper, or a test harness.
 
 ---
 
 ## What this repository is
 
 - **Classification: SDK library** — no app, no bundle id, no server/daemon component, therefore no ports.
-- Layers: `core/local` (Rust VAD + ASR, cdylib/staticlib, stable C ABI `kylin_vad_*` / `kylin_asr_*`), `core/native` (per-platform FFI glue: iOS/macOS, Android JNI, Windows P/Invoke, OHOS NAPI), `core/cloud` (placeholder, not implemented in v0.1.0).
+- Layers: `core/local` (Rust VAD + ASR, cdylib/staticlib, stable C ABI `kylin_audio_vad_*` / `kylin_audio_*`), `core/native` (per-platform FFI glue: iOS/macOS, Android JNI, Windows P/Invoke, OHOS NAPI), `core/cloud` (placeholder, not implemented in v0.1.0).
 - Bindings: `wrappers/python` is the only implemented binding (ctypes); `wrappers/cpp` is a header plus the C example; `go` / `java` / `ts` / `dart` / `node` / `js-lite` / `kotlin` / `arkts` are thin skeletons or source-copy packages.
 - Target platforms: `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `windows-x64`, `ios-arm64`, `ios-sim-*`, `android-arm64`, `android-x64`, `ohos-arm64`, `wasm32` (the last four are cross-built from the host types listed in `scripts/README.md`).
 
@@ -28,12 +28,12 @@ Steps performed:
 1. `cargo build --profile release --target <triple>` with `CARGO_TARGET_DIR` redirected into `build/<platform>/release/obj`
 2. C header + shared/static library staged into `build/<platform>/release/{lib,stage}`
 3. Python wheel built by `pip wheel` into `build/<platform>/release/pkg/`
-4. The script prints `KYLINASR_LIB=<path to the built library file>`
+4. The script prints `KYLINAUDIO_LIB=<path to the built library file>`
 
 Key parameters:
 
 - `--platform` defaults to `auto` = the host-native slug. Anything not host-native needs `--allow-cross` (e.g. `ios-arm64` on a Mac).
-- `--version` defaults to the manifest probe (`kylin_asr.version` / `Cargo.toml`), i.e. `v0.1.0` here. Pass it explicitly to match a source tag.
+- `--version` defaults to the manifest probe (`kylin_audio.version` / `Cargo.toml`), i.e. `v0.1.0` here. Pass it explicitly to match a source tag.
 - `--lang` defaults to `all` (rust, python, swift, cpp, dart, go, node, js-lite, kotlin, arkts). A bare `build --strict` will fail on any host missing one of the probed toolchains (`cpp` → `cc`, `dart` → `flutter`, `swift` → `xcrun`); narrow it with `--lang`. The pure source-copy wrappers (`go`, `node`, `js-lite`, `kotlin`, `arkts`) are exempt from the build-phase probe.
 - `--strict` makes a missing toolchain fatal (CI semantics). Without it the script prints `skip [lang]` and continues; treat a `skip` line as a failure for release work.
 - `--features cuda` enables the whisper.cpp CUDA backend; Linux/Windows only — on macOS the script refuses with a one-line reason.
@@ -81,7 +81,7 @@ Set `CARGO_TARGET_DIR=build/host/release/obj` in the environment for the session
 python3 scripts/build.py test --lang rust,python --version v0.1.0 --strict
 ```
 
-- `rust`: `cargo fmt --all -- --check`, `cargo clippy` at warn level, `cargo test`, plus the real-model gates when `KYLINASR_WHISPER_MODEL` is set.
+- `rust`: `cargo fmt --all -- --check`, `cargo clippy` at warn level, `cargo test`, plus the real-model gates when `KYLINAUDIO_WHISPER_MODEL` is set.
 - `python`: pytest (`test/test_infra.py`, …), `test/run_test.py`, and the Python E2E in `wrappers/python/tests`.
 - `test --lang all` additionally runs the cross-language conformance harness `test/conformance/run.py`; it self-skips (exit 0) when no native lib or no real-speech model is present, so a green skip does not certify cross-language consistency.
 - `--no-conformance` suppresses that second layer.
@@ -103,13 +103,13 @@ For real speech, fetch a ggml model and point the wrapper at it:
 ./scripts/fetch_model.sh base      # -> models/whisper/ggml-base.bin (SHA256-verified)
 ```
 
-Then point `KYLINASR_WHISPER_MODEL` at the absolute path of that file.
+Then point `KYLINAUDIO_WHISPER_MODEL` at the absolute path of that file.
 
 `fetch_model.sh` is a bash script (curl + `sha256sum`/`shasum`), so it needs a POSIX shell; on Windows the same `ggml-*.bin` can be downloaded from `https://huggingface.co/ggerganov/whisper.cpp/resolve/main` and checked against the SHA256 listed in the script.
 
 `WhisperASR` also resolves `<repo>/models/whisper/ggml-{size}.bin` by convention, or accepts `model_path=` explicitly.
 
-Library resolution order in the wrappers: `KYLINASR_LIB` (a file) → `KYLINASR_DIR` (package root) → `<repo>/vendor/kylinasr/` → `wrappers/python/vendor/` → `build/<platform>/<config>/{bin,stage/lib,lib}` → system linker.
+Library resolution order in the wrappers: `KYLINAUDIO_LIB` (a file) → `KYLINAUDIO_DIR` (package root) → `<repo>/vendor/kylinaudio/` → `wrappers/python/vendor/` → `build/<platform>/<config>/{bin,stage/lib,lib}` → system linker.
 
 ### C example (direct C ABI, no wrapper)
 
@@ -128,11 +128,11 @@ make                 # links ../../build/<platform>/release/stage/lib
 ```bash
 ./scripts/build_android.sh                                   # arm64-v8a + x86_64 emulator, minSdk 24
 TARGETS="aarch64-linux-android" ./scripts/build_android.sh
-./scripts/package_apple.sh                # macOS universal dylib/.a + iOS slices + KylinASR.xcframework
+./scripts/package_apple.sh                # macOS universal dylib/.a + iOS slices + KylinAudio.xcframework
 ./scripts/package_apple.sh --macos-only   # macOS slices only
 ```
 
-Android needs `rustup target add aarch64-linux-android x86_64-linux-android`, an NDK r25+ (`ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT` / `ANDROID_HOME/ndk`), `cargo-ndk` preferred and CMake ≥ 3.22. Apple needs the four Rust targets plus Xcode with the iOS SDK; missing iOS SDK skips the iOS slices with instructions and still produces a macOS-only xcframework. Outputs land under `build/<platform>/release/stage/libkylin_asr.so` and `build/.../obj/apple/`.
+Android needs `rustup target add aarch64-linux-android x86_64-linux-android`, an NDK r25+ (`ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT` / `ANDROID_HOME/ndk`), `cargo-ndk` preferred and CMake ≥ 3.22. Apple needs the four Rust targets plus Xcode with the iOS SDK; missing iOS SDK skips the iOS slices with instructions and still produces a macOS-only xcframework. Outputs land under `build/<platform>/release/stage/libkylin_audio.so` and `build/.../obj/apple/`.
 
 ### Benchmark (desktop methodology reference)
 
@@ -150,7 +150,7 @@ On-device numbers are still pending human verification (`docs/mobile-deployment.
 ```bash
 python3 scripts/build.py build   --lang rust,python --platform <slug> --version v0.1.0 --strict
 python3 scripts/build.py package --lang rust,python --platform <slug> --version v0.1.0 --strict
-#   -> build/<slug>/release/{bin,lib,stage,pkg} and build/dist/kylinasr-v0.1.0-<slug>.zip
+#   -> build/<slug>/release/{bin,lib,stage,pkg} and build/dist/kylinaudio-v0.1.0-<slug>.zip
 ```
 
 `build` and `package` are two separate invocations (one subcommand per call). `package` collects only `pkg/`, applies the thin-wrapper gate and the completeness gate before copying anything into `build/dist/`. Repeat per platform slug, or let the CI matrix do it.
@@ -167,12 +167,12 @@ It attaches the annotated tag message of `<version>` as the store release body (
 Consumers do not build from source; they pull the published artifact:
 
 ```bash
-python3 scripts/pull-kylinasr.py
+python3 scripts/pull-kylinaudio.py
 ```
 
-Then point `KYLINASR_DIR` at `vendor/kylinasr`.
+Then point `KYLINAUDIO_DIR` at `vendor/kylinaudio`.
 
-Per `README.md`, `kylinasr` is not yet present in KylinArtifacts (`kyart install` reports `product 'kylinasr' not found`), so this pull currently fails best-effort and `kylinartifacts.lock` does not exist yet.
+Per `README.md`, `kylinaudio` is not yet present in KylinArtifacts (`kyart install` reports `product 'kylinaudio' not found`), so this pull currently fails best-effort and `kylinartifacts.lock` does not exist yet.
 
 ---
 
@@ -180,8 +180,8 @@ Per `README.md`, `kylinasr` is not yet present in KylinArtifacts (`kyart install
 
 - **No `dev` subcommand.** There is no app and no detectable hot-reload loop; the cheapest daily check is `python3 scripts/build.py test --dry-run`.
 - **`build/` is the only artifact root.** `build/<platform>/<config>/{gen,obj,lib,bin,stage,test,pkg}` plus `build/dist/`; never `target/`, never a second `dist/`. Do not `git add` build output.
-- **Version source** is `kylin_asr.version` (`v0.1.0`), with `Cargo.toml` as the manifest fallback.
-- **Environment variables**: `KYLINASR_LIB` (library file), `KYLINASR_DIR` (pulled package root), `KYLINASR_WHISPER_MODEL` / `KYLIN_ASR_MODEL` (real-model test gates). There are no ports, daemons, config files or credentials involved.
+- **Version source** is `kylin_audio.version` (`v0.1.0`), with `Cargo.toml` as the manifest fallback.
+- **Environment variables**: `KYLINAUDIO_LIB` (library file), `KYLINAUDIO_DIR` (pulled package root), `KYLINAUDIO_WHISPER_MODEL` / `KYLIN_ASR_MODEL` (real-model test gates). There are no ports, daemons, config files or credentials involved.
 - **Runtime files** must go to the system temp directory, never into the repository tree.
 - **Caveats found while writing this doc**:
   - `README.md` tells you to run `cd wrappers/python && python3 examples/python_example/main.py`, but that file lives under `examples/python_example/`; use the `PYTHONPATH` invocation in §3.
@@ -197,5 +197,5 @@ Per `README.md`, `kylinasr` is not yet present in KylinArtifacts (`kyart install
 - **Environment variables in a shell**: POSIX shells use `VAR=value command` or `export VAR=value`; PowerShell uses `$env:VAR = "value"`. `scripts/build.py` and the wrappers read the variables themselves, so the syntax only affects the shell.
 - **Temp directory**: `%TEMP%` on Windows, `$TMPDIR` on macOS, `/tmp` (or `$XDG_RUNTIME_DIR`) on Linux — use it for background logs, model downloads and benchmark JSON, never the repo tree.
 - **POSIX-only repo scripts**: `scripts/fetch_model.sh`, `scripts/build_android.sh` and `scripts/package_apple.sh` are bash scripts (Android/Apple cross-builds are only meaningful on those hosts anyway). The C example builds through its `Makefile`, which is POSIX-only; the repo documents no Windows build for it.
-- **Executable suffix**: binaries shown without an extension gain `.exe` on Windows; library filenames differ per OS (`libkylin_asr.dylib` on macOS, `.so` on Linux/Android, `.dll` on Windows), which is why docs refer to `<library>`.
+- **Executable suffix**: binaries shown without an extension gain `.exe` on Windows; library filenames differ per OS (`libkylin_audio.dylib` on macOS, `.so` on Linux/Android, `.dll` on Windows), which is why docs refer to `<library>`.
 - **`--features cuda`** is Linux/Windows only; macOS rejects it.

@@ -2,7 +2,7 @@
 """compare_text.py — textual similarity for ASR fixtures (P6 / GC-P2).
 
 Normalizes two transcripts and reports an accuracy-like score on [0,1], used by
-`../run_test.py` to enforce per-fixture accuracy thresholds (KylinASR `test/`
+`../run_test.py` to enforce per-fixture accuracy thresholds (KylinAudio `test/`
 `compare_text.py` analogue).
 
 Normalization (token-level, language-tolerant):
@@ -21,7 +21,7 @@ hypothesis tokens do not penalize the score (recall-oriented by design: the
 gate detects *lost* reference content, not verbosity).
 
 Anything not human-readable text (e.g. the deterministic Demo backend's
-`kylin-asr-demo://...` tokens) scores 0 — callers should not enforce a
+`kylin-audio-demo://...` tokens) scores 0 — callers should not enforce a
 threshold for the Demo backend, only for a real `--model`.
 
 Usage:

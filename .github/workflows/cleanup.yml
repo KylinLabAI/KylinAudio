@@ -6,7 +6,7 @@
 #   - KylinArtifacts test artifacts: pruned from KylinLabAI/KylinArtifacts (the
 #     org's central internal artifacts repo), NOT the source repo — ci.yml
 #     publishes its pre-release (vX.Y.Z-rcN) QA packages there, so pruning must
-#     target KylinArtifacts. Scoped to product `kylinasr` ONLY (never touches
+#     target KylinArtifacts. Scoped to product `kylinaudio` ONLY (never touches
 #     other products) and run via KylinArtifacts' clean.py so manifest.json +
 #     checksums.txt stay in sync (raw `gh release delete` would leave dead
 #     manifest URLs). Official releases are never in scope.
@@ -26,7 +26,7 @@ permissions:
 # publish: `ci.yml` uploads its -rc assets one by one, and deleting a release
 # mid-publish leaves manifest.json pointing at assets that no longer exist.
 concurrency:
-  group: cleanup-kylinasr
+  group: cleanup-kylinaudio
   cancel-in-progress: false
 
 jobs:
@@ -80,7 +80,7 @@ jobs:
 
   # ------------------------------------------------------------------
   # Prune this product's internal test artifacts on KylinArtifacts — keep the
-  # NEWEST TWO non-official (-rc) releases for `kylinasr`. clean.py
+  # NEWEST TWO non-official (-rc) releases for `kylinaudio`. clean.py
   # removes the GitHub assets AND the matching manifest.json/checksums.txt
   # entries in one run (official v* releases are never touched).
   #
@@ -99,7 +99,7 @@ jobs:
   # store intends to retain, and the two passes would then race on the same set.
   # ------------------------------------------------------------------
   prune-internal-test-artifacts:
-    name: Prune old KylinArtifacts test artifacts (kylinasr, keep newest 2)
+    name: Prune old KylinArtifacts test artifacts (kylinaudio, keep newest 2)
     runs-on: ubuntu-latest
     env:
       # The store is PRIVATE on BOTH forges, so a bare `git clone https://gitee.com/…`
@@ -139,7 +139,7 @@ jobs:
           # credential at git's URL layer (never into argv, never on a command line).
           MANIFEST_REPO="https://gitee.com/KylinLab/KylinArtifacts.git"
           python3 "$KA_DIR/scripts/clean.py" \
-            --product kylinasr \
+            --product kylinaudio \
             --release-type non-official \
             --keep-latest 2 \
             --repo KylinLabAI/KylinArtifacts \

@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
-kylin-asr-core = { path = "../../core/local" }
+kylin-audio-core = { path = "../../core/local" }
 
 [[bin]]
 name = "core_only"

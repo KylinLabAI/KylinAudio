@@ -1,10 +1,10 @@
-"""Optional KylinASR engines kept OUTSIDE the conformant thin wrapper.
+"""Optional KylinAudio engines kept OUTSIDE the conformant thin wrapper.
 
 kylin-sdk-architecture.md §4 requires language wrappers to contain ZERO
 recognition / network logic — all computation must live in the core
-(`libkylin_asr`). The two helpers here intentionally BREAK that rule, which is
+(`libkylin_audio`). The two helpers here intentionally BREAK that rule, which is
 why they are quarantined in this module and are NOT exported from the top-level
-`kylin_asr` package:
+`kylin_audio` package:
 
   * `FasterWhisperEngine` — an optional CUDA-capable backend that reimplements
     recognition in Python (via `faster-whisper`) instead of delegating to the
@@ -17,7 +17,7 @@ why they are quarantined in this module and are NOT exported from the top-level
 They implement the same `AsrEngine` interface as `WhisperCppEngine`, so they can
 be injected into `WhisperASR(engine=...)`. Import them explicitly:
 
-    from kylin_asr.extras import FasterWhisperEngine, CloudAsrProvider
+    from kylin_audio.extras import FasterWhisperEngine, CloudAsrProvider
 """
 import json
 import os
@@ -26,7 +26,7 @@ import uuid
 import urllib.error
 import urllib.request
 
-from .kylin_asr import AsrEngine, AsrResult, AsrSegment, parse_wav_bytes, _WHISPER_VARIANTS
+from .kylin_audio import AsrEngine, AsrResult, AsrSegment, parse_wav_bytes, _WHISPER_VARIANTS
 
 
 class FasterWhisperEngine(AsrEngine):
@@ -212,7 +212,7 @@ class CloudAsrProvider:
             raise RuntimeError("CloudAsrProvider: endpoint is not configured")
         with open(wav_path, "rb") as f:
             audio = f.read()
-        boundary = "----kylinasr" + uuid.uuid4().hex
+        boundary = "----kylinaudio" + uuid.uuid4().hex
         body, content_type = _build_multipart(
             [("language", self._language), ("response_format", "verbose_json")],
             [("file", os.path.basename(wav_path), audio)],

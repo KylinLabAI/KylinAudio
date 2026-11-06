@@ -27,7 +27,7 @@ export class CoreSpeechKitBackend {
   }
 
   /**
-   * KylinASR availability(): the device must declare the speech-recognition
+   * KylinAudio availability(): the device must declare the speech-recognition
    * system capability. Engine creation (service up) is verified lazily in
    * recognize() — probing with a full createEngine here would be too heavy.
    */
@@ -55,7 +55,7 @@ export class CoreSpeechKitBackend {
     }
     const durationSec = pcm16_16kMono.length / 16000;
     return this.ensureEngine().then((engine) => {
-      const sessionId = `kylin-asr-${Date.now()}`;
+      const sessionId = `kylin-audio-${Date.now()}`;
       return new Promise<Array<KylinSegment>>((resolve, reject) => {
         let settled = false;
         const finish = (segments: Array<KylinSegment>): void => {

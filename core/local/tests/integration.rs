@@ -1,6 +1,6 @@
 //! Integration tests: full VAD → ASR pipeline via the public Rust API.
 
-use kylin_asr::*;
+use kylin_audio::*;
 
 fn sine_pcm(sr: u32, seconds: f32, freq: f32, amp: f32) -> Vec<i16> {
     let n = (sr as f32 * seconds) as usize;
@@ -59,13 +59,13 @@ fn full_pipeline_stream_aligns_utterances_and_segments() {
 }
 
 /// P1 smoke: run the real whisper.cpp backend end-to-end when a model is
-/// available. Gated on `KYLINASR_WHISPER_MODEL` (CI downloads `base` via
+/// available. Gated on `KYLINAUDIO_WHISPER_MODEL` (CI downloads `base` via
 /// `scripts/fetch_model.sh`); skipped otherwise so the default test suite
 /// stays offline and hermetic.
 #[test]
 fn whisper_backend_runs_full_transcription() {
-    let Some(model) = std::env::var("KYLINASR_WHISPER_MODEL").ok() else {
-        eprintln!("SKIP: KYLINASR_WHISPER_MODEL not set");
+    let Some(model) = std::env::var("KYLINAUDIO_WHISPER_MODEL").ok() else {
+        eprintln!("SKIP: KYLINAUDIO_WHISPER_MODEL not set");
         return;
     };
     let m = WhisperCppModel::new(&model, Some("zh"), 4).expect("load whisper model");
@@ -141,7 +141,7 @@ fn min_confidence_filters_low_confidence() {
     );
 }
 
-/// P2: `Utterance` carries an `end_ms` (KylinASR `AsrSegment.endSec` contract).
+/// P2: `Utterance` carries an `end_ms` (KylinAudio `AsrSegment.endSec` contract).
 #[test]
 fn utterance_reports_end_ms() {
     let sr = 16000u32;
@@ -206,7 +206,7 @@ fn stream_finalize_is_chunk_invariant() {
     assert!(
         chunked_res
             .full_text()
-            .starts_with("kylin-asr-demo-stream://tokens/"),
+            .starts_with("kylin-audio-demo-stream://tokens/"),
         "unexpected demo stream text: {:?}",
         chunked_res.full_text()
     );

@@ -1,6 +1,6 @@
 # .woodpecker/ci-hub.yaml
 #
-# KylinASR SDK — PRE-RELEASE (vX.Y.Z-rcN): the Linux HUB workflow.
+# KylinAudio SDK — PRE-RELEASE (vX.Y.Z-rcN): the Linux HUB workflow.
 # Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml).
 #
 # ONE `.woodpecker/<name>.yaml` file is exactly ONE workflow (named after the file), so the
@@ -21,10 +21,10 @@
 # it only copies and publishes.
 #
 # ── Distribution policy ──────────────────────────────────────────────────────
-# Pre-release = KylinArtifacts ONLY (internal QA channel, product `kylinasr`). Never a
+# Pre-release = KylinArtifacts ONLY (internal QA channel, product `kylinaudio`). Never a
 # source-repo release, never a GitHub/Gitee release on this track. `publish` attaches
 # --release-type itself (non-official for -rcN); the caller NEVER passes it (Engine §4.4).
-# QA pulls with `kyart pull --product kylinasr --version <tag>`.
+# QA pulls with `kyart pull --product kylinaudio --version <tag>`.
 #
 # ── Backend notes (this fork: self-hosted agents, LOCAL backend) ──────────────
 # * image: the local backend EXECUTES `image` — it IS the step's shell (`bash` here).
@@ -49,7 +49,7 @@ steps:
   - name: publish-hub
     image: bash
     environment:
-      PRODUCT: kylinasr
+      PRODUCT: kylinaudio
       SCRIPT: scripts/build.py
       # KylinArtifacts tooling — provisioned EXPLICITLY, never via an ambient agent-env
       # anchor: whether the launcher exports KYLIN_OPC_DIR is not a fleet guarantee, and

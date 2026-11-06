@@ -1,1 +1,1 @@
-rootProject.name = "kylin-asr-kotlin"
+rootProject.name = "kylin-audio-kotlin"

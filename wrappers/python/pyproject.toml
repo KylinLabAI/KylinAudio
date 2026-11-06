@@ -3,9 +3,9 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kylin_asr"
+name = "kylin_audio"
 version = "0.1.0"
-description = "Python wrapper for the KylinASR offline speech-recognition SDK (ctypes over C-ABI)"
+description = "Python wrapper for the KylinAudio offline VAD/ASR/TTS SDK (ctypes over C-ABI)"
 requires-python = ">=3.8"
 license = { file = "LICENSE" }
 
@@ -13,4 +13,4 @@ license = { file = "LICENSE" }
 test = ["pytest"]
 
 [tool.setuptools]
-packages = ["kylin_asr"]
+packages = ["kylin_audio"]

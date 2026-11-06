@@ -1,14 +1,14 @@
-// Thin Go binding for libkylin_asr (KylinASR C ABI) via cgo.
+// Thin Go binding for libkylin_audio (KylinAudio C ABI) via cgo.
 //
 // kylin-sdk-architecture.md §4: a language wrapper contains ZERO recognition
 // logic — this package only declares the C ABI and forwards calls. The cdylib
-// is linked at build time from $KYLINASR_LIB / the staged build tree / the
+// is linked at build time from $KYLINAUDIO_LIB / the staged build tree / the
 // system linker (set CGO_LDFLAGS accordingly, see README.md).
-package kylinasr
+package kylinaudio
 
 /*
-#cgo LDFLAGS: -lkylin_asr
-#include <kylin_asr.h>
+#cgo LDFLAGS: -lkylin_audio
+#include <kylin_audio.h>
 #include <stdlib.h>
 */
 import "C"
@@ -19,7 +19,7 @@ import (
 
 const segmentTextCap = 256
 
-// AsrSegment is one recognized segment (KylinASR AsrSegment).
+// AsrSegment is one recognized segment (KylinAudio AsrSegment).
 type AsrSegment struct {
 	Text       string
 	StartMs    int64
@@ -27,7 +27,7 @@ type AsrSegment struct {
 	Confidence float32
 }
 
-// AsrResult is the full recognition result (KylinASR AsrResult).
+// AsrResult is the full recognition result (KylinAudio AsrResult).
 type AsrResult struct {
 	FullText   string
 	Language   string
@@ -51,7 +51,7 @@ func NewAsr(modelPath, configJSON string) (*Asr, error) {
 		cfg = C.CString(configJSON)
 		defer C.free(unsafe.Pointer(cfg))
 	}
-	h := C.kylin_asr_create(mp, cfg)
+	h := C.kylin_audio_asr_create(mp, cfg)
 	if h == nil {
 		return nil, errors.New(lastError())
 	}
@@ -74,7 +74,7 @@ func (a *Asr) RecognizeV2(pcm []int16, sampleRate int) (*AsrResult, error) {
 	lang := make([]byte, 64)
 	var dur C.longlong
 	segs := make([]C.KylinSegment, 256)
-	rc := C.kylin_asr_recognize_v2(
+	rc := C.kylin_audio_asr_recognize_v2(
 		a.handle,
 		(*C.short)(unsafe.Pointer(&pcm[0])), C.int(len(pcm)), C.int(sampleRate),
 		(*C.char)(unsafe.Pointer(&lang[0])), 64, &dur,
@@ -102,7 +102,7 @@ func (a *Asr) RecognizeV2(pcm []int16, sampleRate int) (*AsrResult, error) {
 
 func (a *Asr) Close() {
 	if a.handle != nil {
-		C.kylin_asr_destroy(a.handle)
+		C.kylin_audio_asr_destroy(a.handle)
 		a.handle = nil
 	}
 }

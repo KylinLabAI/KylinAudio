@@ -1,4 +1,4 @@
-//! Provider strategy layer (KylinASR `AsrConfig.preferred/fallback` contract).
+//! Provider strategy layer (KylinAudio `AsrConfig.preferred/fallback` contract).
 //!
 //! Defines the three backend kinds (system / local / cloud), their availability
 //! probe semantics (`availability()`), and the `AsrBackend` trait each backend
@@ -6,7 +6,7 @@
 //! phase; `System` and `Cloud` are reserved placeholders that report
 //! `Unavailable` until P3 (cloud) / P6 (system) land.
 
-/// Backend kinds (KylinASR `AsrConfig.preferred` chain, C ABI `int`).
+/// Backend kinds (KylinAudio `AsrConfig.preferred` chain, C ABI `int`).
 #[repr(i32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BackendKind {
@@ -30,7 +30,7 @@ impl BackendKind {
     }
 }
 
-/// Availability of a backend (KylinASR `availability()`), C ABI `int`.
+/// Availability of a backend (KylinAudio `availability()`), C ABI `int`.
 #[repr(i32)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BackendStatus {

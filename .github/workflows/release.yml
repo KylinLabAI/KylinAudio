@@ -8,7 +8,7 @@ name: Release
 # the app-ci-workflow-creator skill. All build logic lives in scripts/build.py.
 
 # ── Backend coverage (this repo runs BOTH tracks) ─────────────────────────────
-# This is the GITHUB-HOSTED MIRROR track (KylinLabAI/KylinASR). The SOURCE OF TRUTH is
+# This is the GITHUB-HOSTED MIRROR track (KylinLabAI/KylinAudio). The SOURCE OF TRUTH is
 # the Woodpecker track in `.woodpecker/release-*.yaml`, because the repo is Gitee-hosted
 # and this fleet has no forge webhook — a release there is started manually with
 # RELEASE_TAG. The tracks are COMPLEMENTARY:
@@ -58,10 +58,10 @@ jobs:
         shell: bash
         run: |
           TAG_VERSION="${RELEASE_TAG#v}"
-          version="$(cat kylin_asr.version 2>/dev/null | tr -d '[:space:]')"
+          version="$(cat kylin_audio.version 2>/dev/null | tr -d '[:space:]')"
           version="${version#v}"
           if [ -z "$version" ]; then
-            echo "::error::version not found in kylinasr.version"
+            echo "::error::version not found in kylinaudio.version"
             exit 1
           fi
           if [ "$TAG_VERSION" != "$version" ]; then
@@ -101,7 +101,7 @@ jobs:
         run: ls -la build/dist/ || echo "  (no matching files found)"
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.platform }}
+          name: kylinaudio-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.platform }}
           # Upload the WHOLE delivery staging root, never an extension- or
           # product-prefixed filter (Rule 15): such a filter silently drops every
           # sibling a `package` run staged under another name while the job stays
@@ -153,7 +153,7 @@ jobs:
         run: ls -la build/dist/ || echo "  (no matching files found)"
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-python
+          name: kylinaudio-${{ github.event.inputs.RELEASE_TAG }}-python
           # Whole staging root (Rule 15), not a `*.whl` filter.
           path: build/dist/*
           retention-days: 1
@@ -190,7 +190,7 @@ jobs:
         run: ls -la build/dist/ || echo "  (no matching files found)"
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-ios-arm64
+          name: kylinaudio-${{ github.event.inputs.RELEASE_TAG }}-ios-arm64
           path: build/dist/*
           retention-days: 1
           if-no-files-found: error
@@ -246,7 +246,7 @@ jobs:
         # (each platform ships a unique-named zip; the wheel comes from build-wheel).
         uses: actions/download-artifact@v4
         with:
-          pattern: kylinasr-*
+          pattern: kylinaudio-*
           merge-multiple: true
           path: build/dist
       - name: Provision KylinArtifacts tooling

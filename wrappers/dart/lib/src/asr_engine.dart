@@ -8,15 +8,15 @@ import 'providers/cloud_asr_provider.dart';
 
 /// ASR Engine — the public facade. A black box.
 ///
-/// This is the **Dart/Flutter adapter** for the KylinASR SDK.
+/// This is the **Dart/Flutter adapter** for the KylinAudio SDK.
 /// It is intentionally thin: it only orchestrates provider selection and
 /// fallback — no ASR computation runs in Dart. Heavy lifting lives in the
 /// native layer:
 /// - System ASR → OS API via Platform Channel (interface spot, wired in P6)
-/// - Local AI → C/C++ core via `dart:ffi` (libkylin_asr / whisper.cpp)
+/// - Local AI → C/C++ core via `dart:ffi` (libkylin_audio / whisper.cpp)
 /// - Cloud ASR → HTTP (network I/O only, no CPU concern)
 ///
-/// The public API follows the KylinASR `kylin_asr` contract, so a consumer gets
+/// The public API follows the KylinAudio `kylin_audio` contract, so a consumer gets
 /// identical behavior across every language wrapper.
 ///
 /// Callers interact only with this class:

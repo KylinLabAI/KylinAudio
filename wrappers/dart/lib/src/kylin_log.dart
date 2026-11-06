@@ -1,4 +1,4 @@
-/// KylinASR unified local-file logger (Dart / Flutter, ASR engine bridge).
+/// KylinAudio unified local-file logger (Dart / Flutter, ASR engine bridge).
 ///
 /// Contract: structured JSON envelope, 32-hex `trace_id`, sink-level
 /// redaction of secret-ish field names. Add-only module — existing
@@ -12,7 +12,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
-const String _service = 'kylin-asr';
+const String _service = 'kylin-audio';
 
 const Set<String> _redactKeys = {
   'password',

@@ -9,7 +9,7 @@ import '../wav.dart';
 ///
 /// This is the Dart side of the GC-P1 platform-channel seam: the host app
 /// registers a `MethodCallHandler` on the shared channel and delegates to the
-/// KylinASR native backend for its platform (see `core/native/SYSTEM_BACKEND_CONTRACT.md`):
+/// KylinAudio native backend for its platform (see `core/native/SYSTEM_BACKEND_CONTRACT.md`):
 ///
 /// | Platform    | Channel handler delegates to                          | Backend file (core/native/)     |
 /// |-------------|-------------------------------------------------------|---------------------------------|

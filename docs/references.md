@@ -5,12 +5,12 @@ locally via symlinks — no cloning required (on CI / fresh clones the symlinks 
 absent; the local `architecture.md` / `api.md` below are kept in sync).
 
 ## Repo Information
-- **SourceRepo**: https://gitee.com/KylinLab/kylin_app/tree/master/draft/KylinASR/docs
-- **SourceRepoLocalFolder**: ~/dev/Workspace/KylinASR/KylinASR
-- **SourceRepoLocalLocalDoc**: ~/dev/Workspace/KylinASR/KylinASR/docs
+- **SourceRepo**: https://gitee.com/KylinLab/kylin_app/tree/master/draft/KylinAudio/docs
+- **SourceRepoLocalFolder**: ~/dev/Workspace/KylinAudio/KylinAudio
+- **SourceRepoLocalLocalDoc**: ~/dev/Workspace/KylinAudio/KylinAudio/docs
 
 ## Engineering (canonical)
-- **repo**: https://gitee.com/KylinLab/kylin_app/tree/master/draft/KylinASR/docs/engineering
+- **repo**: https://gitee.com/KylinLab/kylin_app/tree/master/draft/KylinAudio/docs/engineering
 
 ## Production (canonical)
-- **repo**: https://gitee.com/KylinLab/kylin_app/tree/master/draft/KylinASR/docs/production
+- **repo**: https://gitee.com/KylinLab/kylin_app/tree/master/draft/KylinAudio/docs/production

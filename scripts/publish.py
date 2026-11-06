@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Publish KylinASR artifacts to KylinArtifacts.
+"""Publish KylinAudio artifacts to KylinArtifacts.
 
 This script is now a THIN DELEGATE to `scripts/build.py publish` — the single
 publish endpoint mandated by Engine §4.4 / PackageConfig §8. All build, package
 and publish logic lives in build.py; this file only forwards arguments so the
 historical `python scripts/publish.py` invocation keeps working.
 
-Per the release plan, KylinASR publishes to the central KylinArtifacts repo
+Per the release plan, KylinAudio publishes to the central KylinArtifacts repo
 only (route ①): the native cdylib + C header (per platform) and the Python
 wheel (platform `any`). The KylinArtifacts tooling directory is resolved by
 build.py via KYLINARTIFACTS_DIR / KYLIN_OPC_DIR.
@@ -33,7 +33,7 @@ BUILD_SCRIPT = REPO_ROOT / "scripts" / "build.py"
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Publish KylinASR artifacts to KylinArtifacts (delegates to build.py).")
+        description="Publish KylinAudio artifacts to KylinArtifacts (delegates to build.py).")
     parser.add_argument("--version", required=True,
                         help="store version — the FULL v-prefixed tag "
                              "(e.g. v0.1.0-rc1), same value ci.yml/release.yml pass")

@@ -1,13 +1,13 @@
 [package]
-name = "kylin-asr-core"
+name = "kylin-audio-core"
 version = "0.1.0"
 edition = "2021"
 license-file = "LICENSE"
-description = "KylinASR offline speech recognition core (VAD + ASR) — Rust lib + C-ABI cdylib/staticlib"
-repository = "https://github.com/KylinLabAI/KylinASR"
+description = "KylinAudio offline speech recognition core (VAD + ASR) — Rust lib + C-ABI cdylib/staticlib"
+repository = "https://github.com/KylinLabAI/KylinAudio"
 
 [lib]
-name = "kylin_asr"
+name = "kylin_audio"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [features]

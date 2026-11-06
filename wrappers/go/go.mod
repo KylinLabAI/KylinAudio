@@ -1,3 +1,3 @@
-module github.com/KylinLab.OPC/KylinASR/wrappers/go
+module github.com/KylinLab.OPC/KylinAudio/wrappers/go
 
 go 1.21

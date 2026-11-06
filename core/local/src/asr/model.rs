@@ -61,7 +61,7 @@ impl AsrModel for DemoAsrModel {
             features.iter().sum::<f32>() / features.len() as f32
         };
         let conf = (mean * 0.85 + 0.1).clamp(0.0, 1.0);
-        let text = format!("kylin-asr-demo://tokens/{}", active);
+        let text = format!("kylin-audio-demo://tokens/{}", active);
         (text, conf)
     }
 }

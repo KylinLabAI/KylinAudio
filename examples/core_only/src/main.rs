@@ -1,6 +1,6 @@
-//! Example: use the KylinASR core directly (no wrapper) on synthetic audio.
+//! Example: use the KylinAudio core directly (no wrapper) on synthetic audio.
 
-use kylin_asr::*;
+use kylin_audio::*;
 
 fn sine_pcm(sr: u32, seconds: f32, freq: f32, amp: f32) -> Vec<i16> {
     let n = (sr as f32 * seconds) as usize;

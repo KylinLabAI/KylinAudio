@@ -1,4 +1,4 @@
-// Thin Kotlin/JVM binding for libkylin_asr (KylinASR C ABI) via JNA.
+// Thin Kotlin/JVM binding for libkylin_audio (KylinAudio C ABI) via JNA.
 // No recognition logic is reimplemented — all computation stays in the core
 // (kylin-sdk-architecture.md §4). Java shares this module via Gradle sourceSets.
 package com.kylin.asr
@@ -8,7 +8,7 @@ import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 
-/** One recognized segment (KylinASR AsrSegment). */
+/** One recognized segment (KylinAudio AsrSegment). */
 @Structure.FieldOrder("text", "start_ms", "end_ms", "confidence")
 class KylinSegment : Structure() {
     @JvmField var text: ByteArray = ByteArray(256)
@@ -19,18 +19,18 @@ class KylinSegment : Structure() {
     class ByValue : KylinSegment(), Structure.ByValue
 }
 
-interface KylinAsrLib : Library {
-    fun kylin_asr_create(modelPath: String?, configJson: String?): Pointer?
-    fun kylin_asr_destroy(handle: Pointer?)
-    fun kylin_asr_recognize_v2(
+interface KylinAudioLib : Library {
+    fun kylin_audio_asr_create(modelPath: String?, configJson: String?): Pointer?
+    fun kylin_audio_asr_destroy(handle: Pointer?)
+    fun kylin_audio_asr_recognize_v2(
         handle: Pointer?, pcm: ShortArray?, n: Int, sampleRate: Int,
         lang: ByteArray?, langCap: Int, durationMs: LongArray?, segs: Array<KylinSegment.ByValue?>, maxSegs: Int
     ): Int
     fun kylin_last_error(out: ByteArray?, cap: Int): Int
 
     companion object {
-        val INSTANCE: KylinAsrLib = Native.load(
-            System.getenv("KYLINASR_LIB") ?: "kylin_asr", KylinAsrLib::class.java
+        val INSTANCE: KylinAudioLib = Native.load(
+            System.getenv("KYLINAUDIO_LIB") ?: "kylin_audio", KylinAudioLib::class.java
         )
     }
 }
@@ -40,18 +40,18 @@ class Asr(modelPath: String? = null, configJson: String? = null) : AutoCloseable
     private val handle: Pointer
 
     init {
-        handle = KylinAsrLib.INSTANCE.kylin_asr_create(modelPath, configJson)
-            ?: throw RuntimeException("kylin_asr_create failed: " + lastError())
+        handle = KylinAudioLib.INSTANCE.kylin_audio_asr_create(modelPath, configJson)
+            ?: throw RuntimeException("kylin_audio_asr_create failed: " + lastError())
     }
 
     fun recognizeV2(pcm: ShortArray, sampleRate: Int, maxSegments: Int = 256): AsrResult {
         val lang = ByteArray(64)
         val dur = LongArray(1)
         val segs = Array(maxSegments) { KylinSegment.ByValue() }
-        val rc = KylinAsrLib.INSTANCE.kylin_asr_recognize_v2(
+        val rc = KylinAudioLib.INSTANCE.kylin_audio_asr_recognize_v2(
             handle, pcm, pcm.size, sampleRate, lang, 64, dur, segs, maxSegments
         )
-        if (rc < 0) throw RuntimeException("kylin_asr_recognize_v2 error $rc: " + lastError())
+        if (rc < 0) throw RuntimeException("kylin_audio_asr_recognize_v2 error $rc: " + lastError())
         val segments = (0 until rc).map { i ->
             val s = segs[i]!!
             AsrSegmentView(cstr(s.text), s.start_ms, s.end_ms, s.confidence)
@@ -59,11 +59,11 @@ class Asr(modelPath: String? = null, configJson: String? = null) : AutoCloseable
         return AsrResult(segments.joinToString(" ") { it.text }, cstr(lang), dur[0], segments)
     }
 
-    override fun close() = KylinAsrLib.INSTANCE.kylin_asr_destroy(handle)
+    override fun close() = KylinAudioLib.INSTANCE.kylin_audio_asr_destroy(handle)
 
     private fun lastError(): String {
         val buf = ByteArray(4096)
-        KylinAsrLib.INSTANCE.kylin_last_error(buf, buf.size)
+        KylinAudioLib.INSTANCE.kylin_last_error(buf, buf.size)
         return cstr(buf)
     }
 

@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kylin_asr/kylin_asr.dart';
+import 'package:kylin_audio/kylin_audio.dart';
 
 /// A fake provider for testing — returns a canned [AsrResult] or throws.
 class _FakeProvider implements AsrProvider {
@@ -334,7 +334,7 @@ void main() {
 
     test('LocalAiAsrProvider.isAvailable false for missing library', () async {
       final provider = LocalAiAsrProvider(
-        libraryPath: '/nonexistent/libkylin_asr.dylib',
+        libraryPath: '/nonexistent/libkylin_audio.dylib',
         modelPath: '/nonexistent/ggml-base.bin',
       );
       expect(await provider.isAvailable(), false);
@@ -391,7 +391,7 @@ void main() {
 
       // Real temp WAV (never in the repo tree) for the duration hint.
       final wavPath =
-          '${Directory.systemTemp.path}/kylin_asr_system_channel_test.wav';
+          '${Directory.systemTemp.path}/kylin_audio_system_channel_test.wav';
       File(wavPath).writeAsBytesSync(_makeWav(16000, _sine(16000, 1.0, 440, 0.5)));
       addTearDown(() {
         if (File(wavPath).existsSync()) File(wavPath).deleteSync();
@@ -435,21 +435,21 @@ void main() {
   });
 
   group('FFI integration (local backend)', () {
-    test('recognize via real libkylin_asr + ggml model', () async {
+    test('recognize via real libkylin_audio + ggml model', () async {
       final lib = Platform.environment['KYLIN_ASR_LIB'];
       final model = Platform.environment['KYLIN_ASR_MODEL'];
       final wavPath = Platform.environment['KYLIN_ASR_WAV'];
       if (lib == null || model == null) {
         // Not an environment failure — the heavy smoke test needs a built
         // library + model; run it explicitly:
-        //   KYLIN_ASR_LIB=.../libkylin_asr.dylib \
+        //   KYLIN_ASR_LIB=.../libkylin_audio.dylib \
         //   KYLIN_ASR_MODEL=.../ggml-base.bin \
         //   flutter test test/asr_engine_test.dart --plain-name "FFI integration"
         return;
       }
 
       // Synthesize a tone WAV to a temp file (never in the repo tree).
-      final tmp = File('${Directory.systemTemp.path}/kylin_asr_ffi_test.wav')
+      final tmp = File('${Directory.systemTemp.path}/kylin_audio_ffi_test.wav')
         ..writeAsBytesSync(
           _makeWav(
             16000,

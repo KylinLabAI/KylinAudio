@@ -11,17 +11,17 @@ import '../asr_segment.dart';
 import '../kylin_log.dart';
 import '../wav.dart';
 
-/// Backend kinds / availability (kylin_asr.h).
+/// Backend kinds / availability (kylin_audio.h).
 const int _kylinBackendLocal = 1;
 const int _kylinBackendAvailable = 0;
 const int _kylinSegmentTextCap = 256;
 const int _languageBufCap = 64;
 const int _maxSegments = 256;
 
-/// Opaque engine handle (kylin_asr.h `KylinAsrHandle`).
-final class KylinAsrHandle extends Opaque {}
+/// Opaque engine handle (kylin_audio.h `KylinAudioHandle`).
+final class KylinAudioHandle extends Opaque {}
 
-/// A single recognized segment (kylin_asr.h `KylinSegment`).
+/// A single recognized segment (kylin_audio.h `KylinSegment`).
 final class KylinSegment extends Struct {
   @Array(_kylinSegmentTextCap)
   external Array<Uint8> text;
@@ -38,16 +38,16 @@ final class KylinSegment extends Struct {
 
 // ------------------------- FFI function types -------------------------
 
-typedef _CreateNative = Pointer<KylinAsrHandle> Function(
+typedef _CreateNative = Pointer<KylinAudioHandle> Function(
     Pointer<Utf8> modelPath, Pointer<Utf8> configJson);
-typedef _CreateDart = Pointer<KylinAsrHandle> Function(
+typedef _CreateDart = Pointer<KylinAudioHandle> Function(
     Pointer<Utf8> modelPath, Pointer<Utf8> configJson);
 
-typedef _DestroyNative = Void Function(Pointer<KylinAsrHandle> h);
-typedef _DestroyDart = void Function(Pointer<KylinAsrHandle> h);
+typedef _DestroyNative = Void Function(Pointer<KylinAudioHandle> h);
+typedef _DestroyDart = void Function(Pointer<KylinAudioHandle> h);
 
 typedef _RecognizeV2Native = Int32 Function(
-    Pointer<KylinAsrHandle> h,
+    Pointer<KylinAudioHandle> h,
     Pointer<Int16> pcm,
     Int32 numSamples,
     Int32 sampleRate,
@@ -57,7 +57,7 @@ typedef _RecognizeV2Native = Int32 Function(
     Pointer<KylinSegment> segments,
     Int32 maxSegments);
 typedef _RecognizeV2Dart = int Function(
-    Pointer<KylinAsrHandle> h,
+    Pointer<KylinAudioHandle> h,
     Pointer<Int16> pcm,
     int numSamples,
     int sampleRate,
@@ -73,7 +73,7 @@ typedef _ProbeDart = int Function(int backend);
 typedef _LastErrorNative = Int32 Function(Pointer<Uint8> out, Int32 cap);
 typedef _LastErrorDart = int Function(Pointer<Uint8> out, int cap);
 
-/// Lazy, per-path cached FFI binding to `libkylin_asr`.
+/// Lazy, per-path cached FFI binding to `libkylin_audio`.
 class _Native {
   final DynamicLibrary lib;
   final _CreateDart create;
@@ -83,11 +83,11 @@ class _Native {
   final _LastErrorDart lastError;
 
   _Native(this.lib)
-      : create = lib.lookupFunction<_CreateNative, _CreateDart>('kylin_asr_create'),
-        destroy = lib.lookupFunction<_DestroyNative, _DestroyDart>('kylin_asr_destroy'),
+      : create = lib.lookupFunction<_CreateNative, _CreateDart>('kylin_audio_asr_create'),
+        destroy = lib.lookupFunction<_DestroyNative, _DestroyDart>('kylin_audio_asr_destroy'),
         recognizeV2 =
-            lib.lookupFunction<_RecognizeV2Native, _RecognizeV2Dart>('kylin_asr_recognize_v2'),
-        probe = lib.lookupFunction<_ProbeNative, _ProbeDart>('kylin_asr_probe'),
+            lib.lookupFunction<_RecognizeV2Native, _RecognizeV2Dart>('kylin_audio_asr_recognize_v2'),
+        probe = lib.lookupFunction<_ProbeNative, _ProbeDart>('kylin_audio_asr_probe'),
         lastError =
             lib.lookupFunction<_LastErrorNative, _LastErrorDart>('kylin_last_error');
 
@@ -100,10 +100,10 @@ class _Native {
 
 /// Local AI model ASR provider — runs a bundled whisper.cpp model on-device.
 ///
-/// This provider delegates to the **KylinASR C core** (`libkylin_asr`) via
+/// This provider delegates to the **KylinAudio C core** (`libkylin_audio`) via
 /// `dart:ffi`. The core wraps whisper.cpp and exposes a stable C API
-/// (`kylin_asr_create` / `kylin_asr_recognize_v2` / `kylin_asr_destroy` /
-/// `kylin_asr_probe`).
+/// (`kylin_audio_asr_create` / `kylin_audio_asr_recognize_v2` / `kylin_audio_asr_destroy` /
+/// `kylin_audio_asr_probe`).
 ///
 /// The same C core is shared across all language SDKs (Python / C++ / Dart)
 /// and the Python HTTP server — only the FFI binding differs per language.
@@ -113,7 +113,7 @@ class _Native {
 /// 1. parses the WAV (16-bit PCM, mono/stereo) in Dart,
 /// 2. loads the engine handle ONCE per provider instance (whisper model stays
 ///    in memory — see [dispose]),
-/// 3. `kylin_asr_recognize_v2(...)` → `KylinSegment[]` (VAD + whisper.cpp),
+/// 3. `kylin_audio_asr_recognize_v2(...)` → `KylinSegment[]` (VAD + whisper.cpp),
 /// 4. marshals segments → [AsrResult].
 ///
 /// Audio stays on-device — this is a fully offline, privacy-preserving
@@ -123,8 +123,8 @@ class LocalAiAsrProvider implements AsrProvider {
   /// Path to the bundled ggml model file (e.g. `ggml-base.bin`).
   final String? modelPath;
 
-  /// Path to the `libkylin_asr` shared library
-  /// (`libkylin_asr.dylib` / `.so` / `.dll`).
+  /// Path to the `libkylin_audio` shared library
+  /// (`libkylin_audio.dylib` / `.so` / `.dll`).
   final String? libraryPath;
 
   /// Recognition language: `"zh"`, `"en"`, `"auto"`.
@@ -137,16 +137,16 @@ class LocalAiAsrProvider implements AsrProvider {
   });
 
   /// Lazily-created engine handle — the whisper model is loaded ONCE per
-  /// provider instance, not per call (KylinASR load-once semantics). Released
+  /// provider instance, not per call (KylinAudio load-once semantics). Released
   /// by [dispose].
-  Pointer<KylinAsrHandle>? _handle;
+  Pointer<KylinAudioHandle>? _handle;
 
   /// Resolve the core binary (kylin-sdk-architecture §8 consumption order):
-  /// explicit `libraryPath` -> $KYLINASR_LIB -> published `vendor/` dir -> null.
+  /// explicit `libraryPath` -> $KYLINAUDIO_LIB -> published `vendor/` dir -> null.
   String? _tryResolveLibraryPath() {
     final explicit = libraryPath;
     if (explicit != null && explicit.isNotEmpty) return explicit;
-    final env = Platform.environment['KYLINASR_LIB'];
+    final env = Platform.environment['KYLINAUDIO_LIB'];
     if (env != null && env.isNotEmpty) return env;
     final vendor = File('vendor/${_libBase()}');
     if (vendor.existsSync()) return vendor.path;
@@ -156,17 +156,17 @@ class LocalAiAsrProvider implements AsrProvider {
   String _resolvedLibraryPath() =>
       _tryResolveLibraryPath() ??
       (throw StateError(
-          'LocalAiAsrProvider: libraryPath is required (set it, or KYLINASR_LIB, '
-          'or drop libkylin_asr into vendor/)'));
+          'LocalAiAsrProvider: libraryPath is required (set it, or KYLINAUDIO_LIB, '
+          'or drop libkylin_audio into vendor/)'));
 
   static String _libBase() {
-    if (Platform.isWindows) return 'kylin_asr.dll';
-    if (Platform.isMacOS) return 'libkylin_asr.dylib';
-    return 'libkylin_asr.so';
+    if (Platform.isWindows) return 'kylin_audio.dll';
+    if (Platform.isMacOS) return 'libkylin_audio.dylib';
+    return 'libkylin_audio.so';
   }
 
   /// Load (or reuse) the engine handle for this provider's model/language.
-  Pointer<KylinAsrHandle> _ensureHandle(_Native native) {
+  Pointer<KylinAudioHandle> _ensureHandle(_Native native) {
     final existing = _handle;
     if (existing != null) return existing;
 
@@ -250,7 +250,7 @@ class LocalAiAsrProvider implements AsrProvider {
 
   AsrResult _recognizeWithHandle(
     _Native native,
-    Pointer<KylinAsrHandle> h,
+    Pointer<KylinAudioHandle> h,
     ({int sampleRate, Int16List pcm}) wav,
     KylinLog log,
   ) {
@@ -275,7 +275,7 @@ class LocalAiAsrProvider implements AsrProvider {
         _maxSegments,
       );
       if (cnt < 0) {
-        throw StateError('LocalAiAsrProvider: kylin_asr_recognize_v2 error $cnt');
+        throw StateError('LocalAiAsrProvider: kylin_audio_asr_recognize_v2 error $cnt');
       }
 
       final segments = <AsrSegment>[];

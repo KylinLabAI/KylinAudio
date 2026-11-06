@@ -1,4 +1,4 @@
-"""Tests for the KylinASR whisper-compatible HTTP server (P5).
+"""Tests for the KylinAudio whisper-compatible HTTP server (P5).
 
 Hermetic: the server runs with no `KYLIN_ASR_MODEL` -> the deterministic Demo
 engine (no weights), so the suite needs no model download. The test WAVs are
@@ -63,7 +63,7 @@ def test_inference_demo_verbose_json(client):
     assert r.status_code == 200, r.text
     body = r.json()
     # Deterministic Demo backend -> recognizable transcript prefix.
-    assert body["text"].startswith("kylin-asr-demo")
+    assert body["text"].startswith("kylin-audio-demo")
     assert body["language"]
     assert isinstance(body["duration"], float) and body["duration"] > 0
     assert body["segments"] and body["segments"][0]["text"]

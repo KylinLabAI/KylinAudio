@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build_android.sh — cross-compile libkylin_asr.so for Android (GC-P3).
+# build_android.sh — cross-compile libkylin_audio.so for Android (GC-P3).
 #
 # Targets (GC-P3 scope): aarch64-linux-android (arm64-v8a) and
 # x86_64-linux-android (x86_64 emulator), minSdkVersion 24.
@@ -10,7 +10,7 @@
 #      CARGO_TARGET_*_LINKER / CC_* / CXX_* / AR_* env (needs ANDROID_NDK_HOME).
 #   3. Nothing available: print precise install instructions and exit 1.
 #
-# Output: build/<platform-slug>/release/stage/libkylin_asr.so
+# Output: build/<platform-slug>/release/stage/libkylin_audio.so
 #   (OutputFolder §0 / §9 — build/ is the ONE artifact root; cargo's own `target/`
 #    and every staging dir are redirected inside it. There is no dist/ root.)
 # Usage:
@@ -23,7 +23,7 @@ cd "$ROOT"
 
 MIN_SDK=24
 TARGETS="${TARGETS:-aarch64-linux-android x86_64-linux-android}"
-CRATE="kylin-asr-core"                       # workspace member (core/local)
+CRATE="kylin-audio-core"                       # workspace member (core/local)
 
 log() { echo "==> $*"; }
 
@@ -246,8 +246,8 @@ main() {
     fi
     local out_dir="$ROOT/build/$slug/release/stage"
     mkdir -p "$out_dir"
-    cp -f "$CARGO_TARGET_DIR/$triple/release/libkylin_asr.so" "$out_dir/"
-    log "staged build/$slug/release/stage/libkylin_asr.so"
+    cp -f "$CARGO_TARGET_DIR/$triple/release/libkylin_audio.so" "$out_dir/"
+    log "staged build/$slug/release/stage/libkylin_audio.so"
   done
 }
 

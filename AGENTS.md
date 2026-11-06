@@ -1,4 +1,4 @@
-# AGENTS.md — KylinASR
+# AGENTS.md — KylinAudio
 
 Behavioral guidelines and repo instructions for AI agents working in this SDK repo.
 
@@ -21,7 +21,7 @@ assumptions about this repo. Do not skip this step.
 ## BLOCKING REQUIREMENT — Read Engineering Docs First
 
 Before implementing ANY feature, read the design from the central draft
-(`kylin_app/draft/KylinASR/docs/`). Start at `docs/references.md`, then
+(`kylin_app/draft/KylinAudio/docs/`). Start at `docs/references.md`, then
 `engineering/solution.md` → `engineering/core_module_design.md` → `engineering/api.md`.
 
 | Task Type | Docs to Read |
@@ -66,8 +66,8 @@ Before implementing ANY feature, read the design from the central draft
 
 - All core + wrapper tests pass.
 - Lint clean (core has no wrapper includes; wrappers have no recognition reimplementation).
-- Public C ABI signatures are stable — do not break existing `kylin_vad_*` /
-  `kylin_asr_*` symbols without updating `engineering/api.md` and bumping the version
+- Public C ABI signatures are stable — do not break existing `kylin_audio_vad_*` /
+  `kylin_audio_*` symbols without updating `engineering/api.md` and bumping the version
   per `engineering/binary-distribution.md`.
 
 
@@ -124,7 +124,7 @@ gitignored and never commit them.
 
 ## Build script dev subcommand (omitted in this repo)
 
-KylinASR is a multi-language **SDK library** — there is no runnable app and no
+KylinAudio is a multi-language **SDK library** — there is no runnable app and no
 detectable dev loop, so the optional `dev` subcommand (ScriptContract section 2.6)
 is deliberately **omitted** instead of shipping a `fail()` placeholder. Cheap daily
 check: `python3 scripts/build.py test --dry-run` (zero side effects).

@@ -4,11 +4,15 @@ members = [
     "core/local",
     "examples/core_only",
 ]
+# The egui end-to-end demo is a standalone GUI app with its own dependency
+# graph (eframe); it is intentionally outside the workspace so core builds
+# and tests never require the GUI toolchain.
+exclude = ["examples/e2e_app"]
 
 [workspace.package]
 edition = "2021"
 license-file = "LICENSE"
-repository = "https://github.com/KylinLabAI/KylinASR"
+repository = "https://github.com/KylinLabAI/KylinAudio"
 
 # whisper-rs-sys 0.15.0 gates `ggml-blas` on `cfg!(target_os = "macos")`, which is
 # the HOST, not the TARGET -- so cross-compiling android/ohos from the macOS agent

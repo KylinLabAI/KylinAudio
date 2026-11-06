@@ -17,7 +17,7 @@ endif
 LIBDIR ?= ../../build/$(PLATFORM)/release/stage/lib
 
 CFLAGS += -I../../core/local/include -O2
-LDFLAGS += -L$(LIBDIR) -lkylin_asr
+LDFLAGS += -L$(LIBDIR) -lkylin_audio
 
 all: c_example
 

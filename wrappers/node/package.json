@@ -1,7 +1,7 @@
 {
   "name": "@kylin/asr-node",
   "version": "0.1.0",
-  "description": "Node thin FFI binding for libkylin_asr (KylinASR C ABI)",
+  "description": "Node thin FFI binding for libkylin_audio (KylinAudio C ABI)",
   "main": "index.js",
   "type": "commonjs",
   "scripts": {
@@ -11,7 +11,7 @@
     "koffi": "^2.9.0"
   },
   "kylin": {
-    "abi": "kylin_asr",
+    "abi": "kylin_audio",
     "binaryResolution": "vendor|build|<system>"
   }
 }

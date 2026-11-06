@@ -7,7 +7,7 @@ enum AsrEngineType {
   /// HarmonyOS CoreSpeechKit / Windows WinRT). Zero added app size,
   /// system-optimized, works fully offline when on-device mode is available.
   ///
-  /// KylinASR: interface spot only — wired to native system backends in P6.
+  /// KylinAudio: interface spot only — wired to native system backends in P6.
   /// Before P6 the provider reports unavailable.
   system,
 
@@ -50,7 +50,7 @@ class AsrConfig {
   /// provider. Defaults to `"auto"` (provider selects).
   final String language;
 
-  /// Offline-first default (KylinASR identity): local AI preferred, **no**
+  /// Offline-first default (KylinAudio identity): local AI preferred, **no**
   /// cloud fallback. Audio never leaves the device unless the app opts in.
   const AsrConfig({
     this.preferred = AsrEngineType.localAi,
@@ -61,8 +61,8 @@ class AsrConfig {
     this.language = 'auto',
   });
 
-  /// KylinASR privacy-first default: system ASR first, no cloud/local
-  /// fallback. Kept for drop-in parity across KylinASR language wrappers.
+  /// KylinAudio privacy-first default: system ASR first, no cloud/local
+  /// fallback. Kept for drop-in parity across KylinAudio language wrappers.
   const AsrConfig.privacyFirst()
       : preferred = AsrEngineType.system,
         fallback = const [],

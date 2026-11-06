@@ -1,14 +1,14 @@
 # Kotlin wrapper (shares the module with Java)
 
-Thin Kotlin/JVM binding over `libkylin_asr` via JNA
-(`src/main/kotlin/com/kylin/asr/KylinAsr.kt`). No recognition logic is
+Thin Kotlin/JVM binding over `libkylin_audio` via JNA
+(`src/main/kotlin/com/kylin/asr/KylinAudio.kt`). No recognition logic is
 reimplemented (kylin-sdk-architecture §4). Java consumers share this module
 (Gradle `sourceSets` — one package, two front-end languages).
 
 ## Build & test
 
 ```sh
-export KYLINASR_LIB=<path/to/libkylin_asr>
+export KYLINAUDIO_LIB=<path/to/libkylin_audio>
 ./gradlew build
 ./gradlew test
 ```
