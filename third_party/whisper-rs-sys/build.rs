@@ -190,7 +190,7 @@ fn main() {
         .define("WHISPER_ALL_WARNINGS_3RD_PARTY", "OFF")
         .define("WHISPER_BUILD_TESTS", "OFF")
         .define("WHISPER_BUILD_EXAMPLES", "OFF")
-        // CROSS-COMPILE FIX (KylinASR): CMake reads a toolchain file ONLY as a -D
+        // CROSS-COMPILE FIX (KylinAudio): CMake reads a toolchain file ONLY as a -D
         // definition -- a CMAKE_TOOLCHAIN_FILE environment variable is ignored -- so
         // without this CMake silently used the HOST compiler and every whisper.cpp /
         // ggml object came out host-arch, failing the link with
@@ -369,7 +369,7 @@ fn main() {
         println!("cargo:rustc-link-lib=static=ggml-base");
         println!("cargo:rustc-link-lib=static=ggml-cpu");
     }
-    // CROSS-COMPILE FIX (KylinASR). Upstream tests `cfg!(target_os = "macos")`,
+    // CROSS-COMPILE FIX (KylinAudio). Upstream tests `cfg!(target_os = "macos")`,
     // which describes the HOST running this build script, not the TARGET being
     // built. On a macOS agent that made every cross build -- android-arm64,
     // ohos-arm64, linux-* -- emit `rustc-link-lib=static=ggml-blas`, while CMake
@@ -439,7 +439,7 @@ fn get_cpp_link_stdlib(target: &str) -> Option<&'static str> {
     }
 }
 
-// Local patch (KylinASR): locate the OHOS C++ runtime directory.
+// Local patch (KylinAudio): locate the OHOS C++ runtime directory.
 //
 // OHOS is built against LLVM libc++, and the archives live in the SDK's BiSheng
 // toolchain tree rather than in the sysroot. Returns the first existing candidate.

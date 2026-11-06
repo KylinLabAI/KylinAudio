@@ -17,7 +17,7 @@ abstract class AsrProvider {
   /// Whether this provider is available on the current device/platform.
   ///
   /// - System: true if the native `asr/system` channel is registered
-  /// - LocalAi: true if the bundled model is loaded (libkylin_asr present)
+  /// - LocalAi: true if the bundled model is loaded (libkylin_audio present)
   /// - Cloud: true if a network connection is available and endpoint is set
   Future<bool> isAvailable();
 

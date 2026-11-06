@@ -86,7 +86,7 @@ dependencies = [
 name = "core_only"
 version = "0.1.0"
 dependencies = [
- "kylin-asr-core",
+ "kylin-audio-core",
 ]
 
 [[package]]
@@ -123,7 +123,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kylin-asr-core"
+name = "kylin-audio-core"
 version = "0.1.0"
 dependencies = [
  "whisper-rs",

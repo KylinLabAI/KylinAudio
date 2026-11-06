@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate deterministic test fixtures for the KylinASR test infra (P6).
+"""Generate deterministic test fixtures for the KylinAudio test infra (P6).
 
 Produces 16-bit mono PCM WAVs at 16 kHz for `{zh,en} x {short,multi}`, each with a
 matching `{lang}_{length}.txt` reference annotation (the intended human

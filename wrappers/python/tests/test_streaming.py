@@ -14,7 +14,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from kylin_asr import (  # noqa: E402
+from kylin_audio import (  # noqa: E402
     AsrResult,
     AsrStream,
     VadStream,
@@ -38,12 +38,12 @@ def test_asr_stream_demo_feed_partial_and_finalize():
             partial = stream.feed(chunk, sr)
             if partial:
                 saw_partial = True
-                assert partial.startswith("kylin-asr-demo-stream://tokens/")
+                assert partial.startswith("kylin-audio-demo-stream://tokens/")
         assert saw_partial, "expected at least one partial before finalize"
 
         result = stream.finalize()
         assert isinstance(result, AsrResult)
-        assert result.fullText.startswith("kylin-asr-demo-stream://tokens/")
+        assert result.fullText.startswith("kylin-audio-demo-stream://tokens/")
         assert result.durationMs > 0
         assert result.language
         assert result.segments, "finalize must return at least one segment"
@@ -61,7 +61,7 @@ def test_asr_stream_partial_force_refresh():
     try:
         stream.feed(pcm, sr)
         text = stream.partial()
-        assert text.startswith("kylin-asr-demo-stream://tokens/")
+        assert text.startswith("kylin-audio-demo-stream://tokens/")
     finally:
         del stream
 

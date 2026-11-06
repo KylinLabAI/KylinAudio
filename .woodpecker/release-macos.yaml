@@ -1,6 +1,6 @@
 # .woodpecker/release-macos.yaml
 #
-# KylinASR SDK — OFFICIAL RELEASE (vX.Y.Z, no -rc): the macOS BUILDER workflow.
+# KylinAudio SDK — OFFICIAL RELEASE (vX.Y.Z, no -rc): the macOS BUILDER workflow.
 # Generated per skill app-ci-workflow-creator (references/woodpecker-release.yaml).
 #
 # The official track is FOUR files (one `.woodpecker/<name>.yaml` = exactly ONE workflow):
@@ -13,7 +13,7 @@
 # This file is the WOODPECKER track (the source of truth: the repo is Gitee-hosted, and
 # this fleet has no forge webhook, so an official release is started manually with
 # RELEASE_TAG via the app-release-woodpecker-trigger skill). The `.github/workflows/`
-# files run on the private MIRROR KylinLabAI/KylinASR and cover a SUBSET — they cannot
+# files run on the private MIRROR KylinLabAI/KylinAudio and cover a SUBSET — they cannot
 # build `android-arm64` (needs the agent's NDK) or `ohos-arm64` (the DevEco native SDK
 # is Windows-only and is not installed on a GitHub-hosted runner), and they do not stage
 # the thin wrappers. So the tracks are COMPLEMENTARY, not identical: this track is the
@@ -22,9 +22,9 @@
 # as shipping the other's asset set.
 #
 # ── What this host produces ──────────────────────────────────────────────────
-#   kylinasr-<v>-darwin-x64.zip,  kylinasr-<v>-darwin-arm64.zip,
-#   kylinasr-<v>-ios-arm64.zip,   kylinasr-<v>-android-arm64.zip,
-#   kylinasr-<v>-python-any.whl,  and the seven thin wrappers
+#   kylinaudio-<v>-darwin-x64.zip,  kylinaudio-<v>-darwin-arm64.zip,
+#   kylinaudio-<v>-ios-arm64.zip,   kylinaudio-<v>-android-arm64.zip,
+#   kylinaudio-<v>-python-any.whl,  and the seven thin wrappers
 #   (cplusplus/dart/go/ts/wasm/kotlin/arkts -any.tar.gz)
 # `windows-x64`, `linux-x64` and `ohos-arm64` come from release-windows.yaml.
 # There is NO `wasm32` row: `wasm32` is a BUILD-STAGE-ONLY slug that never enters an
@@ -65,12 +65,12 @@ steps:
   - name: build-macos
     image: bash
     environment:
-      PRODUCT: kylinasr
+      PRODUCT: kylinaudio
       SCRIPT: scripts/build.py
       ANDROID_NDK_HOME: '/Users/kylin/Library/Android/sdk/ndk/28.2.13676358'
       # KylinArtifacts tooling for the best-effort dependency pull — provisioned
       # EXPLICITLY, never via an ambient agent-env anchor: the store is PRIVATE, so
-      # pull-kylinasr.py's unauthenticated fallback clone would 401.
+      # pull-kylinaudio.py's unauthenticated fallback clone would 401.
       KYLINARTIFACTS_VERSION: master
       KYLINARTIFACTS_REPO: https://gitee.com/KylinLab/KylinArtifacts.git
       KYLINARTIFACTS_DIR: /tmp/kylinartifacts
@@ -100,16 +100,16 @@ steps:
       # build minute is spent (an official tag carries no -rc suffix).
       - |
         tag_base="$${TAG#v}"; tag_base="$${tag_base%%-*}"
-        file_ver="$(tr -d '[:space:]' < kylin_asr.version)"; file_ver="$${file_ver#v}"
+        file_ver="$(tr -d '[:space:]' < kylin_audio.version)"; file_ver="$${file_ver#v}"
         if [ -z "$file_ver" ]; then
-          echo "ERROR: no version in kylin_asr.version"; exit 1
+          echo "ERROR: no version in kylin_audio.version"; exit 1
         fi
         if [ "$tag_base" != "$file_ver" ]; then
-          echo "ERROR: tag $TAG base '$tag_base' != kylin_asr.version '$file_ver'"; exit 1
+          echo "ERROR: tag $TAG base '$tag_base' != kylin_audio.version '$file_ver'"; exit 1
         fi
       # Materialize the declared KylinArtifacts closure BEFORE build/test
       # (woodpecker-setup.md §6 / consume-kylin-sdk: the canonical consumer flow is
-      # scripts/pull-kylinasr.py -> `kyart install`, never a git clone of a source package
+      # scripts/pull-kylinaudio.py -> `kyart install`, never a git clone of a source package
       # and never a hand-copied binary). BEST-EFFORT on purpose: the declared package is
       # this repository's own product, so it only materializes once the version has been
       # published at least once; the build meanwhile keeps using the tree it just built.
@@ -127,7 +127,7 @@ steps:
       # /tmp survives between workflows on the local backend, so drop a stale checkout first
       - rm -rf "$KYLINARTIFACTS_DIR"
       - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" "$KYLINARTIFACTS_REPO" "$KYLINARTIFACTS_DIR"
-      - "python3 scripts/pull-kylinasr.py || echo 'notice kylinasr not materialized (published package not present yet) - the build uses the tree it just built'"
+      - "python3 scripts/pull-kylinaudio.py || echo 'notice kylinaudio not materialized (published package not present yet) - the build uses the tree it just built'"
       # Smoke tests for every language this agent hosts. `--lang` is EXPLICIT: the script
       # defaults to `all`, and under `--strict` an absent toolchain is FATAL, not a skip —
       # this set is exactly what kylin-mac provably has:
@@ -173,7 +173,7 @@ steps:
       - python3 "$SCRIPT" build --platform darwin-x64 --lang cpp,dart,go,node,js-lite,kotlin,arkts --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform darwin-x64 --lang cpp,dart,go,node,js-lite,kotlin,arkts --version "$TAG" --allow-cross --strict
       # ios-arm64 — `rust_build` additionally runs scripts/package_apple.sh and zips the
-      # KylinASR.xcframework, which IS the iOS deliverable.
+      # KylinAudio.xcframework, which IS the iOS deliverable.
       - python3 "$SCRIPT" build --platform ios-arm64 --lang rust --version "$TAG" --allow-cross --strict
       - python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
       # android-arm64 (NDK): build.py HARD-FAILS without cargo-ndk + ANDROID_NDK_HOME,

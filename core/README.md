@@ -1,6 +1,6 @@
 # core/
 
-The standalone compute layer of KylinASR. It has **zero wrapper dependency** and is
+The standalone compute layer of KylinAudio. It has **zero wrapper dependency** and is
 exposed only through the C ABI / prebuilt library (`core/local`) or per-platform FFI
 glue (`core/native`). `core/cloud` is a placeholder for a future cloud ASR channel.
 

@@ -1,8 +1,8 @@
-// Thin ArkTS binding for libkylin_asr on OHOS (KylinASR C ABI), via the NAPI
+// Thin ArkTS binding for libkylin_audio on OHOS (KylinAudio C ABI), via the NAPI
 // shim built for the device ABI. No recognition logic here (kylin-sdk-architecture §4):
 // this module only forwards to the native library loaded below.
 //
-// The native libkylin_asr (.so for the target ABI) is pulled into vendor/ via
+// The native libkylin_audio (.so for the target ABI) is pulled into vendor/ via
 // KylinArtifacts (§8) and registered in the module's build-profile / oh-package
 // as a native dependency.
 
@@ -13,9 +13,9 @@ export class Asr {
   private handle: bigint = 0n;
 
   constructor(modelPath: string = '', configJson: string = '') {
-    this.handle = native.kylin_asr_create(modelPath, configJson) as bigint;
+    this.handle = native.kylin_audio_asr_create(modelPath, configJson) as bigint;
     if (this.handle === 0n) {
-      throw new Error('kylin_asr_create failed: ' + Asr.lastError());
+      throw new Error('kylin_audio_asr_create failed: ' + Asr.lastError());
     }
   }
 
@@ -31,10 +31,10 @@ export class Asr {
     const lang = new Uint8Array(64);
     const dur = new BigInt64Array(1);
     const segs = new Array(maxSegments).fill(null);
-    const rc = native.kylin_asr_recognize_v2(
+    const rc = native.kylin_audio_asr_recognize_v2(
       this.handle, pcm, pcm.length, sampleRate, lang, 64, dur, segs, maxSegments
     ) as number;
-    if (rc < 0) throw new Error(`kylin_asr_recognize_v2 error ${rc}: ` + Asr.lastError());
+    if (rc < 0) throw new Error(`kylin_audio_asr_recognize_v2 error ${rc}: ` + Asr.lastError());
     const segments: AsrSegment[] = segs.slice(0, rc).map((s: any) => ({
       text: s.text, startMs: Number(s.start_ms), endMs: Number(s.end_ms), confidence: s.confidence,
     }));
@@ -48,7 +48,7 @@ export class Asr {
 
   close(): void {
     if (this.handle !== 0n) {
-      native.kylin_asr_destroy(this.handle);
+      native.kylin_audio_asr_destroy(this.handle);
       this.handle = 0n;
     }
   }

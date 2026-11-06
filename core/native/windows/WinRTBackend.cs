@@ -17,9 +17,9 @@ using System.Threading.Tasks;
 using Windows.Globalization;
 using Windows.Media.SpeechRecognition;
 
-namespace KylinASR.Native
+namespace KylinAudio.Native
 {
-    /// Segment shape identical to KylinASR AsrSegment (start/end in seconds).
+    /// Segment shape identical to KylinAudio AsrSegment (start/end in seconds).
     public readonly struct KylinSegment
     {
         public readonly string Text;
@@ -42,7 +42,7 @@ namespace KylinASR.Native
         private const int SampleRate = 16000;
         private const int GraceMs = 2000;
 
-        /// KylinASR availability(): a system speech language is installed for
+        /// KylinAudio availability(): a system speech language is installed for
         /// speech recognition AND microphone consent is granted (checked via
         /// the AppCapability API where present; packaged apps must also declare
         /// the Microphone capability in their manifest).

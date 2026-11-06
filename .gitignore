@@ -46,11 +46,11 @@ wrappers/kotlin/bin/
 # Whisper ggml models (downloaded via scripts/fetch_model.sh, never committed)
 /models/
 
-# Kylin SDK binary materialized by `scripts/pull-kylinasr.py` via kyart (artifact-cli).
+# Kylin SDK binary materialized by `scripts/pull-kylinaudio.py` via kyart (artifact-cli).
 # The binary itself and the per-platform lock are never committed — only the
 # platform-agnostic `kylinartifacts.json` (intent) is tracked. `kyart install`
 # (non-frozen) re-resolves the current host platform and (re)writes
-# `kylinartifacts.lock` + links `vendor/kylinasr` locally; both are gitignored so
+# `kylinartifacts.lock` + links `vendor/kylinaudio` locally; both are gitignored so
 # the repo never binds one build host's platform. `vendor/` mirrors node_modules
 # style caching of the pulled cdylib.
 /vendor/

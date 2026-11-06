@@ -21,7 +21,7 @@ accuracy gate. `run.py` reads that manifest.
 
 For a given wav, every wrapper's recognizer returns the same `AsrResult` shape:
 
-- `fullText` — re-joined segment texts (KylinASR `AsrResult`)
+- `fullText` — re-joined segment texts (KylinAudio `AsrResult`)
 - `language` — BCP-47-ish tag (e.g. `zh`/`en`)
 - `durationMs` — total audio duration in ms
 - `segments[]` — `{text, start_ms, end_ms, confidence}` matching
@@ -52,7 +52,7 @@ harness directly (not via `build.py test --lang all`) so it does not pull in
 uninstalled `cpp`/`dart`/`swift` toolchains under `--strict`.
 
 The harness reads the model from `--model`, then `KYLIN_ASR_MODEL`, then
-`KYLINASR_WHISPER_MODEL` (the SDK's default-model env var), in that order.
+`KYLINAUDIO_WHISPER_MODEL` (the SDK's default-model env var), in that order.
 
 ## Status
 

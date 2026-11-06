@@ -33,7 +33,7 @@ import compare_text  # noqa: E402
 
 def _have_native_lib():
     try:
-        from kylin_asr.kylin_asr import _find_library  # noqa: E402
+        from kylin_audio.kylin_audio import _find_library  # noqa: E402
         _find_library()
         return True
     except Exception:
@@ -44,7 +44,7 @@ def _write_fake_wav(path, secs=0.4, rate=16000, freq=440.0, amp=0.5):
     """Write a tiny 16 kHz 16-bit mono PCM WAV (hermetic tone, no speech).
 
     A tone (not silence) so the deterministic Demo backend reports its
-    `kylin-asr-demo://` transcript for the clip — mirroring gen_fixtures.py.
+    `kylin-audio-demo://` transcript for the clip — mirroring gen_fixtures.py.
     """
     n = int(rate * secs)
     frames = b"".join(
@@ -140,7 +140,7 @@ def test_run_test_regression_demo(tmp_path):
     assert res.returncode == 0, res.stderr
     assert "summary:" in res.stdout
     # Demo transcript prefix surfaces for at least one fixture.
-    assert "kylin-asr-demo" in res.stdout
+    assert "kylin-audio-demo" in res.stdout
 
 
 @pytest.mark.skipif(not _have_native_lib(), reason="native lib not built")
@@ -233,7 +233,7 @@ def test_real_suite_demo_not_gated(tmp_path):
     )
     assert res.returncode == 0, res.stderr
     assert "summary:" in res.stdout
-    assert "kylin-asr-demo" in res.stdout
+    assert "kylin-audio-demo" in res.stdout
 
 
 @pytest.mark.skipif(not _have_native_lib(), reason="native lib not built")

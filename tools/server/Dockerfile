@@ -1,14 +1,14 @@
-# KylinASR whisper-compatible ASR server (P5) — Dockerfile.
+# KylinAudio whisper-compatible ASR server (P5) — Dockerfile.
 #
 # Multi-stage: build the Rust cdylib, then assemble a slim Python runtime with
 # ffmpeg + the FastAPI server. At runtime, set KYLIN_ASR_MODEL to the ggml model
 # path (mount it or bake it into the image); without it the server serves
 # deterministic Demo transcripts.
 #
-# Build (CPU, default):  docker build -t kylin-asr-server -f tools/server/Dockerfile .
+# Build (CPU, default):  docker build -t kylin-audio-server -f tools/server/Dockerfile .
 # Run (CPU):             docker run --rm -p 8081:8081 \
 #                          -v /models:/models -e KYLIN_ASR_MODEL=/models/ggml-base.bin \
-#                          kylin-asr-server
+#                          kylin-audio-server
 #
 # GPU (D2): the whisper.cpp CUDA backend needs nvcc + cuBLAS/cuDNN. Build the
 # core with it by pointing BUILDER_BASE at a CUDA devel image (NVIDIA/Linux only
@@ -16,10 +16,10 @@
 # libs present when the container is run `--gpus all`:
 #   docker build --build-arg GPU=1 \
 #                --build-arg BUILDER_BASE=nvidia/cuda:12.4.1-devel-ubuntu22.04 \
-#                -t kylin-asr-server-gpu -f tools/server/Dockerfile .
+#                -t kylin-audio-server-gpu -f tools/server/Dockerfile .
 #   docker run --gpus all --rm -p 8081:8081 \
 #     -v /models:/models -e KYLIN_ASR_MODEL=/models/ggml-base.bin \
-#     kylin-asr-server-gpu
+#     kylin-audio-server-gpu
 
 ARG GPU=0
 ARG BUILDER_BASE=rust:1.85
@@ -33,11 +33,11 @@ COPY Cargo.toml ./
 COPY core/ ./core/
 COPY examples/ ./examples/
 RUN if [ "$GPU" = "1" ]; then \
-      cargo build --release -p kylin-asr-core --features cuda; \
+      cargo build --release -p kylin-audio-core --features cuda; \
     else \
-      cargo build --release -p kylin-asr-core; \
+      cargo build --release -p kylin-audio-core; \
     fi
-RUN mkdir -p /out && cp target/release/*kylin_asr* /out/
+RUN mkdir -p /out && cp target/release/*kylin_audio* /out/
 
 FROM python:3.11-slim AS runtime
 # ffmpeg re-encodes uploads to 16 kHz mono PCM; libstdc++6 lets Python dlopen the
@@ -47,8 +47,8 @@ FROM python:3.11-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libstdc++6 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY --from=builder /out/libkylin_asr.so* /usr/local/lib/
-# Refresh the ldconfig cache — dlopen("libkylin_asr.so") in the Python wrapper
+COPY --from=builder /out/libkylin_audio.so* /usr/local/lib/
+# Refresh the ldconfig cache — dlopen("libkylin_audio.so") in the Python wrapper
 # consults /etc/ld.so.cache, which predates the COPY above without this.
 RUN ldconfig
 COPY tools/server/requirements.txt /app/tools/server/requirements.txt

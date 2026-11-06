@@ -1,4 +1,4 @@
-# kylinasr in-repo build script
+# kylinaudio in-repo build script
 
 The **single build entry point** shared by local + CI. The command an engineer runs locally is exactly what the CI runner runs
 (ScriptContract §0 / §2; Engine §4.1).
@@ -62,7 +62,7 @@ takes the first compliant, `v`-normalized hit — `kylinartifacts.json`, `packag
 A repo whose version source of truth is a **one-line version file** rather than a language manifest
 (a Cargo workspace root that carries no `version` key, for example) is covered by the second probe
 tier: `VERSION`, `version.txt`, `<product>.version`, `<product_with_underscores>.version`
-(`kylinasr` → `kylinasr.version` / `kylin_asr.version`). The last resort is the repo's own latest
+(`kylinaudio` → `kylinaudio.version` / `kylin_audio.version`). The last resort is the repo's own latest
 `v*` git tag (the source tag IS the version, Engine quick-reference), reported with a warning so the
 ambiguity stays visible. Nothing available → **hard failure** (never a silent `dev`).
 
@@ -98,7 +98,7 @@ exists so the completeness gate does not go looking for a `<language>`-segmented
 cannot exist (rust ships the bare `<platform>` core slice; `swift` has no wrapper). `rust`
 is therefore in BOTH sets — check-only for the gate, publishable as the core slice — while
 `python` is in NEITHER's exempt sense: it stages a real deliverable,
-`kylinasr-<v>-python-any.whl`, and is checked like any other binding.
+`kylinaudio-<v>-python-any.whl`, and is checked like any other binding.
 Five of the seven bindings below the core pair are a pure source copy needing no compiler;
 `cpp` and `dart` compile/typecheck first, so they keep their toolchain probe and a host
 without `cc` / `flutter` will fail `publish --strict` loudly rather than skip a declared
@@ -160,8 +160,8 @@ asset by its slot, never by the bare platform:
 
 | Asset | Slot |
 |---|---|
-| native core `kylinasr-<v>-darwin-arm64.zip` | `darwin-arm64` |
-| language binding `kylinasr-<v>-python-any.whl` | `python-any` (composite `<language>-<platform>`) |
+| native core `kylinaudio-<v>-darwin-arm64.zip` | `darwin-arm64` |
+| language binding `kylinaudio-<v>-python-any.whl` | `python-any` (composite `<language>-<platform>`) |
 
 Using the bare `<platform>` for a binding writes **every** language of one version to the SAME
 stored asset — the last writer wins, every other language disappears and the pipeline still
@@ -176,7 +176,7 @@ with a loud WARNING instead of being silently re-spelled.
 | `--lang` | asset token | note |
 |---|---|---|
 | `rust` | — (no segment) | the core provider: its asset is the bare `<platform>` slice |
-| `python` | `python` | `kylinasr-<v>-python-any.whl` |
+| `python` | `python` | `kylinaudio-<v>-python-any.whl` |
 | `cpp` | **`cplusplus`** | `cpp` is only the CLI alias. The token is `cplusplus`, **never `c++`**: `+` cannot appear in the store slot or in the asset filename on every consumer path, so a `c++` asset either collapses onto the bare `any` slot — where every language overwrites ONE stored asset — or is rejected by the filename gate. Never emit both `cpp-any` and `cplusplus-any`. |
 | `dart` | `dart` | |
 | `go` | `go` | |
@@ -236,7 +236,7 @@ The per-language steps here have no separate install / SDK-consumption / packagi
 phase, so `--no-install` / `--no-sdk` / `--no-package` are deliberately **not**
 generated (skill plan B5: switches per B3 resolution).
 
-There is **no `dev` subcommand** in this repo: KylinASR is a multi-language SDK
+There is **no `dev` subcommand** in this repo: KylinAudio is a multi-language SDK
 library (no runnable app), so no dev loop is detectable and the optional subcommand
 is omitted rather than shipped as a `fail()` placeholder (ScriptContract §2.6).
 
@@ -308,9 +308,9 @@ from `-rcN` and attaches the release note itself), and no workflow ever inlines
 | Track | Files | Trigger | Platforms | Wrappers |
 |---|---|---|---|---|
 | **Woodpecker** (source of truth) | `.woodpecker/ci-{macos,windows,hub}.yaml` + `.woodpecker/release-{verify,macos,windows,hub}.yaml` | manual pipeline with `RELEASE_TAG`, or a tag event (`CI_COMMIT_TAG`) — no forge webhook on this fleet | linux-x64, darwin-x64, darwin-arm64, ios-arm64, android-arm64, windows-x64, ohos-arm64 | all 7 + `python-any` |
-| **GitHub Actions** (private mirror) | `.github/workflows/{ci,release,cleanup,benchmark}.yml` | tag push to `KylinLabAI/KylinASR` | linux-x64, darwin-x64, darwin-arm64, ios-arm64, windows-x64 | `python-any` only |
+| **GitHub Actions** (private mirror) | `.github/workflows/{ci,release,cleanup,benchmark}.yml` | tag push to `KylinLabAI/KylinAudio` | linux-x64, darwin-x64, darwin-arm64, ios-arm64, windows-x64 | `python-any` only |
 
-The repo is **Gitee-hosted** (`origin` → `gitee.com/KylinLab/KylinASR`), which is why
+The repo is **Gitee-hosted** (`origin` → `gitee.com/KylinLab/KylinAudio`), which is why
 Woodpecker is the source of truth: GitHub Actions only runs on GitHub, so the mirror track
 exists purely as an independent quality gate. It **cannot** build `android-arm64` (needs the
 agent's NDK) or `ohos-arm64` (the DevEco native SDK is Windows-only, and no GitHub-hosted
@@ -331,12 +331,12 @@ zero business logic) and redirects every output into `build/<p>/<c>/{gen,obj,lib
 
 | `--lang` | build | test |
 |---|---|---|
-| `rust` | `cargo build --profile <c> --target <triple>` (CARGO_TARGET_DIR → `obj`) | `cargo fmt --all -- --check` + `cargo clippy` (WARN level — see below) + `cargo test` (+ the real-model gates when `KYLINASR_WHISPER_MODEL` is set) |
-| `python` | `pip wheel --no-deps --wheel-dir obj/wheel wrappers/python` → `pkg/` as `kylinasr-<v>-python-any.whl` | pytest + `test/run_test.py` + the Python E2E |
+| `rust` | `cargo build --profile <c> --target <triple>` (CARGO_TARGET_DIR → `obj`) | `cargo fmt --all -- --check` + `cargo clippy` (WARN level — see below) + `cargo test` (+ the real-model gates when `KYLINAUDIO_WHISPER_MODEL` is set) |
+| `python` | `pip wheel --no-deps --wheel-dir obj/wheel wrappers/python` → `pkg/` as `kylinaudio-<v>-python-any.whl` | pytest + `test/run_test.py` + the Python E2E |
 | `cpp` | `cc` build of `examples/c_example` against the C ABI **+** the thin `cplusplus-any` bundle (the C ABI example is a CHECK — it stages nothing on its own, so `cpp` would otherwise never appear in `build/dist`) | runs the built example |
 | `swift` | typecheck (`xcrun swiftc`) of the Apple backend (macOS-only). **Check-only** — stages no asset | the fake-recognizer self-test seam (macOS-only) |
 | `dart` | `flutter pub get` + `flutter analyze` (needs `flutter` on PATH) | `flutter test` |
-| `go` `node` `js-lite` `kotlin` `arkts` | thin `<token>-any.tar.gz` — a pure source copy (wrapper glue + the C ABI header + in-package `kylinasr.json`), **no compiler**, so it is NOT gated by a toolchain probe on `build` | — (the toolchain probe still applies on `test`) |
+| `go` `node` `js-lite` `kotlin` `arkts` | thin `<token>-any.tar.gz` — a pure source copy (wrapper glue + the C ABI header + in-package `kylinaudio.json`), **no compiler**, so it is NOT gated by a toolchain probe on `build` | — (the toolchain probe still applies on `test`) |
 
 `SOURCE_COPY_ONLY_LANGS` is the exact set exempted from the `build`-phase toolchain probe —
 `go`, `node`, `js-lite`, `kotlin`, `arkts`. The exemption exists because probing a pure
@@ -356,7 +356,7 @@ thin-wrapper + completeness gates, and `publish` drives the KylinArtifacts CLI a
 release note.
 
 Every `BINDING_TOKENS` wrapper's staging tree (go / node / js-lite / kotlin / arkts / cpp /
-dart) also gets an in-package **`kylinasr.json`** (`write_product_metadata`, PackageConfig
+dart) also gets an in-package **`kylinaudio.json`** (`write_product_metadata`, PackageConfig
 §6.6): the asset's version, platform, a per-file
 sha256 list, and this package's own `dependencies` read from the repo's `kylinartifacts.json`
 (reduced to the `{product, version}` REQUIREMENT shape — consumer placement keys never travel

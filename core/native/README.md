@@ -4,17 +4,17 @@ Per-platform FFI glue that binds `core/local`'s C ABI into each platform's nativ
 interop mechanism. Each subfolder builds the appropriate shim; the shared logic
 lives in `core/local` (do not reimplement recognition here).
 
-- **iOS / macOS** — C interop via a bridging header → `kylin_asr_*`.
+- **iOS / macOS** — C interop via a bridging header → `kylin_audio_*`.
 - **Android** — JNI glue compiling `core/local` into a single `.so`.
-- **Windows** — P/Invoke (`[DllImport("kylin_asr")]`).
+- **Windows** — P/Invoke (`[DllImport("kylin_audio")]`).
 - **HarmonyOS NEXT** — NAPI binding.
 
-All platforms call the **same** `kylin_vad_*` / `kylin_asr_*` symbols, guaranteeing
+All platforms call the **same** `kylin_audio_vad_*` / `kylin_audio_*` symbols, guaranteeing
 identical behavior.
 
 ## System ASR backends (P6 → GC-P1)
 
-Each platform's *system* recognizer (KylinASR's privacy-first preferred backend)
+Each platform's *system* recognizer (KylinAudio's privacy-first preferred backend)
 is implemented here against `SYSTEM_BACKEND_CONTRACT.md`, which defines the
 unified `KylinSegment` output (text/startSec/endSec/confidence, default
 confidence 1.0) and the `create / recognize / availability()` surface:
@@ -34,6 +34,6 @@ confidence 1.0) and the `create / recognize / availability()` surface:
   (`SpeechRecognizer`, `CompileConstraintsAsync`, continuous session).
   Mic-based like Android; needs the Windows SDK; not compiled locally.
 
-The Rust core cannot reach these OS services, so `kylin_asr_probe(SYSTEM)`
+The Rust core cannot reach these OS services, so `kylin_audio_asr_probe(SYSTEM)`
 stays `Unavailable` by design — real system availability comes from the
 platform layer (Dart `asr/system` MethodChannel, wired to these backends).

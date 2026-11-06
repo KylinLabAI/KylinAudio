@@ -1,0 +1,248 @@
+#ifndef KYLIN_AUDIO_H
+#define KYLIN_AUDIO_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* =========================================================================
+ * KylinAudio — offline audio processing SDK (VAD + ASR + TTS)
+ *
+ * Two surfaces are exported from the same library:
+ *   1. Unified capability API  — kylin_audio_create/process/capabilities
+ *   2. Typed convenience API   — kylin_audio_asr_* / kylin_audio_vad_* / kylin_audio_tts_*
+ *
+ * All audio is mono 16-bit PCM unless a container is declared. Strings are
+ * UTF-8. Opaque handles are created and destroyed explicitly.
+ * ========================================================================= */
+
+/* Opaque handles */
+typedef struct KylinAudioHandle KylinAudioHandle;         /* unified      */
+typedef struct KylinAudioStream KylinAudioStream;         /* unified stream */
+typedef struct KylinVadHandle KylinVadHandle;             /* typed VAD    */
+typedef struct KylinVadStreamHandle KylinVadStreamHandle; /* typed VAD stream */
+typedef struct KylinAsrHandle KylinAsrHandle;             /* typed ASR    */
+typedef struct KylinAsrStreamHandle KylinAsrStreamHandle; /* typed ASR stream */
+
+/* Backend kinds (AsrConfig.preferred chain) */
+enum {
+    KYLIN_BACKEND_SYSTEM = 0,
+    KYLIN_BACKEND_LOCAL = 1,
+    KYLIN_BACKEND_CLOUD = 2,
+};
+
+/* Backend availability */
+enum {
+    KYLIN_BACKEND_AVAILABLE = 0,
+    KYLIN_BACKEND_UNAVAILABLE = 1,
+};
+
+/* Buffer encoding tags used by KylinAudioBuffer / KylinAudioResult */
+enum {
+    KYLIN_AUDIO_ENCODING_PCM_S16LE = 0,
+    KYLIN_AUDIO_ENCODING_WAV = 1,
+    KYLIN_AUDIO_ENCODING_UTF8 = 2,
+};
+
+/* A single recognized segment (typed ASR convenience surface) */
+#define KYLIN_SEGMENT_TEXT_CAP 256
+typedef struct KylinSegment {
+    char text[KYLIN_SEGMENT_TEXT_CAP];
+    long long start_ms;
+    long long end_ms;
+    float confidence;
+} KylinSegment;
+
+/* ----------------------- Unified capability API ----------------------- */
+
+/** Input buffer. `data`/`bytes` describe PCM, a WAV container, or UTF-8 text
+ *  depending on `encoding`. `sample_rate`/`channels` are used for raw PCM
+ *  (0 means derive or default 16 kHz / mono). */
+typedef struct KylinAudioBuffer {
+    const uint8_t* data;
+    size_t bytes;
+    uint32_t sample_rate;
+    uint16_t channels;
+    uint32_t encoding;
+} KylinAudioBuffer;
+
+/** Result buffer. Zero-initialize before a call, then release with
+ *  `kylin_audio_result_free`. */
+typedef struct KylinAudioResult {
+    uint8_t* data;      /**< WAV bytes for TTS; NULL when no audio output */
+    size_t bytes;
+    char* text;         /**< recognized text, NUL-terminated (may be NULL) */
+    char* meta_json;    /**< structured metadata JSON (may be NULL) */
+    uint32_t sample_rate;
+    uint16_t channels;
+    uint32_t encoding;
+} KylinAudioResult;
+
+/** Capabilities JSON, e.g. {"capabilities":["vad","asr","tts"],...}.
+ *  Pointer is valid for the process lifetime; do not free. */
+const char* kylin_audio_capabilities(void);
+
+/** Probe a capability: 0 = available, 1 = unavailable, -2 = unknown. */
+int kylin_audio_probe(const char* capability);
+
+/** Create a unified handle. `capability` is "vad", "asr" or "tts".
+ *  ASR config: {"model_path","language","n_threads","min_confidence","preferred"}
+ *  VAD config: {"energy_threshold"}
+ *  TTS config: {"engine":"auto|system|tone","voice","sample_rate"}
+ *  Returns NULL on failure; read `kylin_audio_last_error`. */
+KylinAudioHandle* kylin_audio_create(const char* capability, const char* config_json);
+
+/** Destroy a unified handle (NULL is a no-op). */
+void kylin_audio_destroy(KylinAudioHandle* h);
+
+/** Process one buffer.
+ *  - vad -> meta_json with sample-index segments
+ *  - asr -> text + meta_json (language, duration_ms, segments)
+ *  - tts -> data holds WAV bytes (encoding = 1); input must be UTF-8 text
+ *  Returns 0 on success, -1 on processing failure, -2 on invalid arguments. */
+int kylin_audio_process(KylinAudioHandle* h,
+                        const KylinAudioBuffer* input,
+                        KylinAudioResult* out);
+
+/** Synthesize text with a TTS handle (shorthand for process). */
+int kylin_audio_process_text(KylinAudioHandle* h,
+                             const char* text,
+                             KylinAudioResult* out);
+
+/** Release every buffer owned by a result and reset it. */
+void kylin_audio_result_free(KylinAudioResult* result);
+
+/** Create a unified stream for "vad", "asr" or "tts". Returns NULL on failure. */
+KylinAudioStream* kylin_audio_stream_create(const char* capability, const char* config_json);
+
+/** Destroy a unified stream. */
+void kylin_audio_stream_destroy(KylinAudioStream* h);
+
+/** Feed one chunk. For TTS the input must carry UTF-8 text (encoding = 2).
+ *  Returns 0 on success, -1 on failure, -2 on invalid arguments. */
+int kylin_audio_stream_feed(KylinAudioStream* h,
+                            const KylinAudioBuffer* input,
+                            KylinAudioResult* out);
+
+/** Feed UTF-8 text to a streaming TTS handle. */
+int kylin_audio_stream_feed_text(KylinAudioStream* h,
+                                 const char* text,
+                                 KylinAudioResult* out);
+
+/** Finalize the stream and return the final result. */
+int kylin_audio_stream_finalize(KylinAudioStream* h, KylinAudioResult* out);
+
+/* ----------------------------- TTS convenience ----------------------------- */
+
+/** Convenience TTS handle (same as kylin_audio_create("tts", config_json)). */
+KylinAudioHandle* kylin_audio_tts_create(const char* config_json);
+
+/** Convenience TTS synthesis into a result (WAV bytes, encoding = 1). */
+int kylin_audio_tts_synthesize(KylinAudioHandle* h,
+                               const char* text,
+                               KylinAudioResult* out);
+
+/* ----------------------------- VAD convenience ----------------------------- */
+
+/** Create a VAD engine. `model_path` may be NULL for the built-in detector.
+ *  `config_json` may be NULL; supports {"energy_threshold": <float>}. */
+KylinVadHandle* kylin_audio_vad_create(const char* model_path, const char* config_json);
+
+/** Destroy a VAD engine. */
+void kylin_audio_vad_destroy(KylinVadHandle* h);
+
+/** Detect speech segments. Returns the number of segments found.
+ *  Writes up to `max_segments` [start,end] sample pairs into the output arrays. */
+int kylin_audio_vad_detect(KylinVadHandle* h,
+                           const int16_t* pcm, int num_samples, int sample_rate,
+                           long long* out_starts, long long* out_ends, int max_segments);
+
+/** Create an online VAD stream. config_json supports {"energy_threshold"}. */
+KylinVadStreamHandle* kylin_audio_vad_stream_create(const char* config_json);
+
+/** Destroy an online VAD stream. */
+void kylin_audio_vad_stream_destroy(KylinVadStreamHandle* h);
+
+/** Feed a PCM chunk. Writes up to `max_events` (start,end) sample pairs; an
+ *  open segment is written with end_sample == -1. Returns the number of events,
+ *  -2 on invalid arguments. */
+int kylin_audio_vad_stream_feed(KylinVadStreamHandle* h,
+                                const int16_t* pcm, int num_samples, int sample_rate,
+                                long long* out_starts, long long* out_ends, int max_events);
+
+/* ----------------------------- ASR convenience ----------------------------- */
+
+/** Create an ASR engine.
+ *  `model_path` NULL/empty -> built-in DemoAsrModel (no weights, deterministic).
+ *  `model_path` set -> load a whisper.cpp ggml model.
+ *  `config_json` supports {"language","n_threads","min_confidence","preferred"}. */
+KylinAsrHandle* kylin_audio_asr_create(const char* model_path, const char* config_json);
+
+/** Destroy an ASR engine. */
+void kylin_audio_asr_destroy(KylinAsrHandle* h);
+
+/** Recognize a single audio buffer (whole buffer treated as one segment).
+ *  `out_text` must hold at least `text_capacity` bytes. Confidence via `out_conf`. */
+int kylin_audio_asr_recognize(KylinAsrHandle* h,
+                              const int16_t* pcm, int num_samples, int sample_rate,
+                              char* out_text, int text_capacity, float* out_conf);
+
+/** Combined pipeline: VAD -> recognize each segment -> merged UTF-8 text. */
+int kylin_audio_asr_recognize_stream(KylinAsrHandle* h,
+                                     const int16_t* pcm, int num_samples, int sample_rate,
+                                     char* out_text, int text_capacity,
+                                     long long* timestamps_ms, int max_segments,
+                                     float* out_conf);
+
+/** Probe backend availability. `backend` is a KYLIN_BACKEND_* value.
+ *  Returns KYLIN_BACKEND_AVAILABLE / KYLIN_BACKEND_UNAVAILABLE, -2 on invalid. */
+int kylin_audio_asr_probe(int backend);
+
+/** V2 contract: VAD -> recognize each segment -> segments.
+ *  Returns the number of segments written; -1 truncated language, -2 invalid arg. */
+int kylin_audio_asr_recognize_v2(KylinAsrHandle* h,
+                                 const int16_t* pcm, int num_samples, int sample_rate,
+                                 char* out_language, int language_capacity,
+                                 long long* out_duration_ms,
+                                 KylinSegment* segments, int max_segments);
+
+/* -------------------- Streaming ASR convenience -------------------- */
+
+/** Create an incremental recognizer. NULL/empty model_path -> Demo stream.
+ *  config_json supports {"language","n_threads","hop_ms"}. */
+KylinAsrStreamHandle* kylin_audio_asr_stream_create(const char* model_path,
+                                                    const char* config_json);
+
+/** Destroy an incremental recognizer. */
+void kylin_audio_asr_stream_destroy(KylinAsrStreamHandle* h);
+
+/** Feed a PCM chunk. Writes the current partial transcript into `out_text`. */
+int kylin_audio_asr_stream_feed(KylinAsrStreamHandle* h,
+                                const int16_t* pcm, int num_samples, int sample_rate,
+                                char* out_text, int text_capacity);
+
+/** Force a partial refresh without feeding audio. */
+int kylin_audio_asr_stream_partial(KylinAsrStreamHandle* h,
+                                   char* out_text, int text_capacity);
+
+/** Finalize the stream: final segments; resets the stream for reuse. */
+int kylin_audio_asr_stream_finalize(KylinAsrStreamHandle* h,
+                                    char* out_language, int language_capacity,
+                                    long long* out_duration_ms,
+                                    KylinSegment* segments, int max_segments);
+
+/* ----------------------------- Errors ----------------------------- */
+
+/** Retrieve the last error message and clear it.
+ *  Returns 0 on success, -1 if truncated, -2 if `out` is null/zero-capacity,
+ *  1 if no error is pending (writes an empty string). */
+int kylin_audio_last_error(char* out, int cap);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KYLIN_AUDIO_H */

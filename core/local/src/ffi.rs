@@ -1,24 +1,26 @@
-//! Stable C ABI for KylinASR.
+//! Stable C ABI for KylinAudio.
 //!
-//! Symbols: `kylin_vad_*` (VAD) and `kylin_asr_*` (ASR + combined pipeline).
+//! Symbols: `kylin_audio_vad_*` (VAD) and `kylin_audio_*` (ASR + combined pipeline).
 //! No Rust type crosses the boundary; all handles are opaque `Box`es and all
 //! strings use caller-provided buffers. Breaking any symbol requires an api.md
 //! update + version bump (see `binary-distribution.md`).
 
 use std::cell::RefCell;
-use std::ffi::{c_char, c_float, c_int, CStr};
+use std::ffi::{c_char, c_float, c_int, CStr, CString};
 use std::ptr;
+use std::sync::OnceLock;
 
 use crate::asr::{
     backend_status, AsrConfig, AsrEngine, AsrModel, BackendKind, DemoAsrModel, StreamConfig,
     Utterance, WhisperCppModel, WhisperStream,
 };
-use crate::audio::AudioFrame;
+use crate::audio::{AudioBuffer, AudioEncoding, AudioFrame, CAPABILITIES_JSON};
+use crate::tts::{Tts, TtsConfig, TtsStream};
 use crate::vad::{Vad, VadConfig, VadStream};
 
-/// Per-thread buffer holding the most recent error detail (KylinASR detailed
-/// error interface, kylin-sdk-architecture.md §2.2). Wrappers read it via
-/// `kylin_last_error` after a function returns an error code, then it is cleared.
+// Per-thread buffer holding the most recent error detail (KylinAudio detailed
+// error interface, kylin-sdk-architecture.md §2.2). Wrappers read it via
+// `kylin_audio_last_error` after a function returns an error code, then it is cleared.
 thread_local! {
     static LAST_ERROR: RefCell<Option<String>> = RefCell::new(None);
 }
@@ -40,8 +42,8 @@ pub struct KylinAsrHandle {
     engine: AsrEngine<Box<dyn AsrModel>>,
 }
 
-/// A single recognized segment (KylinASR `AsrSegment`), returned by
-/// `kylin_asr_recognize_v2`. Caller-provided fixed-size text buffer.
+/// A single recognized segment (KylinAudio `AsrSegment`), returned by
+/// `kylin_audio_asr_recognize_v2`. Caller-provided fixed-size text buffer.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct KylinSegment {
@@ -101,7 +103,7 @@ unsafe fn write_cstr(out: *mut c_char, cap: c_int, s: &str) -> c_int {
 // ----------------------------- VAD ---------------------------------------
 
 #[no_mangle]
-pub extern "C" fn kylin_vad_create(
+pub extern "C" fn kylin_audio_vad_create(
     model_path: *const c_char,
     config_json: *const c_char,
 ) -> *mut KylinVadHandle {
@@ -115,14 +117,14 @@ pub extern "C" fn kylin_vad_create(
 }
 
 #[no_mangle]
-pub extern "C" fn kylin_vad_destroy(h: *mut KylinVadHandle) {
+pub extern "C" fn kylin_audio_vad_destroy(h: *mut KylinVadHandle) {
     if !h.is_null() {
         unsafe { drop(Box::from_raw(h)) };
     }
 }
 
 #[no_mangle]
-pub extern "C" fn kylin_vad_detect(
+pub extern "C" fn kylin_audio_vad_detect(
     h: *mut KylinVadHandle,
     pcm: *const i16,
     num_samples: c_int,
@@ -158,7 +160,9 @@ pub struct KylinVadStreamHandle {
 }
 
 #[no_mangle]
-pub extern "C" fn kylin_vad_stream_create(config_json: *const c_char) -> *mut KylinVadStreamHandle {
+pub extern "C" fn kylin_audio_vad_stream_create(
+    config_json: *const c_char,
+) -> *mut KylinVadStreamHandle {
     let thr = parse_energy(opt_str(config_json).as_deref());
     let vad = VadStream::new(VadConfig {
         energy_threshold: thr,
@@ -168,7 +172,7 @@ pub extern "C" fn kylin_vad_stream_create(config_json: *const c_char) -> *mut Ky
 }
 
 #[no_mangle]
-pub extern "C" fn kylin_vad_stream_destroy(h: *mut KylinVadStreamHandle) {
+pub extern "C" fn kylin_audio_vad_stream_destroy(h: *mut KylinVadStreamHandle) {
     if !h.is_null() {
         unsafe { drop(Box::from_raw(h)) };
     }
@@ -179,7 +183,7 @@ pub extern "C" fn kylin_vad_stream_destroy(h: *mut KylinVadStreamHandle) {
 /// `end_sample == -1`. Returns the number of events written (capped by
 /// `max_events`), or -2 on invalid arguments.
 #[no_mangle]
-pub extern "C" fn kylin_vad_stream_feed(
+pub extern "C" fn kylin_audio_vad_stream_feed(
     h: *mut KylinVadStreamHandle,
     pcm: *const i16,
     num_samples: c_int,
@@ -280,7 +284,7 @@ fn json_preferred_field(cfg: &str) -> Option<Vec<BackendKind>> {
 // ----------------------------- ASR ---------------------------------------
 
 #[no_mangle]
-pub extern "C" fn kylin_asr_create(
+pub extern "C" fn kylin_audio_asr_create(
     model_path: *const c_char,
     config_json: *const c_char,
 ) -> *mut KylinAsrHandle {
@@ -303,7 +307,7 @@ pub extern "C" fn kylin_asr_create(
                 Ok(m) => Box::new(m),
                 Err(e) => {
                     let msg = format!(
-                        "kylin_asr_create: failed to load whisper model '{}': {}",
+                        "kylin_audio_asr_create: failed to load whisper model '{}': {}",
                         path, e
                     );
                     eprintln!("{}", msg);
@@ -327,14 +331,14 @@ pub extern "C" fn kylin_asr_create(
 }
 
 #[no_mangle]
-pub extern "C" fn kylin_asr_destroy(h: *mut KylinAsrHandle) {
+pub extern "C" fn kylin_audio_asr_destroy(h: *mut KylinAsrHandle) {
     if !h.is_null() {
         unsafe { drop(Box::from_raw(h)) };
     }
 }
 
 #[no_mangle]
-pub extern "C" fn kylin_asr_recognize(
+pub extern "C" fn kylin_audio_asr_recognize(
     h: *mut KylinAsrHandle,
     pcm: *const i16,
     num_samples: c_int,
@@ -365,7 +369,7 @@ pub extern "C" fn kylin_asr_recognize(
 }
 
 #[no_mangle]
-pub extern "C" fn kylin_asr_recognize_stream(
+pub extern "C" fn kylin_audio_asr_recognize_stream(
     h: *mut KylinAsrHandle,
     pcm: *const i16,
     num_samples: c_int,
@@ -413,24 +417,24 @@ pub extern "C" fn kylin_asr_recognize_stream(
     0
 }
 
-/// Backend availability (KylinASR `availability()`), per `BackendKind`.
+/// Backend availability (KylinAudio `availability()`), per `BackendKind`.
 /// `backend` is a `KYLIN_BACKEND_*` value; returns `BackendStatus` as `int`,
 /// or -2 for an invalid kind.
 #[no_mangle]
-pub extern "C" fn kylin_asr_probe(backend: c_int) -> c_int {
+pub extern "C" fn kylin_audio_asr_probe(backend: c_int) -> c_int {
     match BackendKind::from_i32(backend) {
         Some(kind) => backend_status(kind) as c_int,
         None => -2,
     }
 }
 
-/// V2 recognize (KylinASR `AsrResult` contract): VAD -> recognize each segment,
+/// V2 recognize (KylinAudio `AsrResult` contract): VAD -> recognize each segment,
 /// returning `language`, total `duration_ms`, and a caller-provided
 /// `KylinSegment` array. Segments below `config.min_confidence` are filtered.
 /// Returns the number of segments written (>= 0), -1 if the language was
 /// truncated, -2 on invalid arguments.
 #[no_mangle]
-pub extern "C" fn kylin_asr_recognize_v2(
+pub extern "C" fn kylin_audio_asr_recognize_v2(
     h: *mut KylinAsrHandle,
     pcm: *const i16,
     num_samples: c_int,
@@ -489,7 +493,7 @@ pub extern "C" fn kylin_asr_recognize_v2(
 
 /// Opaque incremental recognizer handle (P4: true streaming).
 #[repr(C)]
-pub struct KylinStreamHandle {
+pub struct KylinAsrStreamHandle {
     stream: WhisperStream,
 }
 
@@ -510,17 +514,17 @@ fn stream_config(cfg: Option<&str>) -> StreamConfig {
 /// deterministic Demo stream (no weights); otherwise loads a whisper.cpp ggml
 /// model. `config_json` supports {"language","n_threads","hop_ms"}.
 #[no_mangle]
-pub extern "C" fn kylin_asr_stream_create(
+pub extern "C" fn kylin_audio_asr_stream_create(
     model_path: *const c_char,
     config_json: *const c_char,
-) -> *mut KylinStreamHandle {
+) -> *mut KylinAsrStreamHandle {
     let path = opt_str(model_path).unwrap_or_default();
     let config = stream_config(opt_str(config_json).as_deref());
     match WhisperStream::new(&path, config) {
-        Ok(stream) => Box::into_raw(Box::new(KylinStreamHandle { stream })),
+        Ok(stream) => Box::into_raw(Box::new(KylinAsrStreamHandle { stream })),
         Err(e) => {
             let msg = format!(
-                "kylin_asr_stream_create: failed to load whisper model '{}': {}",
+                "kylin_audio_asr_stream_create: failed to load whisper model '{}': {}",
                 path, e
             );
             eprintln!("{}", msg);
@@ -531,7 +535,7 @@ pub extern "C" fn kylin_asr_stream_create(
 }
 
 #[no_mangle]
-pub extern "C" fn kylin_asr_stream_destroy(h: *mut KylinStreamHandle) {
+pub extern "C" fn kylin_audio_asr_stream_destroy(h: *mut KylinAsrStreamHandle) {
     if !h.is_null() {
         unsafe { drop(Box::from_raw(h)) };
     }
@@ -541,8 +545,8 @@ pub extern "C" fn kylin_asr_stream_destroy(h: *mut KylinStreamHandle) {
 /// (refreshed when `hop_ms` of new audio has accumulated). Returns 0 on
 /// success, -2 on invalid arguments.
 #[no_mangle]
-pub extern "C" fn kylin_asr_stream_feed(
-    h: *mut KylinStreamHandle,
+pub extern "C" fn kylin_audio_asr_stream_feed(
+    h: *mut KylinAsrStreamHandle,
     pcm: *const i16,
     num_samples: c_int,
     sample_rate: c_int,
@@ -561,8 +565,8 @@ pub extern "C" fn kylin_asr_stream_feed(
 /// Force a partial refresh without feeding audio. Writes the current partial
 /// transcript into `out_text`. Returns 0 on success, -2 on invalid arguments.
 #[no_mangle]
-pub extern "C" fn kylin_asr_stream_partial(
-    h: *mut KylinStreamHandle,
+pub extern "C" fn kylin_audio_asr_stream_partial(
+    h: *mut KylinAsrStreamHandle,
     out_text: *mut c_char,
     text_capacity: c_int,
 ) -> c_int {
@@ -574,13 +578,13 @@ pub extern "C" fn kylin_asr_stream_partial(
     unsafe { write_cstr(out_text, text_capacity, &text) }
 }
 
-/// Finalize the stream: returns the final segments (KylinASR `AsrSegment`
+/// Finalize the stream: returns the final segments (KylinAudio `AsrSegment`
 /// shape) and resets the stream for reuse. Same contract as
-/// `kylin_asr_recognize_v2`: returns the number of segments written (>= 0),
+/// `kylin_audio_asr_recognize_v2`: returns the number of segments written (>= 0),
 /// -1 if the language was truncated, -2 on invalid arguments.
 #[no_mangle]
-pub extern "C" fn kylin_asr_stream_finalize(
-    h: *mut KylinStreamHandle,
+pub extern "C" fn kylin_audio_asr_stream_finalize(
+    h: *mut KylinAsrStreamHandle,
     out_language: *mut c_char,
     language_capacity: c_int,
     out_duration_ms: *mut i64,
@@ -628,14 +632,14 @@ pub extern "C" fn kylin_asr_stream_finalize(
     n as c_int
 }
 
-/// Retrieve the last error message (KylinASR detailed-error interface, §2.2).
+/// Retrieve the last error message (KylinAudio detailed-error interface, §2.2).
 ///
 /// Writes the most recent error into `out` (capacity `cap`) and clears it.
 /// Returns 0 on success (message present), -1 if truncated, -2 if `out` is
 /// null/zero-capacity, or 1 if there was no pending error (writes an empty
 /// string). Call this immediately after any function returns an error code.
 #[no_mangle]
-pub extern "C" fn kylin_last_error(out: *mut c_char, cap: c_int) -> c_int {
+pub extern "C" fn kylin_audio_last_error(out: *mut c_char, cap: c_int) -> c_int {
     let msg = LAST_ERROR.with(|e| e.borrow_mut().take());
     match msg {
         Some(m) => unsafe { write_cstr(out, cap, &m) },
@@ -646,6 +650,637 @@ pub extern "C" fn kylin_last_error(out: *mut c_char, cap: c_int) -> c_int {
             1
         }
     }
+}
+
+// =========================================================================
+// Unified capability API (KylinAudio §2)
+// =========================================================================
+//
+// Every capability — `vad`, `asr`, `tts` — is reached through one handle type,
+// one input buffer type and one result type. Typed convenience entry points
+// (`kylin_audio_asr_*`, `kylin_audio_vad_*`, `kylin_audio_tts_*`) remain
+// available for callers that prefer them; both paths share the same core.
+
+/// Input buffer crossing the C boundary.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KylinAudioBuffer {
+    /// Raw bytes: PCM, WAV container, or UTF-8 text (see `encoding`).
+    pub data: *const u8,
+    pub bytes: usize,
+    /// Declared sample rate for raw PCM (0 = derive / default 16 kHz).
+    pub sample_rate: u32,
+    /// Declared channel count (0 = derive / mono).
+    pub channels: u16,
+    /// 0 = PCM S16LE, 1 = WAV, 2 = UTF-8 text.
+    pub encoding: u32,
+}
+
+/// Result buffer crossing the C boundary. Zero-initialize before the call and
+/// release with [`kylin_audio_result_free`].
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KylinAudioResult {
+    /// Audio output (WAV bytes for TTS; NULL when the capability produces no audio).
+    pub data: *mut u8,
+    pub bytes: usize,
+    /// Recognized / synthesized text, NUL-terminated (may be NULL).
+    pub text: *mut c_char,
+    /// Structured metadata as JSON, NUL-terminated (may be NULL).
+    pub meta_json: *mut c_char,
+    pub sample_rate: u32,
+    pub channels: u16,
+    /// Encoding of `data`: 0 = PCM S16LE, 1 = WAV, 2 = UTF-8 text.
+    pub encoding: u32,
+}
+
+/// Which capability a unified handle drives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Capability {
+    Vad,
+    Asr,
+    Tts,
+}
+
+impl Capability {
+    fn parse(name: &str) -> Option<Capability> {
+        match name {
+            "vad" => Some(Capability::Vad),
+            "asr" => Some(Capability::Asr),
+            "tts" => Some(Capability::Tts),
+            _ => None,
+        }
+    }
+}
+
+/// Engine behind a unified handle.
+pub enum UnifiedEngine {
+    Vad(Vad),
+    Asr(AsrEngine<Box<dyn AsrModel>>),
+    Tts(Tts),
+}
+
+/// Opaque unified handle (`kylin_audio_create`).
+#[repr(C)]
+pub struct KylinAudioHandle {
+    engine: UnifiedEngine,
+}
+
+fn reset_result(out: &mut KylinAudioResult) {
+    out.data = ptr::null_mut();
+    out.bytes = 0;
+    out.text = ptr::null_mut();
+    out.meta_json = ptr::null_mut();
+    out.sample_rate = 0;
+    out.channels = 0;
+    out.encoding = 0;
+}
+
+fn set_result_text(field: &mut *mut c_char, s: &str) {
+    let c = CString::new(s).unwrap_or_else(|_| CString::new("").expect("empty CString"));
+    *field = c.into_raw();
+}
+
+fn set_result_data(out: &mut KylinAudioResult, data: Vec<u8>, sample_rate: u32, encoding: u32) {
+    out.sample_rate = sample_rate;
+    out.channels = 1;
+    out.encoding = encoding;
+    if data.is_empty() {
+        out.data = ptr::null_mut();
+        out.bytes = 0;
+        return;
+    }
+    let mut data = data;
+    data.shrink_to_fit();
+    out.bytes = data.len();
+    out.data = data.as_mut_ptr();
+    std::mem::forget(data);
+}
+
+fn fail(msg: impl Into<String>) -> c_int {
+    set_last_error(msg.into());
+    -1
+}
+
+unsafe fn buffer_from(input: *const KylinAudioBuffer) -> Option<AudioBuffer> {
+    if input.is_null() {
+        return None;
+    }
+    let b = &*input;
+    if b.bytes > 0 && b.data.is_null() {
+        return None;
+    }
+    let encoding = AudioEncoding::from_u32(b.encoding)?;
+    let data = if b.bytes == 0 {
+        Vec::new()
+    } else {
+        std::slice::from_raw_parts(b.data, b.bytes).to_vec()
+    };
+    Some(AudioBuffer {
+        data,
+        sample_rate: b.sample_rate,
+        channels: b.channels,
+        encoding,
+    })
+}
+
+fn segments_meta(segs: &[(usize, usize)]) -> String {
+    let items: Vec<String> = segs
+        .iter()
+        .map(|(s, e)| format!("{{\"start_sample\":{s},\"end_sample\":{e}}}"))
+        .collect();
+    format!("{{\"segments\":[{}]}}", items.join(","))
+}
+
+fn utt_meta(language: &str, duration_ms: u64, utts: &[Utterance]) -> String {
+    let items: Vec<String> = utts
+        .iter()
+        .map(|u| {
+            format!(
+                "{{\"text\":{},\"start_ms\":{},\"end_ms\":{},\"confidence\":{:.4}}}",
+                json_escape(&u.text),
+                u.start_ms,
+                u.end_ms,
+                u.confidence
+            )
+        })
+        .collect();
+    format!(
+        "{{\"language\":{},\"duration_ms\":{},\"segments\":[{}]}}",
+        json_escape(language),
+        duration_ms,
+        items.join(",")
+    )
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn make_asr_engine(
+    model_path: Option<String>,
+    cfg: Option<&str>,
+) -> Result<AsrEngine<Box<dyn AsrModel>>, String> {
+    let language = cfg.and_then(|c| json_str_field(c, "language"));
+    let n_threads = cfg
+        .and_then(|c| json_u32_field(c, "n_threads"))
+        .unwrap_or(4);
+    let min_confidence = cfg
+        .and_then(|c| json_f32_field(c, "min_confidence"))
+        .unwrap_or(0.0)
+        .clamp(0.0, 1.0);
+    let preferred = cfg.and_then(json_preferred_field);
+    let model: Box<dyn AsrModel> = match model_path {
+        Some(path) if !path.is_empty() => {
+            let m = WhisperCppModel::new(&path, language.as_deref(), n_threads)
+                .map_err(|e| format!("failed to load whisper model '{}': {}", path, e))?;
+            Box::new(m)
+        }
+        _ => Box::new(DemoAsrModel),
+    };
+    let mut config = AsrConfig {
+        language,
+        min_confidence,
+        ..AsrConfig::default()
+    };
+    if let Some(p) = preferred {
+        config.preferred = p;
+    }
+    Ok(AsrEngine::new(config, model))
+}
+
+/// Static capabilities JSON (`{"capabilities":["vad","asr","tts"],...}`).
+/// The returned pointer is valid for the lifetime of the process.
+#[no_mangle]
+pub extern "C" fn kylin_audio_capabilities() -> *const c_char {
+    static CAPS: OnceLock<CString> = OnceLock::new();
+    CAPS.get_or_init(|| CString::new(CAPABILITIES_JSON).expect("static capabilities"))
+        .as_ptr()
+}
+
+/// Probe a capability: 0 = available, 1 = unavailable, -2 = unknown capability.
+#[no_mangle]
+pub extern "C" fn kylin_audio_probe(capability: *const c_char) -> c_int {
+    let Some(name) = opt_str(capability) else {
+        return -2;
+    };
+    match Capability::parse(&name) {
+        Some(Capability::Vad) | Some(Capability::Asr) => 0,
+        // The deterministic tone engine is always available; the system engine
+        // adds voices when the host provides one.
+        Some(Capability::Tts) => 0,
+        None => -2,
+    }
+}
+
+/// Create a unified handle for `capability` ("vad" / "asr" / "tts").
+///
+/// `config_json` is a flat option object: ASR accepts `model_path`, `language`,
+/// `n_threads`, `min_confidence`, `preferred`; VAD accepts `energy_threshold`;
+/// TTS accepts `engine` (`auto|system|tone`), `voice`, `sample_rate`.
+/// Returns NULL on failure (read `kylin_audio_last_error`).
+#[no_mangle]
+pub extern "C" fn kylin_audio_create(
+    capability: *const c_char,
+    config_json: *const c_char,
+) -> *mut KylinAudioHandle {
+    let Some(name) = opt_str(capability) else {
+        set_last_error("kylin_audio_create: capability is required".into());
+        return ptr::null_mut();
+    };
+    let cfg = opt_str(config_json);
+    let engine = match Capability::parse(&name) {
+        None => {
+            set_last_error(format!("kylin_audio_create: unknown capability '{}'", name));
+            return ptr::null_mut();
+        }
+        Some(Capability::Vad) => UnifiedEngine::Vad(Vad::new(VadConfig {
+            energy_threshold: parse_energy(cfg.as_deref()),
+            ..Default::default()
+        })),
+        Some(Capability::Asr) => {
+            let model_path = cfg.as_deref().and_then(|c| json_str_field(c, "model_path"));
+            match make_asr_engine(model_path, cfg.as_deref()) {
+                Ok(engine) => UnifiedEngine::Asr(engine),
+                Err(e) => {
+                    let msg = format!("kylin_audio_create: {}", e);
+                    eprintln!("{}", msg);
+                    set_last_error(msg);
+                    return ptr::null_mut();
+                }
+            }
+        }
+        Some(Capability::Tts) => UnifiedEngine::Tts(Tts::from_json(cfg.as_deref())),
+    };
+    Box::into_raw(Box::new(KylinAudioHandle { engine }))
+}
+
+/// Destroy a unified handle (`NULL` is a no-op).
+#[no_mangle]
+pub extern "C" fn kylin_audio_destroy(h: *mut KylinAudioHandle) {
+    if !h.is_null() {
+        unsafe { drop(Box::from_raw(h)) };
+    }
+}
+
+/// Process one buffer with the capability behind `h`.
+///
+/// * `vad` -> `meta_json` with sample-index segments.
+/// * `asr` -> `text` + `meta_json` (language, duration, segments).
+/// * `tts` -> `data` holds WAV bytes (`encoding = 1`); input must be UTF-8 text.
+///
+/// Returns 0 on success, -1 on processing failure, -2 on invalid arguments.
+#[no_mangle]
+pub extern "C" fn kylin_audio_process(
+    h: *mut KylinAudioHandle,
+    input: *const KylinAudioBuffer,
+    out: *mut KylinAudioResult,
+) -> c_int {
+    if h.is_null() || input.is_null() || out.is_null() {
+        return -2;
+    }
+    let out_ref = unsafe { &mut *out };
+    reset_result(out_ref);
+    let Some(buf) = (unsafe { buffer_from(input) }) else {
+        return fail("kylin_audio_process: invalid input buffer");
+    };
+    let engine = unsafe { &mut (*h).engine };
+    match engine {
+        UnifiedEngine::Vad(vad) => {
+            let frame = match buf.decode_pcm() {
+                Ok(f) => f,
+                Err(e) => return fail(format!("vad: {}", e)),
+            };
+            let segs = vad.detect(&frame);
+            let pairs: Vec<(usize, usize)> = segs
+                .iter()
+                .map(|s| (s.start_sample, s.end_sample))
+                .collect();
+            set_result_text(&mut out_ref.meta_json, &segments_meta(&pairs));
+            0
+        }
+        UnifiedEngine::Asr(engine) => {
+            let frame = match buf.decode_pcm() {
+                Ok(f) => f,
+                Err(e) => return fail(format!("asr: {}", e)),
+            };
+            let segs = engine.vad().detect(&frame);
+            let utts = engine.recognize(&frame, &segs);
+            let text = utts
+                .iter()
+                .map(|u| u.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            set_result_text(&mut out_ref.text, &text);
+            let meta = utt_meta(engine.language(), frame.duration_ms(), &utts);
+            set_result_text(&mut out_ref.meta_json, &meta);
+            out_ref.sample_rate = frame.sample_rate;
+            0
+        }
+        UnifiedEngine::Tts(tts) => {
+            if buf.encoding != AudioEncoding::Utf8Text {
+                return fail("tts: input encoding must be utf8 text (2)");
+            }
+            let text = match buf.decode_text() {
+                Ok(t) => t,
+                Err(e) => return fail(format!("tts: {}", e)),
+            };
+            match tts.synthesize_wav(&text) {
+                Ok(wav) => {
+                    let sr = tts.config.sample_rate;
+                    set_result_data(out_ref, wav, sr, 1);
+                    0
+                }
+                Err(e) => fail(format!("tts: {}", e)),
+            }
+        }
+    }
+}
+
+/// Synthesize `text` with a TTS handle (`kylin_audio_process` shorthand).
+#[no_mangle]
+pub extern "C" fn kylin_audio_process_text(
+    h: *mut KylinAudioHandle,
+    text: *const c_char,
+    out: *mut KylinAudioResult,
+) -> c_int {
+    if h.is_null() || text.is_null() || out.is_null() {
+        return -2;
+    }
+    let out_ref = unsafe { &mut *out };
+    reset_result(out_ref);
+    let Some(text) = opt_str(text) else {
+        return fail("kylin_audio_process_text: text is not valid UTF-8");
+    };
+    match unsafe { &mut (*h).engine } {
+        UnifiedEngine::Tts(tts) => match tts.synthesize_wav(&text) {
+            Ok(wav) => {
+                let sr = tts.config.sample_rate;
+                set_result_data(out_ref, wav, sr, 1);
+                0
+            }
+            Err(e) => fail(format!("tts: {}", e)),
+        },
+        _ => fail("kylin_audio_process_text: handle is not a tts capability"),
+    }
+}
+
+/// Release every buffer owned by a [`KylinAudioResult`] and reset it.
+#[no_mangle]
+pub extern "C" fn kylin_audio_result_free(result: *mut KylinAudioResult) {
+    if result.is_null() {
+        return;
+    }
+    let r = unsafe { &mut *result };
+    if !r.data.is_null() && r.bytes > 0 {
+        unsafe { drop(Vec::from_raw_parts(r.data, r.bytes, r.bytes)) };
+    }
+    if !r.text.is_null() {
+        unsafe { drop(CString::from_raw(r.text)) };
+    }
+    if !r.meta_json.is_null() {
+        unsafe { drop(CString::from_raw(r.meta_json)) };
+    }
+    reset_result(r);
+}
+
+// ----------------------------- Unified streaming --------------------------
+
+/// Stream state behind a unified streaming handle.
+pub enum UnifiedStream {
+    Vad(VadStream),
+    Asr(WhisperStream),
+    Tts(TtsStream),
+}
+
+/// Opaque unified streaming handle (`kylin_audio_stream_create`).
+#[repr(C)]
+pub struct KylinAudioStream {
+    stream: UnifiedStream,
+}
+
+/// Create a streaming handle for `capability` ("vad" / "asr" / "tts").
+#[no_mangle]
+pub extern "C" fn kylin_audio_stream_create(
+    capability: *const c_char,
+    config_json: *const c_char,
+) -> *mut KylinAudioStream {
+    let Some(name) = opt_str(capability) else {
+        set_last_error("kylin_audio_stream_create: capability is required".into());
+        return ptr::null_mut();
+    };
+    let cfg = opt_str(config_json);
+    let stream = match Capability::parse(&name) {
+        None => {
+            set_last_error(format!(
+                "kylin_audio_stream_create: unknown capability '{}'",
+                name
+            ));
+            return ptr::null_mut();
+        }
+        Some(Capability::Vad) => UnifiedStream::Vad(VadStream::new(VadConfig {
+            energy_threshold: parse_energy(cfg.as_deref()),
+            ..Default::default()
+        })),
+        Some(Capability::Asr) => {
+            let model_path = cfg
+                .as_deref()
+                .and_then(|c| json_str_field(c, "model_path"))
+                .unwrap_or_default();
+            match WhisperStream::new(&model_path, stream_config(cfg.as_deref())) {
+                Ok(s) => UnifiedStream::Asr(s),
+                Err(e) => {
+                    let msg = format!("kylin_audio_stream_create: {}", e);
+                    eprintln!("{}", msg);
+                    set_last_error(msg);
+                    return ptr::null_mut();
+                }
+            }
+        }
+        Some(Capability::Tts) => {
+            UnifiedStream::Tts(TtsStream::new(TtsConfig::from_json(cfg.as_deref())))
+        }
+    };
+    Box::into_raw(Box::new(KylinAudioStream { stream }))
+}
+
+#[no_mangle]
+pub extern "C" fn kylin_audio_stream_destroy(h: *mut KylinAudioStream) {
+    if !h.is_null() {
+        unsafe { drop(Box::from_raw(h)) };
+    }
+}
+
+/// Feed one chunk. For `tts`, `input` must carry UTF-8 text (`encoding = 2`).
+/// Returns 0 on success, -1 on failure, -2 on invalid arguments.
+#[no_mangle]
+pub extern "C" fn kylin_audio_stream_feed(
+    h: *mut KylinAudioStream,
+    input: *const KylinAudioBuffer,
+    out: *mut KylinAudioResult,
+) -> c_int {
+    if h.is_null() || input.is_null() || out.is_null() {
+        return -2;
+    }
+    let out_ref = unsafe { &mut *out };
+    reset_result(out_ref);
+    let Some(buf) = (unsafe { buffer_from(input) }) else {
+        return fail("kylin_audio_stream_feed: invalid input buffer");
+    };
+    match unsafe { &mut (*h).stream } {
+        UnifiedStream::Vad(vad) => {
+            let frame = match buf.decode_pcm() {
+                Ok(f) => f,
+                Err(e) => return fail(format!("vad stream: {}", e)),
+            };
+            let events = vad.feed(&frame.pcm, frame.sample_rate);
+            set_result_text(&mut out_ref.meta_json, &vad_events_meta(&events));
+            0
+        }
+        UnifiedStream::Asr(stream) => {
+            let frame = match buf.decode_pcm() {
+                Ok(f) => f,
+                Err(e) => return fail(format!("asr stream: {}", e)),
+            };
+            let (text, _conf) = stream.feed(&frame.pcm, frame.sample_rate);
+            set_result_text(&mut out_ref.text, &text);
+            0
+        }
+        UnifiedStream::Tts(stream) => {
+            if buf.encoding != AudioEncoding::Utf8Text {
+                return fail("tts stream: input encoding must be utf8 text (2)");
+            }
+            let text = match buf.decode_text() {
+                Ok(t) => t,
+                Err(e) => return fail(format!("tts stream: {}", e)),
+            };
+            match stream.feed(&text) {
+                Ok(wav) => {
+                    set_result_data(out_ref, wav, 16000, 1);
+                    0
+                }
+                Err(e) => fail(format!("tts stream: {}", e)),
+            }
+        }
+    }
+}
+
+fn vad_events_meta(events: &[crate::vad::VadEvent]) -> String {
+    let items: Vec<String> = events
+        .iter()
+        .map(|e| {
+            format!(
+                "{{\"start_sample\":{},\"end_sample\":{}}}",
+                e.start_sample, e.end_sample
+            )
+        })
+        .collect();
+    format!("{{\"events\":[{}]}}", items.join(","))
+}
+
+/// Feed UTF-8 text to a streaming TTS handle.
+#[no_mangle]
+pub extern "C" fn kylin_audio_stream_feed_text(
+    h: *mut KylinAudioStream,
+    text: *const c_char,
+    out: *mut KylinAudioResult,
+) -> c_int {
+    if h.is_null() || text.is_null() || out.is_null() {
+        return -2;
+    }
+    let out_ref = unsafe { &mut *out };
+    reset_result(out_ref);
+    let Some(text) = opt_str(text) else {
+        return fail("kylin_audio_stream_feed_text: invalid UTF-8");
+    };
+    match unsafe { &mut (*h).stream } {
+        UnifiedStream::Tts(stream) => match stream.feed(&text) {
+            Ok(wav) => {
+                set_result_data(out_ref, wav, 16000, 1);
+                0
+            }
+            Err(e) => fail(format!("tts stream: {}", e)),
+        },
+        _ => fail("kylin_audio_stream_feed_text: handle is not a tts capability"),
+    }
+}
+
+/// Finalize the stream and return the final result.
+#[no_mangle]
+pub extern "C" fn kylin_audio_stream_finalize(
+    h: *mut KylinAudioStream,
+    out: *mut KylinAudioResult,
+) -> c_int {
+    if h.is_null() || out.is_null() {
+        return -2;
+    }
+    let out_ref = unsafe { &mut *out };
+    reset_result(out_ref);
+    match unsafe { &mut (*h).stream } {
+        UnifiedStream::Vad(_) => 0,
+        UnifiedStream::Asr(stream) => {
+            let result = stream.finalize();
+            let utts: Vec<Utterance> = result
+                .segments
+                .iter()
+                .map(|s| Utterance {
+                    text: s.text.clone(),
+                    confidence: s.confidence,
+                    start_ms: s.start_ms as u64,
+                    end_ms: s.end_ms as u64,
+                })
+                .collect();
+            let text = utts
+                .iter()
+                .map(|u| u.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            set_result_text(&mut out_ref.text, &text);
+            let meta = utt_meta(&result.language, result.duration_ms, &utts);
+            set_result_text(&mut out_ref.meta_json, &meta);
+            0
+        }
+        UnifiedStream::Tts(stream) => match stream.finalize() {
+            Ok(wav) => {
+                set_result_data(out_ref, wav, 16000, 1);
+                0
+            }
+            Err(e) => fail(format!("tts stream: {}", e)),
+        },
+    }
+}
+
+/// Convenience TTS handle (`kylin_audio_create("tts", ...)`).
+#[no_mangle]
+pub extern "C" fn kylin_audio_tts_create(config_json: *const c_char) -> *mut KylinAudioHandle {
+    let cfg = opt_str(config_json);
+    Box::into_raw(Box::new(KylinAudioHandle {
+        engine: UnifiedEngine::Tts(Tts::from_json(cfg.as_deref())),
+    }))
+}
+
+/// Convenience TTS synthesis (`kylin_audio_process_text`).
+#[no_mangle]
+pub extern "C" fn kylin_audio_tts_synthesize(
+    h: *mut KylinAudioHandle,
+    text: *const c_char,
+    out: *mut KylinAudioResult,
+) -> c_int {
+    kylin_audio_process_text(h, text, out)
 }
 
 #[cfg(test)]
@@ -672,18 +1307,18 @@ mod tests {
     #[test]
     fn probe_reports_local_available_system_cloud_unavailable() {
         assert_eq!(
-            kylin_asr_probe(BackendKind::Local as c_int),
+            kylin_audio_asr_probe(BackendKind::Local as c_int),
             BackendStatus::Available as c_int
         );
         assert_eq!(
-            kylin_asr_probe(BackendKind::System as c_int),
+            kylin_audio_asr_probe(BackendKind::System as c_int),
             BackendStatus::Unavailable as c_int
         );
         assert_eq!(
-            kylin_asr_probe(BackendKind::Cloud as c_int),
+            kylin_audio_asr_probe(BackendKind::Cloud as c_int),
             BackendStatus::Unavailable as c_int
         );
-        assert_eq!(kylin_asr_probe(99), -2);
+        assert_eq!(kylin_audio_asr_probe(99), -2);
     }
 
     #[test]
@@ -701,7 +1336,7 @@ mod tests {
             end_ms: 0,
             confidence: 0.0,
         }; 8];
-        let n = kylin_asr_recognize_v2(
+        let n = kylin_audio_asr_recognize_v2(
             h,
             pcm.as_ptr(),
             pcm.len() as c_int,
@@ -750,7 +1385,7 @@ mod tests {
             end_ms: 0,
             confidence: 0.0,
         }; 8];
-        let n = kylin_asr_recognize_v2(
+        let n = kylin_audio_asr_recognize_v2(
             h,
             pcm.as_ptr(),
             pcm.len() as c_int,
@@ -788,7 +1423,7 @@ mod tests {
             end_ms: 0,
             confidence: 0.0,
         }; 8];
-        let n = kylin_asr_recognize_v2(
+        let n = kylin_audio_asr_recognize_v2(
             h,
             pcm.as_ptr(),
             pcm.len() as c_int,
@@ -806,7 +1441,7 @@ mod tests {
         assert!(!text0.is_empty());
 
         // Negative max_segments is rejected (no buffer overflow).
-        let bad = kylin_asr_recognize_v2(
+        let bad = kylin_audio_asr_recognize_v2(
             h,
             pcm.as_ptr(),
             pcm.len() as c_int,
@@ -827,7 +1462,7 @@ mod tests {
     /// ABI when fed silence + tone + silence.
     #[test]
     fn vad_stream_feed_emits_speech_events() {
-        let h = kylin_vad_stream_create(ptr::null());
+        let h = kylin_audio_vad_stream_create(ptr::null());
         assert!(!h.is_null());
         let sr = 16000u32;
         let mut pcm = vec![0i16; sr as usize / 2];
@@ -838,7 +1473,7 @@ mod tests {
         let mut ends = vec![0i64; max];
         let mut total = 0;
         for chunk in pcm.chunks(1024) {
-            let n = kylin_vad_stream_feed(
+            let n = kylin_audio_vad_stream_feed(
                 h,
                 chunk.as_ptr(),
                 chunk.len() as c_int,
@@ -862,14 +1497,14 @@ mod tests {
     /// and a final segment list on finalize, matching the batch path.
     #[test]
     fn stream_demo_partials_and_finalize() {
-        let h = kylin_asr_stream_create(ptr::null(), ptr::null());
+        let h = kylin_audio_asr_stream_create(ptr::null(), ptr::null());
         assert!(!h.is_null());
         let sr = 16000u32;
         let pcm = tone_pcm(sr, 1.0, 440.0, 0.5);
 
         // Feed the whole buffer (>= default 480ms hop) -> partial should fire.
         let mut partial_buf = [0i8; 512];
-        let rc = kylin_asr_stream_feed(
+        let rc = kylin_audio_asr_stream_feed(
             h,
             pcm.as_ptr(),
             pcm.len() as c_int,
@@ -883,7 +1518,7 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(
-            partial.starts_with("kylin-asr-demo-stream://tokens/"),
+            partial.starts_with("kylin-audio-demo-stream://tokens/"),
             "unexpected partial: {partial:?}"
         );
 
@@ -896,7 +1531,7 @@ mod tests {
             end_ms: 0,
             confidence: 0.0,
         }; 8];
-        let n = kylin_asr_stream_finalize(
+        let n = kylin_audio_asr_stream_finalize(
             h,
             lang.as_mut_ptr(),
             lang.len() as c_int,
@@ -924,17 +1559,24 @@ mod tests {
     fn stream_symbols_reject_bad_args() {
         let mut buf = [0i8; 64];
         assert_eq!(
-            kylin_asr_stream_feed(ptr::null_mut(), ptr::null(), 0, 16000, buf.as_mut_ptr(), 64),
+            kylin_audio_asr_stream_feed(
+                ptr::null_mut(),
+                ptr::null(),
+                0,
+                16000,
+                buf.as_mut_ptr(),
+                64
+            ),
             -2
         );
         assert_eq!(
-            kylin_asr_stream_partial(ptr::null_mut(), buf.as_mut_ptr(), 64),
+            kylin_audio_asr_stream_partial(ptr::null_mut(), buf.as_mut_ptr(), 64),
             -2
         );
         let mut lang = [0i8; 16];
         let mut dur: i64 = 0;
         assert_eq!(
-            kylin_asr_stream_finalize(
+            kylin_audio_asr_stream_finalize(
                 ptr::null_mut(),
                 lang.as_mut_ptr(),
                 lang.len() as c_int,
@@ -944,10 +1586,10 @@ mod tests {
             ),
             -2
         );
-        let h = kylin_vad_stream_create(ptr::null());
+        let h = kylin_audio_vad_stream_create(ptr::null());
         assert!(!h.is_null());
         assert_eq!(
-            kylin_vad_stream_feed(
+            kylin_audio_vad_stream_feed(
                 h,
                 ptr::null(),
                 0,

@@ -1,22 +1,22 @@
-/// KylinASR streaming API (P4) — true incremental recognition + online VAD.
+/// KylinAudio streaming API (P4) — true incremental recognition + online VAD.
 ///
-/// Thin `dart:ffi` bindings over the KylinASR C-core streaming symbols
-/// (`kylin_asr_stream_*` / `kylin_vad_stream_*`). No ASR computation runs in
-/// Dart — each method delegates to `libkylin_asr`, the same core the batch
+/// Thin `dart:ffi` bindings over the KylinAudio C-core streaming symbols
+/// (`kylin_audio_stream_*` / `kylin_audio_vad_stream_*`). No ASR computation runs in
+/// Dart — each method delegates to `libkylin_audio`, the same core the batch
 /// [`LocalAiAsrProvider`] uses, so partials and the finalize result are
 /// identical across every language wrapper.
 ///
 /// Usage (incremental recognition):
 /// ```dart
-/// final stream = KylinAsrStream(libraryPath: 'libkylin_asr.dylib', modelPath: 'ggml-base.bin');
+/// final stream = KylinAudioStream(libraryPath: 'libkylin_audio.dylib', modelPath: 'ggml-base.bin');
 /// stream.feed(pcmChunk, sampleRate: 16000); // -> current partial text
-/// final result = stream.finalize();          // -> AsrResult (KylinASR shape)
+/// final result = stream.finalize();          // -> AsrResult (KylinAudio shape)
 /// stream.dispose();
 /// ```
 ///
 /// Usage (online VAD):
 /// ```dart
-/// final vad = KylinVadStream(libraryPath: 'libkylin_asr.dylib');
+/// final vad = KylinVadStream(libraryPath: 'libkylin_audio.dylib');
 /// for (final ev in vad.feed(pcmChunk, sampleRate: 16000)) {
 ///   // ev.startSample / ev.endSample (endSample == -1 => still speaking)
 /// }
@@ -32,13 +32,13 @@ import 'package:ffi/ffi.dart';
 
 import 'asr_segment.dart';
 
-/// Opaque incremental-recognizer handle (kylin_asr.h `KylinStreamHandle`).
+/// Opaque incremental-recognizer handle (kylin_audio.h `KylinStreamHandle`).
 final class KylinStreamHandle extends Opaque {}
 
-/// Opaque online-VAD handle (kylin_asr.h `KylinVadStreamHandle`).
+/// Opaque online-VAD handle (kylin_audio.h `KylinVadStreamHandle`).
 final class KylinVadStreamHandle extends Opaque {}
 
-/// A single recognized segment (kylin_asr.h `KylinSegment`).
+/// A single recognized segment (kylin_audio.h `KylinSegment`).
 final class KylinSegment extends Struct {
   @Array(256)
   external Array<Uint8> text;
@@ -138,7 +138,7 @@ typedef _VadStreamFeedDart = int Function(
     Pointer<Int64> outEnds,
     int maxEvents);
 
-/// Lazily-loaded `libkylin_asr` streaming binding (per library path).
+/// Lazily-loaded `libkylin_audio` streaming binding (per library path).
 class _StreamNative {
   final DynamicLibrary lib;
   final _StreamCreateDart streamCreate;
@@ -153,25 +153,25 @@ class _StreamNative {
   _StreamNative(this.lib)
       : streamCreate = lib
             .lookupFunction<_StreamCreateNative, _StreamCreateDart>(
-                'kylin_asr_stream_create'),
+                'kylin_audio_asr_stream_create'),
         streamDestroy = lib
             .lookupFunction<_StreamDestroyNative, _StreamDestroyDart>(
-                'kylin_asr_stream_destroy'),
+                'kylin_audio_asr_stream_destroy'),
         streamFeed = lib.lookupFunction<_StreamFeedNative, _StreamFeedDart>(
-            'kylin_asr_stream_feed'),
+            'kylin_audio_asr_stream_feed'),
         streamPartial =
             lib.lookupFunction<_StreamPartialNative, _StreamPartialDart>(
-                'kylin_asr_stream_partial'),
+                'kylin_audio_asr_stream_partial'),
         streamFinalize =
             lib.lookupFunction<_StreamFinalizeNative, _StreamFinalizeDart>(
-                'kylin_asr_stream_finalize'),
+                'kylin_audio_asr_stream_finalize'),
         vadStreamCreate = lib.lookupFunction<_VadStreamCreateNative,
-                _VadStreamCreateDart>('kylin_vad_stream_create'),
+                _VadStreamCreateDart>('kylin_audio_vad_stream_create'),
         vadStreamDestroy = lib.lookupFunction<_VadStreamDestroyNative,
-                _VadStreamDestroyDart>('kylin_vad_stream_destroy'),
+                _VadStreamDestroyDart>('kylin_audio_vad_stream_destroy'),
         vadStreamFeed =
             lib.lookupFunction<_VadStreamFeedNative, _VadStreamFeedDart>(
-                'kylin_vad_stream_feed');
+                'kylin_audio_vad_stream_feed');
 
   static final Map<String, _StreamNative> _cache = {};
 
@@ -182,7 +182,7 @@ class _StreamNative {
 /// Incremental recognizer (P4): feed PCM chunks, read partial transcripts,
 /// then [finalize] for the final [AsrResult]. An empty [modelPath] selects the
 /// deterministic Demo stream (no weights) — handy for hermetic tests.
-class KylinAsrStream {
+class KylinAudioStream {
   final String libraryPath;
   final String? modelPath;
 
@@ -194,7 +194,7 @@ class KylinAsrStream {
 
   Pointer<KylinStreamHandle>? _handle;
 
-  KylinAsrStream({
+  KylinAudioStream({
     required this.libraryPath,
     this.modelPath,
     this.language = 'auto',
@@ -223,7 +223,7 @@ class KylinAsrStream {
       final h = native.streamCreate(modelPtr, cfgPtr ?? nullptr);
       if (h == nullptr) {
         throw StateError(
-            'KylinAsrStream: failed to create stream (model: $modelPath)');
+            'KylinAudioStream: failed to create stream (model: $modelPath)');
       }
       _handle = h;
       return h;
@@ -248,7 +248,7 @@ class KylinAsrStream {
       final rc = native.streamFeed(
           h, pcmPtr, pcm.length, sampleRate, textPtr, 16384);
       if (rc != 0) {
-        throw StateError('KylinAsrStream.feed error $rc');
+        throw StateError('KylinAudioStream.feed error $rc');
       }
       return _cstr(textPtr);
     } finally {
@@ -265,7 +265,7 @@ class KylinAsrStream {
     try {
       final rc = native.streamPartial(h, textPtr, 16384);
       if (rc != 0) {
-        throw StateError('KylinAsrStream.partial error $rc');
+        throw StateError('KylinAudioStream.partial error $rc');
       }
       return _cstr(textPtr);
     } finally {
@@ -273,7 +273,7 @@ class KylinAsrStream {
     }
   }
 
-  /// Finalize the stream into an [AsrResult] (KylinASR shape) and reset it for
+  /// Finalize the stream into an [AsrResult] (KylinAudio shape) and reset it for
   /// reuse on the next utterance.
   AsrResult finalize({int maxSegments = 256}) {
     final native = _StreamNative.load(libraryPath);
@@ -285,7 +285,7 @@ class KylinAsrStream {
       final cnt =
           native.streamFinalize(h, langPtr, 64, durPtr, segsPtr, maxSegments);
       if (cnt < 0) {
-        throw StateError('KylinAsrStream.finalize error $cnt');
+        throw StateError('KylinAudioStream.finalize error $cnt');
       }
       final segments = <AsrSegment>[];
       for (var i = 0; i < cnt; i++) {

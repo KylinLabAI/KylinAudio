@@ -1,7 +1,7 @@
 /// Minimal RIFF/WAVE parser for 16-bit PCM audio.
 ///
 /// Extracts `(sample_rate, mono PCM samples)` from a `.wav` file. Stereo is
-/// averaged to mono. The KylinASR core resamples any input rate to 16 kHz
+/// averaged to mono. The KylinAudio core resamples any input rate to 16 kHz
 /// internally, so no resampling happens here.
 library;
 

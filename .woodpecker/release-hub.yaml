@@ -1,6 +1,6 @@
 # .woodpecker/release-hub.yaml
 #
-# KylinASR SDK — OFFICIAL RELEASE (vX.Y.Z, no -rc): the Linux HUB workflow.
+# KylinAudio SDK — OFFICIAL RELEASE (vX.Y.Z, no -rc): the Linux HUB workflow.
 # Generated per skill app-ci-workflow-creator (references/woodpecker-release.yaml).
 #
 # The official track is FOUR files (one `.woodpecker/<name>.yaml` = exactly ONE workflow):
@@ -46,7 +46,7 @@ steps:
   - name: publish-hub
     image: bash
     environment:
-      PRODUCT: kylinasr
+      PRODUCT: kylinaudio
       SCRIPT: scripts/build.py
       # KylinArtifacts tooling — provisioned EXPLICITLY, never via an ambient agent-env
       # anchor: the store is PRIVATE, so an unauthenticated fallback clone would 401.

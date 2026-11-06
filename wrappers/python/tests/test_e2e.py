@@ -1,10 +1,10 @@
-"""E2E tests: drive the real built libkylin_asr via the Python wrapper.
+"""E2E tests: drive the real built libkylin_audio via the Python wrapper.
 
 These are the QA-owned E2E cases (see kylin_app draft ta_plan.md). They require
 a compiled cdylib — build one with `python3 scripts/build.py build --lang rust …`
 (staged at build/<platform>/<config>/{bin,lib,stage/lib}) or point the loader at a
-published one through the `KYLINASR_DIR` / `KYLINASR_LIB` env contract
-(see kylin_asr.kylin_asr._find_library).
+published one through the `KYLINAUDIO_DIR` / `KYLINAUDIO_LIB` env contract
+(see kylin_audio.kylin_audio._find_library).
 """
 import math
 import os
@@ -13,9 +13,9 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from kylin_asr import AsrResult, Vad, Asr, probe  # noqa: E402
-from kylin_asr import BACKEND_LOCAL, BACKEND_SYSTEM, BACKEND_CLOUD  # noqa: E402
-from kylin_asr import BACKEND_AVAILABLE, BACKEND_UNAVAILABLE  # noqa: E402
+from kylin_audio import AsrResult, Vad, Asr, probe  # noqa: E402
+from kylin_audio import BACKEND_LOCAL, BACKEND_SYSTEM, BACKEND_CLOUD  # noqa: E402
+from kylin_audio import BACKEND_AVAILABLE, BACKEND_UNAVAILABLE  # noqa: E402
 
 
 def sine_pcm(sr, seconds, freq, amp):
@@ -43,7 +43,7 @@ def test_recognize_v2_returns_asr_result_shape():
         assert s.text
         assert 0 <= s.start_ms <= s.end_ms
         assert 0.0 <= s.confidence <= 1.0
-    # fullText is re-joined from segments (KylinASR semantics).
+    # fullText is re-joined from segments (KylinAudio semantics).
     assert res.fullText == " ".join(s.text for s in res.segments)
 
 

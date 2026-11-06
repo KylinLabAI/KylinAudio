@@ -1,6 +1,6 @@
 # Node wrapper (`@kylin/asr-node`)
 
-Thin Node binding over `libkylin_asr` via [koffi](https://github.com/Koromix/koffi)
+Thin Node binding over `libkylin_audio` via [koffi](https://github.com/Koromix/koffi)
 (`index.js`). No recognition logic is reimplemented (kylin-sdk-architecture §4).
 This is the **N-API / native** binding (host has a real CPU); the browser/WASM
 binding lives in `../js-lite`.
@@ -9,7 +9,7 @@ binding lives in `../js-lite`.
 
 ```sh
 npm install          # pulls koffi
-KYLINASR_LIB=<path/to/libkylin_asr> npm test
+KYLINAUDIO_LIB=<path/to/libkylin_audio> npm test
 ```
 
 The published binary is pulled into `vendor/` via KylinArtifacts (§8); published

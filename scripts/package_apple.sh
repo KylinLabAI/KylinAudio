@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# package_apple.sh — build Apple slices and assemble the KylinASR.xcframework (GC-P3).
+# package_apple.sh — build Apple slices and assemble the KylinAudio.xcframework (GC-P3).
 #
 # Artifacts (default OUT; `--out` re-points it, and scripts/build.py passes
 # build/<platform>/release/obj/apple for the iOS deliverable) — OutputFolder §0 / §9:
 # build/ is the ONE artifact root, so the build-machine default lives under build/host/:
-#   build/host/release/obj/apple/macos/libkylin_asr.dylib      universal (arm64 + x86_64) — FFI/dlopen
-#   build/host/release/obj/apple/macos/libkylin_asr.a          universal static — macOS slice
-#   build/host/release/obj/apple/ios-device/libkylin_asr.a     aarch64-apple-ios (static)
-#   build/host/release/obj/apple/ios-simulator/libkylin_asr.a  aarch64-apple-ios-sim (static)
-#   build/host/release/obj/apple/KylinASR.xcframework          xcodebuild -create-xcframework
+#   build/host/release/obj/apple/macos/libkylin_audio.dylib      universal (arm64 + x86_64) — FFI/dlopen
+#   build/host/release/obj/apple/macos/libkylin_audio.a          universal static — macOS slice
+#   build/host/release/obj/apple/ios-device/libkylin_audio.a     aarch64-apple-ios (static)
+#   build/host/release/obj/apple/ios-simulator/libkylin_audio.a  aarch64-apple-ios-sim (static)
+#   build/host/release/obj/apple/KylinAudio.xcframework          xcodebuild -create-xcframework
 #
 # iOS slices are skipped gracefully (with instructions) when the toolchain or
 # SDK is missing — a macOS-only xcframework is still produced as proof.
@@ -20,7 +20,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-CRATE="kylin-asr-core"                       # workspace member (core/local)
+CRATE="kylin-audio-core"                       # workspace member (core/local)
 # build/ is the ONE artifact root (OutputFolder §0 / §9); a standalone run is a
 # build-machine tool, so it defaults under build/host/<config>/obj. scripts/build.py
 # re-points it with --out for the real per-platform deliverable.
@@ -28,7 +28,7 @@ OUT="build/host/release/obj/apple"
 MACOS_TARGETS="aarch64-apple-darwin x86_64-apple-darwin"
 IOS_DEVICE_TARGET="aarch64-apple-ios"
 IOS_SIM_TARGET="aarch64-apple-ios-sim"
-HEADER="core/local/include/kylin_asr.h"
+HEADER="core/local/include/kylin_audio.h"
 MACOS_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -98,19 +98,19 @@ build_macos() {
 
   # Universal dynamic library (dlopen consumers: Python wrapper, bench hosts).
   lipo -create \
-    "${CARGO_TARGET_DIR}/aarch64-apple-darwin/release/libkylin_asr.dylib" \
-    "${CARGO_TARGET_DIR}/x86_64-apple-darwin/release/libkylin_asr.dylib" \
-    -output "$OUT/macos/libkylin_asr.dylib"
+    "${CARGO_TARGET_DIR}/aarch64-apple-darwin/release/libkylin_audio.dylib" \
+    "${CARGO_TARGET_DIR}/x86_64-apple-darwin/release/libkylin_audio.dylib" \
+    -output "$OUT/macos/libkylin_audio.dylib"
 
   # Universal static library (xcframework macOS slice; iOS links static only).
   lipo -create \
-    "${CARGO_TARGET_DIR}/aarch64-apple-darwin/release/libkylin_asr.a" \
-    "${CARGO_TARGET_DIR}/x86_64-apple-darwin/release/libkylin_asr.a" \
-    -output "$OUT/macos/libkylin_asr.a"
+    "${CARGO_TARGET_DIR}/aarch64-apple-darwin/release/libkylin_audio.a" \
+    "${CARGO_TARGET_DIR}/x86_64-apple-darwin/release/libkylin_audio.a" \
+    -output "$OUT/macos/libkylin_audio.a"
 
   log "universal macOS dylib: lipo -info"
-  lipo -info "$OUT/macos/libkylin_asr.dylib"
-  lipo -info "$OUT/macos/libkylin_asr.a"
+  lipo -info "$OUT/macos/libkylin_audio.dylib"
+  lipo -info "$OUT/macos/libkylin_audio.a"
 }
 
 # --- iOS slices (best effort) ----------------------------------------------
@@ -147,24 +147,24 @@ build_ios() {
 
   mkdir -p "$OUT/ios-device" "$OUT/ios-simulator"
   # iOS apps link static libraries — use the staticlib artifact.
-  cp -f "${CARGO_TARGET_DIR}/$IOS_DEVICE_TARGET/release/libkylin_asr.a" "$OUT/ios-device/"
-  cp -f "${CARGO_TARGET_DIR}/$IOS_SIM_TARGET/release/libkylin_asr.a" "$OUT/ios-simulator/"
-  file "$OUT/ios-device/libkylin_asr.a" "$OUT/ios-simulator/libkylin_asr.a"
+  cp -f "${CARGO_TARGET_DIR}/$IOS_DEVICE_TARGET/release/libkylin_audio.a" "$OUT/ios-device/"
+  cp -f "${CARGO_TARGET_DIR}/$IOS_SIM_TARGET/release/libkylin_audio.a" "$OUT/ios-simulator/"
+  file "$OUT/ios-device/libkylin_audio.a" "$OUT/ios-simulator/libkylin_audio.a"
   return 0
 }
 
 # --- xcframework assembly ---------------------------------------------------
 create_xcframework() {
-  log "xcodebuild -create-xcframework -> $OUT/KylinASR.xcframework"
-  rm -rf "$OUT/KylinASR.xcframework"          # idempotent: xcodebuild fails on existing output
-  local args=(-library "$OUT/macos/libkylin_asr.a" -headers "$OUT/include")
-  if [ -f "$OUT/ios-device/libkylin_asr.a" ]; then
-    args+=(-library "$OUT/ios-device/libkylin_asr.a" -headers "$OUT/include")
+  log "xcodebuild -create-xcframework -> $OUT/KylinAudio.xcframework"
+  rm -rf "$OUT/KylinAudio.xcframework"          # idempotent: xcodebuild fails on existing output
+  local args=(-library "$OUT/macos/libkylin_audio.a" -headers "$OUT/include")
+  if [ -f "$OUT/ios-device/libkylin_audio.a" ]; then
+    args+=(-library "$OUT/ios-device/libkylin_audio.a" -headers "$OUT/include")
   fi
-  if [ -f "$OUT/ios-simulator/libkylin_asr.a" ]; then
-    args+=(-library "$OUT/ios-simulator/libkylin_asr.a" -headers "$OUT/include")
+  if [ -f "$OUT/ios-simulator/libkylin_audio.a" ]; then
+    args+=(-library "$OUT/ios-simulator/libkylin_audio.a" -headers "$OUT/include")
   fi
-  xcodebuild -create-xcframework "${args[@]}" -output "$OUT/KylinASR.xcframework"
+  xcodebuild -create-xcframework "${args[@]}" -output "$OUT/KylinAudio.xcframework"
 }
 
 main() {
@@ -180,8 +180,8 @@ main() {
   create_xcframework
 
   log "$OUT contents:"
-  ls -la "$OUT" "$OUT"/KylinASR.xcframework
-  log "OK: $OUT/KylinASR.xcframework"
+  ls -la "$OUT" "$OUT"/KylinAudio.xcframework
+  log "OK: $OUT/KylinAudio.xcframework"
 }
 
 main "$@"

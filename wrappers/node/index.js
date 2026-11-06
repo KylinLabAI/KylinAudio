@@ -1,14 +1,14 @@
-// Thin Node binding for libkylin_asr (KylinASR C ABI) via koffi.
+// Thin Node binding for libkylin_audio (KylinAudio C ABI) via koffi.
 // No recognition logic is reimplemented — every call delegates to the core
 // (kylin-sdk-architecture.md §4). The binary is resolved at runtime from
-// $KYLINASR_LIB -> wrappers/node/vendor/<platform>/ -> system (§8).
+// $KYLINAUDIO_LIB -> wrappers/node/vendor/<platform>/ -> system (§8).
 'use strict';
 const koffi = require('koffi');
 const fs = require('fs');
 const path = require('path');
 
 function resolveLib() {
-  if (process.env.KYLINASR_LIB) return process.env.KYLINASR_LIB;
+  if (process.env.KYLINAUDIO_LIB) return process.env.KYLINAUDIO_LIB;
   const vendorDir = path.join(__dirname, 'vendor');
   if (fs.existsSync(vendorDir)) {
     for (const p of fs.readdirSync(vendorDir)) {
@@ -30,9 +30,9 @@ function resolveLib() {
 
 function libBase() {
   switch (process.platform) {
-    case 'darwin': return 'libkylin_asr.dylib';
-    case 'win32': return 'kylin_asr.dll';
-    default: return 'libkylin_asr.so';
+    case 'darwin': return 'libkylin_audio.dylib';
+    case 'win32': return 'kylin_audio.dll';
+    default: return 'libkylin_audio.so';
   }
 }
 
@@ -45,10 +45,10 @@ const KylinSegment = koffi.struct('KylinSegment', {
   confidence: 'float',
 });
 
-const kylin_asr_create = lib.func('void* kylin_asr_create(const char*, const char*)');
-const kylin_asr_destroy = lib.func('void kylin_asr_destroy(void*)');
-const kylin_asr_recognize_v2 = lib.func(
-  'int kylin_asr_recognize_v2(void*, const int16_t*, int, int, char*, int, int64_t*, KylinSegment*, int)'
+const kylin_audio_asr_create = lib.func('void* kylin_audio_asr_create(const char*, const char*)');
+const kylin_audio_asr_destroy = lib.func('void kylin_audio_asr_destroy(void*)');
+const kylin_audio_asr_recognize_v2 = lib.func(
+  'int kylin_audio_asr_recognize_v2(void*, const int16_t*, int, int, char*, int, int64_t*, KylinSegment*, int)'
 );
 const kylin_last_error = lib.func('int kylin_last_error(char*, int)');
 
@@ -60,17 +60,17 @@ function lastError() {
 
 class Asr {
   constructor(modelPath = null, configJson = null) {
-    this.handle = kylin_asr_create(modelPath, configJson);
-    if (!this.handle) throw new Error('kylin_asr_create failed: ' + lastError());
+    this.handle = kylin_audio_asr_create(modelPath, configJson);
+    if (!this.handle) throw new Error('kylin_audio_asr_create failed: ' + lastError());
   }
   recognizeV2(pcm, sampleRate, maxSegments = 256) {
     const lang = Buffer.alloc(64);
     const dur = Buffer.alloc(8); // int64
     const segs = new Array(maxSegments).fill(null).map(() => new KylinSegment());
-    const rc = kylin_asr_recognize_v2(
+    const rc = kylin_audio_asr_recognize_v2(
       this.handle, Int16Array.from(pcm), pcm.length, sampleRate, lang, 64, dur, segs, maxSegments
     );
-    if (rc < 0) throw new Error('kylin_asr_recognize_v2 error ' + rc + ': ' + lastError());
+    if (rc < 0) throw new Error('kylin_audio_asr_recognize_v2 error ' + rc + ': ' + lastError());
     const segments = segs.slice(0, rc).map((s) => ({
       text: s.text.replace(/\0.*$/, ''),
       start_ms: Number(s.start_ms),
@@ -85,7 +85,7 @@ class Asr {
     };
   }
   close() {
-    if (this.handle) { kylin_asr_destroy(this.handle); this.handle = null; }
+    if (this.handle) { kylin_audio_asr_destroy(this.handle); this.handle = null; }
   }
 }
 

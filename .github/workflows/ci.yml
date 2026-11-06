@@ -14,7 +14,7 @@ name: CI — Internal Test Environment
 # app-release-build-script-creator).
 #
 # ── Backend coverage (this repo runs BOTH tracks) ─────────────────────────────
-# This is the GITHUB-HOSTED MIRROR track (KylinLabAI/KylinASR). The SOURCE OF TRUTH is
+# This is the GITHUB-HOSTED MIRROR track (KylinLabAI/KylinAudio). The SOURCE OF TRUTH is
 # the Woodpecker track in `.woodpecker/`, because the repo is Gitee-hosted and this fleet
 # has no forge webhook — a pre-release there is started manually with RELEASE_TAG. The two
 # tracks are COMPLEMENTARY, not identical, and the split is deliberate:
@@ -139,7 +139,7 @@ jobs:
         run: bash scripts/fetch_model.sh base
       - name: Real-speech accuracy gate (script-owned)
         env:
-          KYLINASR_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
+          KYLINAUDIO_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
         # `--allow-cross` belongs on `build`/`package` only; `test` runs on the host
         # target, so the flag is neither needed nor contract-compliant here.
         run: python3 scripts/build.py test --lang rust --version "$TAG" --strict
@@ -182,7 +182,7 @@ jobs:
         run: python3 scripts/build.py build --lang rust --platform linux-x64 --version "$TAG" --allow-cross --strict
       - name: Cross-language conformance (script-owned)
         env:
-          KYLINASR_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
+          KYLINAUDIO_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
         run: python3 test/conformance/run.py --lang all
 
   # ------------------------------------------------------------------
@@ -203,7 +203,7 @@ jobs:
         run: bash scripts/fetch_model.sh base
       - name: Core whisper smoke (script-owned)
         env:
-          KYLINASR_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
+          KYLINAUDIO_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
         run: python3 scripts/build.py test --lang rust --version "${TAG:-v0.0.0}" --strict
 
   # ------------------------------------------------------------------
@@ -225,9 +225,9 @@ jobs:
         shell: bash
         run: |
           tag="${RELEASE_TAG#v}"; tag="${tag%%-*}"
-          version="$(cat kylin_asr.version 2>/dev/null | tr -d '[:space:]')"
+          version="$(cat kylin_audio.version 2>/dev/null | tr -d '[:space:]')"
           version="${version#v}"
-          if [ -z "$version" ]; then echo "::error::version not found in kylin_asr.version"; exit 1; fi
+          if [ -z "$version" ]; then echo "::error::version not found in kylin_audio.version"; exit 1; fi
           if [ "$tag" != "$version" ]; then echo "::error::tag $tag != version $version"; exit 1; fi
       - name: Build + package (script-owned)
         shell: bash
@@ -244,7 +244,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.artifact_suffix }}
+          name: kylinaudio-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.artifact_suffix }}
           # Upload the WHOLE delivery staging root, never an extension- or
           # product-prefixed filter (Rule 15): a `<product>-<version>-*` or `*.ext`
           # filter silently drops every sibling a `package` run staged under another
@@ -289,14 +289,14 @@ jobs:
       - name: Download staged native package
         uses: actions/download-artifact@v4
         with:
-          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.artifact_suffix }}
+          name: kylinaudio-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.artifact_suffix }}
           path: dl
       - name: Stage native lib for Python E2E
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "build/${{ matrix.artifact_suffix }}/release/stage"
-          unzip -o dl/kylinasr-$TAG-${{ matrix.artifact_suffix }}.zip \
+          unzip -o dl/kylinaudio-$TAG-${{ matrix.artifact_suffix }}.zip \
             -d "build/${{ matrix.artifact_suffix }}/release/stage"
       - name: Python E2E (script-owned)
         # One physical line, and `shell: bash` explicitly: a plain multi-line scalar folds
@@ -347,14 +347,14 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-ios-arm64
+          name: kylinaudio-${{ github.event.inputs.RELEASE_TAG }}-ios-arm64
           path: build/dist/*
           retention-days: 1
           if-no-files-found: error
 
   # ------------------------------------------------------------------
   # Build the Python wheel exactly once (platform `any`). Splitting it out of
-  # the per-platform matrix avoids 4 identical kylinasr-*-python-any.whl files
+  # the per-platform matrix avoids 4 identical kylinaudio-*-python-any.whl files
   # that download-artifact merge-multiple cannot reconcile.
   # ------------------------------------------------------------------
   build-python-wheel:
@@ -380,7 +380,7 @@ jobs:
         run: ls -la build/dist/ || echo "  (no matching files found)"
       - uses: actions/upload-artifact@v4
         with:
-          name: kylinasr-${{ github.event.inputs.RELEASE_TAG }}-python
+          name: kylinaudio-${{ github.event.inputs.RELEASE_TAG }}-python
           # Whole staging root (Rule 15), not a `*.whl` filter.
           path: build/dist/*
           retention-days: 1
@@ -442,7 +442,7 @@ jobs:
         # report — out of the delivery staging root.
         uses: actions/download-artifact@v4
         with:
-          pattern: kylinasr-*
+          pattern: kylinaudio-*
           merge-multiple: true
           path: build/dist
       - name: Provision KylinArtifacts tooling

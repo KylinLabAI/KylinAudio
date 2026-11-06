@@ -1,6 +1,6 @@
 # .woodpecker/release-verify.yaml
 #
-# KylinASR SDK — OFFICIAL RELEASE (vX.Y.Z, no -rc): the version gate.
+# KylinAudio SDK — OFFICIAL RELEASE (vX.Y.Z, no -rc): the version gate.
 # Generated per skill app-ci-workflow-creator (references/woodpecker-release.yaml).
 #
 # The official track is FOUR files (one `.woodpecker/<name>.yaml` = exactly ONE workflow):
@@ -47,14 +47,14 @@ steps:
           *-rc*) echo "pre-release tag $${RELEASE_TAG}$${CI_COMMIT_TAG}: release-verify skipped (use the ci-* track)."; exit 0;;
         esac
       # Version gate (Rule 8): an official tag carries no -rc suffix, so the whole tag is
-      # compared with the repo's version file (v0.1.0 vs kylin_asr.version v0.1.0).
+      # compared with the repo's version file (v0.1.0 vs kylin_audio.version v0.1.0).
       - |
         tag_ver="$${TAG#v}"
-        file_ver="$(tr -d '[:space:]' < kylin_asr.version)"; file_ver="$${file_ver#v}"
+        file_ver="$(tr -d '[:space:]' < kylin_audio.version)"; file_ver="$${file_ver#v}"
         if [ -z "$file_ver" ]; then
-          echo "ERROR: no version in kylin_asr.version"; exit 1
+          echo "ERROR: no version in kylin_audio.version"; exit 1
         fi
         if [ "$tag_ver" != "$file_ver" ]; then
-          echo "ERROR: tag $TAG ('$tag_ver') != kylin_asr.version ('$file_ver')"; exit 1
+          echo "ERROR: tag $TAG ('$tag_ver') != kylin_audio.version ('$file_ver')"; exit 1
         fi
         echo "version check passed: $TAG"

@@ -1,6 +1,6 @@
 # .woodpecker/ci-windows.yaml
 #
-# KylinASR SDK — PRE-RELEASE (vX.Y.Z-rcN): the Windows BUILDER workflow.
+# KylinAudio SDK — PRE-RELEASE (vX.Y.Z-rcN): the Windows BUILDER workflow.
 # Generated per skill app-ci-workflow-creator (references/woodpecker-ci.yaml).
 #
 # The pre-release pipeline is THREE files, because ONE `.woodpecker/<name>.yaml` file is
@@ -13,7 +13,7 @@
 # Official releases (non-rc `v*`) live in release-verify/-macos/-windows/-hub.yaml.
 #
 # ── What this host produces ──────────────────────────────────────────────────
-#   kylinasr-<v>-windows-x64.zip, kylinasr-<v>-linux-x64.zip, kylinasr-<v>-ohos-arm64.zip
+#   kylinaudio-<v>-windows-x64.zip, kylinaudio-<v>-linux-x64.zip, kylinaudio-<v>-ohos-arm64.zip
 # `darwin-*` / `ios-arm64` / `android-arm64` / `python-any` / the seven thin wrappers come
 # from ci-macos.yaml. There is NO `android-*` row here even though the slug is in this
 # host's HOST_MATRIX row: the NDK lives on the macOS agent, so android-arm64 is built
@@ -31,7 +31,7 @@
 #   * `python` (not `python3`) is the interpreter name on this host.
 #
 # ── Distribution policy ──────────────────────────────────────────────────────
-# Pre-release = KylinArtifacts ONLY (internal QA channel, product `kylinasr`), published
+# Pre-release = KylinArtifacts ONLY (internal QA channel, product `kylinaudio`), published
 # by the hub as a non-official release. Never a GitHub/Gitee release on this track.
 # `publish` attaches --release-type itself (non-official for -rcN); the caller never
 # passes it (Engine §4.4).
@@ -71,7 +71,7 @@ steps:
   - name: build-windows
     image: cmd
     environment:
-      PRODUCT: kylinasr
+      PRODUCT: kylinaudio
       SCRIPT: scripts/build.py
       OHOS_SDK_ROOT: 'C:\Users\kylin\dev-tools\ohos-sdk'
       # The local backend repoints HOME/USERPROFILE at a per-workflow temp dir, so an
@@ -123,15 +123,15 @@ steps:
       - if "%REL:-rc=%"=="%REL%" exit /b 0
       # Version gate (Rule 8): the tag base must agree with the repo's version file before
       # any build minute is spent. A pre-release tag adds `-rcN` on top of the base version,
-      # so the base is what is compared (v0.1.0-rc1 -> 0.1.0 vs kylin_asr.version v0.1.0).
+      # so the base is what is compared (v0.1.0-rc1 -> 0.1.0 vs kylin_audio.version v0.1.0).
       # Paren-free single-command `if`s on purpose (see the guard note above).
-      - set /p VFILE=<kylin_asr.version
+      - set /p VFILE=<kylin_audio.version
       - set "TBASE=%TAG:v=%"
       - for /f "delims=-" %%i in ("%TBASE%") do set "TBASE=%%i"
       - set "VFILE=%VFILE:v=%"
       - set "VOK=1"
       - if /i "x%VFILE%"=="x%TBASE%" set "VOK=0"
-      - if "%VOK%"=="1" echo ERROR tag %TAG% base %TBASE% does not match kylin_asr.version %VFILE%
+      - if "%VOK%"=="1" echo ERROR tag %TAG% base %TBASE% does not match kylin_audio.version %VFILE%
       - if "%VOK%"=="1" exit /b 1
       # `--lang` is EXPLICIT on every call: the script defaults to `all`, and under
       # `--strict` an absent toolchain is FATAL, not a skip. `rust` is the only language
@@ -140,7 +140,7 @@ steps:
       - python "%SCRIPT%" build --platform windows-x64 --lang rust --version "%TAG%" --allow-cross --strict
       - python "%SCRIPT%" package --platform windows-x64 --version "%TAG%" --allow-cross --strict
       # ohos-arm64: the DevEco OHOS SDK is Windows-only. PREFERRED: the in-repo script
-      # derives CC/AR/LINKER from OHOS_SDK_ROOT (skill Rule 23.2); KylinASR pulls rustls
+      # derives CC/AR/LINKER from OHOS_SDK_ROOT (skill Rule 23.2); KylinAudio pulls rustls
       # -> ring, so cc-rs DOES need that toolchain named.
       - rustup target add aarch64-unknown-linux-ohos
       - python "%SCRIPT%" build --platform ohos-arm64 --lang rust --version "%TAG%" --allow-cross --strict

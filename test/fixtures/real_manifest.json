@@ -1,5 +1,5 @@
 {
-  "_comment": "GC-P2 real-speech accuracy gate: per-fixture min score (compare_text.py LCS recall, [0,1]) enforced by `test/run_test.py regression --suite real --model <ggml>`. Thresholds = measured ggml-base baselines (2026-09-02, macOS, TTS fixtures) minus a >=0.09 regression margin: zh_short 0.50, en_short 0.56, zh_multi 0.54, en_multi 0.59. They sit below the KylinASR aspirational caliber (short 0.60 / multi 0.50) because whisper-base emits Traditional script + hallucinated filler on zh TTS audio; revisit when human-recorded speech or script-normalized scoring lands.",
+  "_comment": "GC-P2 real-speech accuracy gate: per-fixture min score (compare_text.py LCS recall, [0,1]) enforced by `test/run_test.py regression --suite real --model <ggml>`. Thresholds = measured ggml-base baselines (2026-09-02, macOS, TTS fixtures) minus a >=0.09 regression margin: zh_short 0.50, en_short 0.56, zh_multi 0.54, en_multi 0.59. They sit below the KylinAudio aspirational caliber (short 0.60 / multi 0.50) because whisper-base emits Traditional script + hallucinated filler on zh TTS audio; revisit when human-recorded speech or script-normalized scoring lands.",
   "zh_short": 0.40,
   "en_short": 0.40,
   "zh_multi": 0.40,

@@ -1,27 +1,27 @@
-/// KylinASR — offline-first, cross-platform speech-recognition SDK.
+/// KylinAudio — offline-first, cross-platform speech-recognition SDK.
 ///
-/// This package is the **Dart/Flutter language wrapper** for the KylinASR SDK.
+/// This package is the **Dart/Flutter language wrapper** for the KylinAudio SDK.
 /// It is intentionally thin: it only orchestrates provider selection and
 /// fallback — no ASR computation runs in Dart. Heavy lifting lives in the
-/// native core (libkylin_asr, a whisper.cpp binding) reached through
+/// native core (libkylin_audio, a whisper.cpp binding) reached through
 /// `dart:ffi`:
 /// - System ASR → OS API via Platform Channel (interface spot; wired in P6)
 /// - Local AI  → C core via `dart:ffi` (whisper.cpp, works offline)
 /// - Cloud ASR → HTTP (network I/O only, opt-in)
 ///
-/// The public API follows the KylinASR `kylin_asr` contract
+/// The public API follows the KylinAudio `kylin_audio` contract
 /// (`AsrEngine` / `AsrConfig` / `AsrSegment` / `AsrResult` / providers), shared
 /// across every language wrapper, so consumers get identical behavior.
 ///
 /// Usage (Dart):
 /// ```dart
-/// import 'package:kylin_asr/kylin_asr.dart';
+/// import 'package:kylin_audio/kylin_audio.dart';
 ///
 /// final engine = AsrEngine(
 ///   config: const AsrConfig(preferred: AsrEngineType.localAi),
 ///   providers: {
 ///     AsrEngineType.localAi: LocalAiAsrProvider(
-///       libraryPath: 'path/to/libkylin_asr.dylib',
+///       libraryPath: 'path/to/libkylin_audio.dylib',
 ///       modelPath: 'path/to/ggml-base.bin',
 ///     ),
 ///   },
@@ -29,7 +29,7 @@
 /// final result = await engine.recognize('/path/to/audio.wav');
 /// print(result.fullText);
 /// ```
-library kylin_asr;
+library kylin_audio;
 
 export 'src/asr_engine.dart';
 export 'src/kylin_log.dart';

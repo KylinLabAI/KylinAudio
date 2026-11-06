@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""asr_server.py — KylinASR whisper-compatible ASR HTTP server (P5).
+"""asr_server.py — KylinAudio whisper-compatible ASR HTTP server (P5).
 
 A FastAPI server exposing a whisper.cpp/OpenAI-compatible `POST /inference`
-endpoint so KylinASR's `AiService.transcribe()` can point at it with **zero
+endpoint so KylinAudio's `AiService.transcribe()` can point at it with **zero
 protocol change** — the response carries exactly the fields AiService reads:
 `text`, `language`, `duration` (seconds, float), and
 `segments[].{start, end, text}`.
 
 Pipeline:
-    KylinASR AiService → POST /inference (multipart)
-        → KylinASR Python facade (`WhisperASR` + injectable `AsrEngine`, D3)
+    KylinAudio AiService → POST /inference (multipart)
+        → KylinAudio Python facade (`WhisperASR` + injectable `AsrEngine`, D3)
         → ffmpeg re-encode to 16 kHz mono 16-bit PCM WAV (direct PCM passthrough
           when the upload is already that format and ffmpeg is absent)
         → verbose_json-shaped response
@@ -44,7 +44,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-# Make the KylinASR Python wrapper importable when run from the repo
+# Make the KylinAudio Python wrapper importable when run from the repo
 # (<repo>/tools/server -> <repo>/wrappers/python; file is tools/server/asr_server.py,
 #  so repo root is three levels up via parents[2]).
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "wrappers" / "python"))
@@ -53,13 +53,13 @@ from fastapi import FastAPI, File, Form, UploadFile  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 import uvicorn  # noqa: E402
 
-from kylin_asr import WhisperASR, WhisperCppEngine, parse_wav_bytes  # noqa: E402
+from kylin_audio import WhisperASR, WhisperCppEngine, parse_wav_bytes  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
-logger = logging.getLogger("kylin_asr.server")
+logger = logging.getLogger("kylin_audio.server")
 
 # Audio whisper expects: 16 kHz mono 16-bit PCM WAV. Arbitrary uploads are
 # re-encoded defensively via ffmpeg (installed in the Docker image).
@@ -84,7 +84,7 @@ _MAX_UPLOAD_BYTES = int(os.environ.get("KYLIN_ASR_MAX_UPLOAD_BYTES", str(64 * 10
 # let any request trigger a full model load (RAM/VRAM exhaustion with large-v3).
 _ALLOWED_LANGS = ("zh", "en", "auto")
 
-app = FastAPI(title="KylinASR inference server", version="0.1.0")
+app = FastAPI(title="KylinAudio inference server", version="0.1.0")
 
 
 class _UnsupportedFormat(ValueError):
@@ -169,7 +169,7 @@ def inference(
         logger.error("Engine init failed: %s", e, exc_info=True)
         return JSONResponse({"error": "ASR engine unavailable: %s" % e}, status_code=503)
 
-    with tempfile.TemporaryDirectory(prefix="kylin_asr_") as tmpdir:
+    with tempfile.TemporaryDirectory(prefix="kylin_audio_") as tmpdir:
         raw_path = Path(tmpdir) / ("input" + suffix)
         raw_path.write_bytes(upload)
         wav_path = Path(tmpdir) / "audio_16k_mono.wav"
@@ -202,7 +202,7 @@ def inference(
 def _normalize(raw_path: Path, out_path: Path, upload_bytes: bytes) -> None:
     """Re-encode any audio to 16 kHz mono 16-bit PCM WAV (whisper input).
 
-    Uses ffmpeg when available (matches KylinASR: `-ar 16000 -ac 1 -acodec
+    Uses ffmpeg when available (matches KylinAudio: `-ar 16000 -ac 1 -acodec
     pcm_s16le`). Without ffmpeg, only an already-16 kHz mono 16-bit PCM WAV is
     accepted (direct passthrough) — keeps the hermetic test path dependency-free.
     Raises `_UnsupportedFormat` / `subprocess.CalledProcessError` on failure.
@@ -230,7 +230,7 @@ def _normalize(raw_path: Path, out_path: Path, upload_bytes: bytes) -> None:
 
 
 def _verbose_json(result, language: str) -> dict:
-    """Map a KylinASR `AsrResult` -> whisper `verbose_json` (KylinASR contract)."""
+    """Map a KylinAudio `AsrResult` -> whisper `verbose_json` (KylinAudio contract)."""
     duration = result.durationMs / 1000.0
     return {
         "text": result.fullText,
@@ -246,7 +246,7 @@ def _verbose_json(result, language: str) -> dict:
 def main() -> None:
     host = os.environ.get("KYLIN_ASR_HOST", "0.0.0.0")
     port = int(os.environ.get("KYLIN_ASR_PORT", "8081"))
-    logger.info("KylinASR ASR server listening on %s:%d", host, port)
+    logger.info("KylinAudio ASR server listening on %s:%d", host, port)
     uvicorn.run(app, host=host, port=port, log_level="info")
 
 

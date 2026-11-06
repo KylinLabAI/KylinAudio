@@ -1,4 +1,4 @@
-//! True streaming / incremental recognition (KylinASR real-time upgrade, G5).
+//! True streaming / incremental recognition (KylinAudio real-time upgrade, G5).
 //!
 //! [`WhisperStream`] feeds PCM chunks and produces partial transcripts on a
 //! fixed hop, plus a final segment list on [`WhisperStream::finalize`]. It is
@@ -8,8 +8,8 @@
 //! resets the stream for reuse.
 //!
 //! This complements — and does not replace — the pseudo-streaming
-//! `kylin_asr_recognize_stream`: that function VAD-segments a *complete* buffer
-//! in one call, whereas `kylin_asr_stream_*` is a real incremental recognizer
+//! `kylin_audio_recognize_stream`: that function VAD-segments a *complete* buffer
+//! in one call, whereas `kylin_audio_stream_*` is a real incremental recognizer
 //! with per-chunk partial results and an explicit `finalize`.
 
 use std::ffi::c_int;
@@ -44,7 +44,7 @@ impl Default for StreamConfig {
 }
 
 /// One recognized segment returned by [`WhisperStream::finalize`]
-/// (KylinASR `AsrSegment` shape: text + start/end ms + confidence).
+/// (KylinAudio `AsrSegment` shape: text + start/end ms + confidence).
 #[derive(Clone, Debug)]
 pub struct StreamSegment {
     pub text: String,
@@ -53,7 +53,7 @@ pub struct StreamSegment {
     pub confidence: f32,
 }
 
-/// A completed stream result (KylinASR `AsrResult` shape).
+/// A completed stream result (KylinAudio `AsrResult` shape).
 #[derive(Clone, Debug)]
 pub struct StreamResult {
     pub language: String,
@@ -223,7 +223,7 @@ impl WhisperStream {
         } else {
             ((sum / n as f32) * 0.85 + 0.1).clamp(0.0, 1.0)
         };
-        let text = format!("kylin-asr-demo-stream://tokens/{}", active);
+        let text = format!("kylin-audio-demo-stream://tokens/{}", active);
         let end_ms = self.buffer.len() as u64 * 1000 / TARGET_SR as u64;
         vec![StreamSegment {
             text,

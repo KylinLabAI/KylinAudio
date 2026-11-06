@@ -1,8 +1,8 @@
 # ArkTS wrapper (`@kylin/asr-arkts`)
 
-Thin **OHOS / ArkTS** binding for `libkylin_asr` via the device-ABI NAPI shim
-(`src/main/ets/kylinasr/KylinAsr.ets`). No recognition logic here
-(kylin-sdk-architecture §4). The native libkylin_asr is pulled into `vendor/` via
+Thin **OHOS / ArkTS** binding for `libkylin_audio` via the device-ABI NAPI shim
+(`src/main/ets/kylinaudio/KylinAudio.ets`). No recognition logic here
+(kylin-sdk-architecture §4). The native libkylin_audio is pulled into `vendor/` via
 KylinArtifacts (§8) and linked as a native dependency in the OHOS module.
 
 ## Build & test

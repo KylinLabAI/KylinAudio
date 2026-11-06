@@ -1,8 +1,10 @@
-//! KylinASR core — offline speech recognition (VAD + ASR).
+//! KylinAudio core — offline audio processing (VAD + ASR + TTS).
 //!
-//! This crate is the single compute layer of the KylinASR SDK. It is fully
+//! This crate is the single compute layer of the KylinAudio SDK. It is fully
 //! standalone (no wrapper/framework dependency) and is exposed both as a Rust
-//! library and as a stable C ABI (`kylin_vad_*` / `kylin_asr_*`) via `ffi`.
+//! library and as a stable C ABI via `ffi`: the unified capability API
+//! (`kylin_audio_create` / `kylin_audio_process`) plus the typed convenience
+//! surfaces (`kylin_audio_asr_*`, `kylin_audio_vad_*`, `kylin_audio_tts_*`).
 
 // The C ABI is a deliberately non-Rust-safe surface: every `kylin_*` entry point takes
 // raw pointers from the caller and validates them before use. `not_unsafe_ptr_arg_deref`
@@ -16,13 +18,16 @@
 pub mod asr;
 pub mod audio;
 pub mod ffi;
+pub mod json;
+pub mod tts;
 pub mod vad;
 
 pub use asr::{
     backend_status, AsrConfig, AsrEngine, AsrModel, BackendKind, BackendStatus, DemoAsrModel,
     StreamConfig, StreamResult, StreamSegment, Utterance, WhisperCppModel, WhisperStream,
 };
-pub use audio::AudioFrame;
+pub use audio::{encode_wav, parse_wav, AudioBuffer, AudioEncoding, AudioError, AudioFrame};
+pub use tts::{Tts, TtsConfig, TtsEngineKind, TtsStream};
 pub use vad::{Segment, Vad, VadConfig, VadEvent, VadStream};
 
 /// SDK version (mirrors git tag `vX.Y.Z`).

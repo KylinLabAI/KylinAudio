@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""KylinASR Python example — uses the thin ctypes wrapper."""
+"""KylinAudio Python example — uses the thin ctypes wrapper."""
 import math
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "wrappers", "python"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "wrappers", "python"))
 
-from kylin_asr import Vad, Asr
+from kylin_audio import Asr, TTS, Vad, capabilities, probe
 
 
 def sine_pcm(sr, seconds, freq, amp):
@@ -23,6 +23,10 @@ def main():
 
     text, timestamps, conf = Asr().recognize_stream(pcm, sr)
     print("ASR: %r (conf=%.2f, segments=%d)" % (text, conf, len(timestamps)))
+
+    print("capabilities:", capabilities()["capabilities"], "probe(tts)=", probe("tts"))
+    wav = TTS(engine="tone").synthesize("KylinAudio speaks offline.")
+    print("TTS: %d WAV bytes" % len(wav))
 
 
 if __name__ == "__main__":

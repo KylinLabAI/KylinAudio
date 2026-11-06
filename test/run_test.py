@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""run_test.py — KylinASR test harness (P6 + GC-P2 real-speech gate).
+"""run_test.py — KylinAudio test harness (P6 + GC-P2 real-speech gate).
 
 Discovers fixtures under a fixtures directory ({lang}_{length}.wav + .txt), runs
-each through the ASR backend, and reports accuracy / timing. Mirrors KylinASR's
+each through the ASR backend, and reports accuracy / timing. Mirrors KylinAudio's
 `test/run_test.py` (single / regression / benchmark + accuracy threshold).
 
 Suites (--suite):
@@ -13,7 +13,7 @@ Suites (--suite):
     `gen_speech_fixtures.sh`), gated by per-fixture thresholds from
     `<fixtures-dir>/real_manifest.json` ({stem: min_score}). With `--model`,
     regression mode fails when any fixture scores below its manifest threshold
-    (the GC-P2 accuracy gate, KylinASR caliber: short >= 0.60 / multi >= 0.50).
+    (the GC-P2 accuracy gate, KylinAudio caliber: short >= 0.60 / multi >= 0.50).
 
 Backends:
   * Demo (default) — deterministic, hermetic, no weights. Validates the whole
@@ -48,7 +48,7 @@ import time
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "wrappers", "python")))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from kylin_asr import WhisperASR, WhisperCppEngine  # noqa: E402
+from kylin_audio import WhisperASR, WhisperCppEngine  # noqa: E402
 import compare_text  # noqa: E402
 
 FIXTURES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
@@ -108,7 +108,7 @@ def _run_one(engine_builder, stem, wav_path, ref_path, lang):
     text = result.fullText or ""
     with open(ref_path, encoding="utf-8") as f:
         ref = f.read()
-    is_demo = text.startswith("kylin-asr-demo://")
+    is_demo = text.startswith("kylin-audio-demo://")
     acc = None if is_demo else compare_text.score(ref, text)
     return {"stem": stem, "ok": bool(text), "demo": is_demo, "accuracy": acc,
             "duration_ms": round(dur_ms, 1), "text": text[:60]}

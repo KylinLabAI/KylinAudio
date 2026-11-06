@@ -8,7 +8,7 @@
 // PCM buffer. recognize() therefore runs a mic-based recognition session and
 // uses pcm16_16kMono only as a duration/validity hint (per contract).
 // Requires API 23+ (SpeechRecognizer.isAvailable / checkSelfPermission).
-package kylin_asr.native
+package kylin_audio.native
 
 import android.Manifest
 import android.content.Context
@@ -53,7 +53,7 @@ class SpeechRecognizerBackend(
     private val language: String = "auto",
 ) {
     companion object {
-        private const val TAG = "KylinASR"
+        private const val TAG = "KylinAudio"
         private const val SAMPLE_RATE = 16000
         /** Extra wait over the hinted duration for session start + finalization. */
         private const val TIMEOUT_GRACE_MS = 8_000L
@@ -72,7 +72,7 @@ class SpeechRecognizerBackend(
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** KylinASR availability(): recognizer present on device && RECORD_AUDIO granted. */
+    /** KylinAudio availability(): recognizer present on device && RECORD_AUDIO granted. */
     fun isAvailable(): Boolean =
         SpeechRecognizer.isAvailable(appContext) &&
             appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
