@@ -80,8 +80,9 @@ python3 scripts/build.py package --lang rust,python --platform "$PLATFORM" --ver
 # (`cargo run` on its own writes the forbidden `target/`).
 CARGO_TARGET_DIR=build/host/release/obj cargo run -p core_only
 
-# Python
-cd wrappers/python && python3 examples/python_example/main.py
+# Python (ASR + unified capabilities + TTS demo)
+python3 examples/python_example/main.py
+python3 examples/tts_example/main.py "hello kylin audio"
 ```
 
 See `docs/engineering/api.md` for the C ABI, `docs/engineering/architecture.md`

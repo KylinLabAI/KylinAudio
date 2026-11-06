@@ -9,10 +9,11 @@
 //! Pick a 16-bit PCM WAV file, optionally edit the TTS text, then press
 //! "Run pipeline". No audio data leaves the machine.
 
+use eframe::egui;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kylin_audio_core::{
+use kylin_audio::{
     parse_wav, AsrConfig, AsrEngine, AsrModel, DemoAsrModel, Tts, TtsConfig, TtsEngineKind, Vad,
     VadConfig,
 };

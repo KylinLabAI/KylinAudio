@@ -3,7 +3,7 @@ name = "kylin-audio-core"
 version = "0.1.0"
 edition = "2021"
 license-file = "LICENSE"
-description = "KylinAudio offline speech recognition core (VAD + ASR) — Rust lib + C-ABI cdylib/staticlib"
+description = "KylinAudio offline audio core (VAD + ASR + TTS) — Rust lib + C-ABI cdylib/staticlib"
 repository = "https://github.com/KylinLabAI/KylinAudio"
 
 [lib]
