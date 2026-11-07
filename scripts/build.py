@@ -33,8 +33,8 @@ CACHE_ROOT = BUILD_ROOT / ".cache"
 DIST_ROOT = BUILD_ROOT / "dist"
 
 # ScriptContract §3.1: full set of --lang values (kylin-sdk-architecture §4 — the
-# rust core plus nine language wrappers: python, swift, cpp, dart, go, node,
-# js-lite, kotlin, arkts). rust is the core provider (it builds the native lib the
+# rust core plus ten language wrappers: python, swift, cpp, dart, go, node,
+# js-lite, java, kotlin, arkts). rust is the core provider (it builds the native lib the
 # other wrappers ctypes-load); it is listed first in LANGS for build ordering.
 #
 # `swift` is CHECK-ONLY, and the distinction is load-bearing in two directions:
@@ -50,7 +50,8 @@ DIST_ROOT = BUILD_ROOT / "dist"
 #     of the publish set, not by making the value unspellable.
 # Authoring the Swift wrapper is tracked as its own task; the moment one exists, add its
 # token to BINDING_TOKENS and drop `swift` from CHECK_ONLY_LANGS below.
-LANGS = ("rust", "python", "swift", "cpp", "dart", "go", "node", "js-lite", "kotlin", "arkts")
+LANGS = ("rust", "python", "swift", "cpp", "dart", "go", "node", "js-lite",
+         "java", "kotlin", "arkts")
 
 # Languages that are a real gate but whose asset carries NO `<language>` segment, so
 # assert_complete cannot see it in the staged set. Their (correct) absence must not be
@@ -75,7 +76,7 @@ CHECK_ONLY_LANGS = ("rust", "swift")
 # toolchain probe — see SOURCE_COPY_ONLY_LANGS below for which languages that probe
 # exempts, and CHECK_ONLY_LANGS above for which ones the completeness gate skips.
 PUBLISH_LANGS = ("rust", "python", "cpp", "dart", "go", "node", "js-lite",
-                "kotlin", "arkts")
+                "java", "kotlin", "arkts")
 
 # ScriptContract §3.1: multi-language build order. When one language's output feeds
 # another (a Rust core consumed by a Node binding, a C++ core wrapped for ArkTS, ...),
@@ -84,7 +85,8 @@ PUBLISH_LANGS = ("rust", "python", "cpp", "dart", "go", "node", "js-lite",
 # The Rust core is the provider: the Python wrapper's tests and E2E load the
 # native library that `rust` produced, so rust MUST be built first (ScriptContract
 # §3.1 — never rely on LANGS declaration order for a real dependency).
-BUILD_ORDER = ["rust", "python", "cpp", "dart", "go", "node", "js-lite", "kotlin", "arkts"]
+BUILD_ORDER = ["rust", "python", "cpp", "dart", "go", "node", "js-lite",
+               "java", "kotlin", "arkts"]
 
 # Runtime switches -- set from args in main(). Kept module-level so the thin
 # wrappers below stay signature-stable (ScriptContract §0: zero business logic).
@@ -251,6 +253,9 @@ LANG_TOOL_PROBES = {
     "js-lite": ("node", "npm"),
     "arkts": ("hvigorw", "ohpm"),
     "kotlin": ("gradle", "gradlew", "kotlinc"),
+    # Java is a pure source-copy bundle, but the `test` phase still probes (the
+    # consumer-facing smoke suite needs a JVM).
+    "java": ("javac", "java"),
 }
 
 ENVVAR = PRODUCT.upper().replace("-", "_") + "_LIB"
@@ -1104,6 +1109,7 @@ BINDING_TOKENS = {
     "go": "go",
     "node": "ts",
     "js-lite": "wasm",
+    "java": "java",
     "kotlin": "kotlin",
     "arkts": "arkts",
     "cpp": "cplusplus",
@@ -1118,6 +1124,7 @@ BINDING_DIRS = {
     "go": "go",
     "node": "node",
     "js-lite": "js-lite",
+    "java": "java",
     "kotlin": "kotlin",
     "arkts": "arkts",
     "cpp": "cpp",
