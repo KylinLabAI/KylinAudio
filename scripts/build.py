@@ -37,46 +37,36 @@ DIST_ROOT = BUILD_ROOT / "dist"
 # js-lite, java, kotlin, arkts). rust is the core provider (it builds the native lib the
 # other wrappers ctypes-load); it is listed first in LANGS for build ordering.
 #
-# `swift` is CHECK-ONLY, and the distinction is load-bearing in two directions:
-#   * it is a registered `--lang` because `.github/workflows/ci.yml`'s `swift-native`
-#     job gates on `build.py test --lang swift` (the Apple system-backend typecheck +
-#     self-test seam), and an unregistered value is rejected by select_langs with
-#     "unknown --lang" — which is how that job sat PERMANENTLY RED on every `-rc` tag
-#     after `swift` was dropped from LANGS while the job was left in place;
-#   * it is NOT in PUBLISH_LANGS and NOT in BINDING_TOKENS, because wrappers/swift does
-#     not exist (not even an empty dir) so it can produce no asset. This repo's own
-#     convention (wrappers/jslite/README.md in the sibling SDK) is that "a binding that
-#     can produce no asset must never be reported as green" — satisfied by keeping it out
-#     of the publish set, not by making the value unspellable.
-# Authoring the Swift wrapper is tracked as its own task; the moment one exists, add its
-# token to BINDING_TOKENS and drop `swift` from CHECK_ONLY_LANGS below.
+# `swift` carries a real wrapper (wrappers/swift, a SwiftPM source package) and therefore
+# a real publish token since Phase 0.4. Its `build` step is a pure source copy (no
+# compiler), while its `test` step keeps the Apple system-backend typecheck gate
+# (`.github/workflows/ci.yml`'s `swift-native` job is macOS-only).
 LANGS = ("rust", "python", "swift", "cpp", "dart", "go", "node", "js-lite",
          "java", "kotlin", "arkts")
 
 # Languages that are a real gate but whose asset carries NO `<language>` segment, so
 # assert_complete cannot see it in the staged set. Their (correct) absence must not be
 # read as "the asset is missing":
-#   * `rust` — the core provider, whose asset is the bare `<platform>` core slice;
-#   * `swift` — wrappers/swift does not exist, so it stages nothing at all.
+#   * `rust` — the core provider, whose asset is the bare `<platform>` core slice.
 # `python` is deliberately NOT here: its asset is `kylinaudio-<v>-python-any.whl`, which
 # DOES carry the language segment, so a declared `--lang python` that produced no wheel
 # is exactly the missing-asset defect this gate exists to catch.
-CHECK_ONLY_LANGS = ("rust", "swift")
+CHECK_ONLY_LANGS = ("rust",)
 
 # The languages that produce a PUBLISHABLE asset: the rust core (every platform) plus
 # every language whose asset is staged by binding_build/python_build — i.e. the whole
-# declared set minus `swift`, the one language that stages nothing. `publish` defaults to
+# declared set minus `rust` (bare core slice). `publish` defaults to
 # THIS set rather than `all`: with an empty build/dist/ it falls back to build+package,
 # and `all` is FATAL under `--strict` on any host missing one of the registered
 # toolchains — which would make the documented local `build.py publish` impossible
-# (ScriptContract §2.5). Of the seven bindings below the core pair (rust/python), five
+# (ScriptContract §2.5). Of the eight bindings below the core pair (rust/python), six
 # are a pure source copy; `cpp` and `dart` compile/typecheck first.
 #
 # NOTE: this is the PUBLISH set, which is a different axis from the `build`-phase
 # toolchain probe — see SOURCE_COPY_ONLY_LANGS below for which languages that probe
 # exempts, and CHECK_ONLY_LANGS above for which ones the completeness gate skips.
-PUBLISH_LANGS = ("rust", "python", "cpp", "dart", "go", "node", "js-lite",
-                "java", "kotlin", "arkts")
+PUBLISH_LANGS = ("rust", "python", "swift", "cpp", "dart", "go", "node",
+                "js-lite", "java", "kotlin", "arkts")
 
 # ScriptContract §3.1: multi-language build order. When one language's output feeds
 # another (a Rust core consumed by a Node binding, a C++ core wrapped for ArkTS, ...),
@@ -85,8 +75,8 @@ PUBLISH_LANGS = ("rust", "python", "cpp", "dart", "go", "node", "js-lite",
 # The Rust core is the provider: the Python wrapper's tests and E2E load the
 # native library that `rust` produced, so rust MUST be built first (ScriptContract
 # §3.1 — never rely on LANGS declaration order for a real dependency).
-BUILD_ORDER = ["rust", "python", "cpp", "dart", "go", "node", "js-lite",
-               "java", "kotlin", "arkts"]
+BUILD_ORDER = ["rust", "python", "swift", "cpp", "dart", "go", "node",
+               "js-lite", "java", "kotlin", "arkts"]
 
 # Runtime switches -- set from args in main(). Kept module-level so the thin
 # wrappers below stay signature-stable (ScriptContract §0: zero business logic).
@@ -1106,6 +1096,7 @@ def rust_test(root, platform_slug, config, version):
 # never appear alongside a `cpp-any` sibling (synonym token split). `node` -> `ts`,
 # `js-lite` -> `wasm`. Authority: ScriptContract §3.1.
 BINDING_TOKENS = {
+    "swift": "swift",
     "go": "go",
     "node": "ts",
     "js-lite": "wasm",
@@ -1121,6 +1112,7 @@ BINDING_TOKENS = {
 # (`wrappers/ts` is an empty placeholder). Mapping the directory to the token
 # staged an empty Node asset.
 BINDING_DIRS = {
+    "swift": "swift",
     "go": "go",
     "node": "node",
     "js-lite": "js-lite",
@@ -1417,9 +1409,12 @@ def run_step(lang, phase, root, platform_slug, config, version=""):
         (python_build if phase == "build" else python_test)(
             root, platform_slug, config, version)
     elif lang == "swift":
-        # The Swift backend is consumed by the host app's Xcode build, so its
-        # "build" gate is the typecheck; both phases run the same check.
-        swift_check(root, platform_slug, config, version)
+        # `build` stages the SwiftPM source bundle (no compiler needed); `test` keeps
+        # the macOS-only Apple backend typecheck/self-test gate.
+        if phase == "build":
+            binding_build(lang, root, version)
+        else:
+            swift_check(root, platform_slug, config, version)
     elif lang == "cpp":
         (cpp_build if phase == "build" else cpp_test)(
             root, platform_slug, config, version)
