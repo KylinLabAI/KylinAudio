@@ -1,0 +1,12 @@
+{
+  "name": "sample-win-node-test",
+  "version": "0.1.0",
+  "private": true,
+  "description": "KylinAudio E2E sample for the Node (koffi) surface",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "koffi": "2.9.0"
+  }
+}

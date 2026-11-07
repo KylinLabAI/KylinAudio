@@ -56,6 +56,118 @@ records, summary, problems = validate_stream(captured_stdout)
 by the conformance harness from multiple samples, so a single sample does not
 emit them.
 
+## Desktop samples (Mac, Win, Linux)
+
+Seven desktop language cells implement the same 20 cases against one core, on
+every shipped desktop platform. The directory name is the cell identity:
+`e2e/<Platform>/<Lang>/sample<Platform><Lang>Test`.
+
+| Language | Entry | Build / run |
+| --- | --- | --- |
+| C++ | `main.cpp` | `cmake -S <dir> -B <tmp>/cpp && cmake --build <tmp>/cpp` |
+| Rust | `src/main.rs` | `cargo run --release --manifest-path <dir>/Cargo.toml` |
+| Python | `sample.py` | `python <dir>/sample.py` |
+| Go | `main.go` | `CGO_ENABLED=1 go run .` (needs a C compiler for cgo) |
+| Node | `index.js` | `node index.js` (koffi ≥ 2.9 on `NODE_PATH` or installed locally) |
+| Java | `Sample<Platform>JavaTest.java` | `gradle run` (or `javac` + `java` with JNA 5.14.0) |
+| Kotlin | `Sample<Platform>KotlinTest.kt` | `gradle run` (Kotlin JVM, JNA 5.14.0) |
+
+Cells are intentionally independent consumer apps: each platform gets the same
+case logic against its own artifact, so a cell can be built/run on its own and a
+broken cell cannot hide behind a shared harness. `e2e/README.md` and
+`test/test_e2e_samples.py` pin the identical 20-case id set for every cell.
+
+Every sample resolves the core by the documented order and accepts
+`KYLINAUDIO_LIB` as a concrete file; `KYLINAUDIO_DIR` and the local `build/`
+tree are honored as well (the Java/Kotlin cells go through the JNA wrapper's
+resolver). A path that does not load is a hard failure, never a
+silently-skipped sample: cells with a guarded loader (Python, Java, Kotlin)
+emit `ABI-01` `fail` with the attempted path, the rest exit non-zero before the
+first record, which the harness reports as a failure (no terminal summary).
+
+### Detail schemas used by parity
+
+The harness compares the `detail` objects, so these keys are contractual:
+
+- `FUNC-05` (ASR `recognize_v2`): `fullText`, `language`, `durationMs`,
+  `segments[]`, `count`; each segment carries `text`, `start_ms`, `end_ms`,
+  `confidence`. This is the PARITY-03 shape.
+- `FUNC-08` (TTS tone): `bytes`, `sha256`, `head`, `sample_rate`, `channels`,
+  `encoding`. `sha256`/`bytes` must match byte-for-byte across languages
+  (PARITY-02) because the tone engine is deterministic.
+- `FUNC-03`/`FUNC-04`/`FUNC-06` expose the demo transcript
+  (`kylin-audio-demo://…`) plus timestamps/confidence used by PARITY-01.
+
+### Documented deviations from plan §5.2
+
+- **ERR-02 capacity.** Plan §5.2 lists `recognize_v2` with capacity `0` as an
+  invalid-argument case. The shipped core treats capacity `0` as a valid "no
+  segments requested" call and returns `0`, so every sample asserts `-2` using
+  a negative capacity (`-1`, or a `NULL` segment buffer) instead.
+  `process(handle, NULL, &result)` still returns `-2` exactly as specified. The
+  ABI is intentionally unchanged.
+- **FUNC-10 stream finalize payload.** The unified TTS stream synthesizes during
+  `feed_text` and leaves nothing pending, so `finalize` returns an empty WAV
+  (`tts_final_bytes: 0`) even though plan §5.2 says "chunks/final result
+  non-empty". Samples therefore assert a non-empty TTS *feed* chunk and a
+  successful (`0`) finalize, and require the ASR feed *and* finalize texts to be
+  non-empty. This is streaming behaviour, not a dropped payload.
+
+## Conformance harness
+
+`test/conformance/run.py --suite sample` builds and runs the seven runners,
+validates each stdout stream against `contract.json`, and computes
+`PARITY-01…PARITY-03` from the samples' own details:
+
+```bash
+export KYLINAUDIO_LIB=/path/to/libkylin_audio        # concrete file
+python test/conformance/run.py --suite sample --platform win --lang all
+python test/conformance/run.py --suite sample --platform linux --lang python,rust,java
+python test/conformance/run.py --suite sample --platform mac --lang all --strict
+```
+
+`--platform` selects the cell set (`mac`, `win`, `linux`) and therefore the
+library file name the harness expects.
+
+### Artifact consumption modes
+
+A cell must pass against the shipped artifact, not only against the local build
+tree. Two modes are supported:
+
+```bash
+# 1. packaged artifact: extract what `build/dist/` produced, pass the file
+python test/conformance/run.py --suite sample --platform linux --lang all \
+  --strict --library /tmp/kylinaudio-pkg/lib/libkylin_audio.so
+
+# 2. pulled artifact: `scripts/pull-kylinaudio.py` populates vendor/kylinaudio
+python scripts/pull-kylinaudio.py
+python test/conformance/run.py --suite sample --platform linux --lang all \
+  --strict --artifact pulled
+```
+
+`--artifact pulled` resolves the library only from `KYLINAUDIO_DIR` /
+`vendor/kylinaudio`; it deliberately does not fall back to `build/`, so a
+missing pull fails instead of passing on a stale local build. `KYLINAUDIO_LIB`
+also takes precedence over both modes, which is what makes the negative test
+(`KYLINAUDIO_LIB` pointing at a wrong file) fail loudly: the sample reports
+`ABI-01` `fail` with the attempted path and exits non-zero
+(`test/test_e2e_samples.py::test_wrong_library_path_fails_loudly`).
+
+- A language whose toolchain is absent prints `skip (<reason>)`; it is a hard
+  failure only with `--strict` (plan §6.3).
+- Any stream that violates `contract.json`, any non-zero exit that disagrees
+  with the summary, or any parity divergence fails the run.
+- `PARITY-01` compares normalized `fullText`, segment count, `start_ms`/`end_ms`
+  (±1 ms) and `confidence` (±0.01). `PARITY-02` compares WAV bytes/sha256 and
+  sample rate/channels/encoding. `PARITY-03` compares the `recognize_v2`
+  field names against the contract and across languages.
+- `PARITY-04` (error-string parity) is reported as an explicit `skip` until the
+  Phase 4 full runnable matrix registers it.
+
+`test/test_e2e_samples.py` guards the static layout/case ids and executes the
+Python sample through the contract validator in CI (`build.py test` passes
+`KYLINAUDIO_LIB`); it skips cleanly when no core artifact is staged.
+
 ## Shared fixture
 
 Plan §5.1 requires one synthetic input, generated **in-process** (no file
@@ -63,11 +175,15 @@ dependency): 16 kHz, mono, 16-bit PCM little-endian, `0.5 s silence + 0.8 s
 440 Hz tone + 0.5 s silence` = 28 800 samples / 57 600 bytes / 1 800 ms.
 
 `e2e/fixtures/gen_fixture.py` is the reference implementation. Each language
-sample re-implements the same arithmetic; `contract.json.fixture.sha256` pins the
-expected bytes so a divergent generator is caught. The reference quantizes each
-tone sample as `int(amplitude * sin(...) * 32767)` — truncation toward zero, then
-clamped to `[-32768, 32767]`; a sample using a different rounding rule will not
-match the pin.
+sample re-implements the same arithmetic. `contract.json.fixture.sha256` pins
+the reference generator's bytes: `test/test_e2e_contract.py` recomputes the
+metadata and fails if the generator and the pin diverge. Cross-language
+divergence of a sample's own generator is caught by PARITY-01, which compares
+the normalized transcript produced from the fixture (the TTS "hello" WAV does
+not depend on the input PCM). The reference quantizes
+each tone sample as `int(amplitude * sin(...) * 32767)` — truncation toward
+zero, then clamped to `[-32768, 32767]`; a sample using a different rounding
+rule will produce a different transcript and fail parity.
 
 ```bash
 # Print the canonical metadata (samples, bytes, duration, sha256)
@@ -81,8 +197,10 @@ python e2e/fixtures/gen_fixture.py --out "$TEMP/kylin-e2e-fixture.wav" --wav
 
 - Resolve the native core by the documented order (`KYLINAUDIO_LIB` →
   `KYLINAUDIO_DIR`/`vendor/` → local `build/` → system), never by a hard-coded
-  repository path.
-- A load failure is a hard `fail` (ABI-01), never a language-native fallback.
+  repository path. An explicit `KYLINAUDIO_LIB` is exclusive: it must not fall
+  through to the remaining candidates.
+- A load failure is a hard `fail` (ABI-01, or no terminal summary), never a
+  language-native fallback.
 - Do not add recognition/synthesis logic; delegate to the core C ABI.
 - Keep stdout JSON-only; use stderr for progress and diagnostics.
 - Do not write artifacts into the repository tree; use the system temp folder.

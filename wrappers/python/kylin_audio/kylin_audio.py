@@ -77,6 +77,12 @@ def _find_library():
     #   system linker search path
     # `dist/` was the pre-migration root and is intentionally NOT probed.
     override = os.environ.get("KYLINAUDIO_LIB")
+    if override and not os.path.exists(override):
+        # An explicitly configured library is authoritative: never fall back to a
+        # different build (a wrong deployment path must fail loudly, not report
+        # green against an unrelated artifact).
+        raise FileNotFoundError(
+            "KYLINAUDIO_LIB does not exist: %s" % override)
     candidates = []
     if override:
         candidates.append(override)

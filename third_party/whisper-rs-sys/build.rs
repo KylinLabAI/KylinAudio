@@ -212,8 +212,21 @@ fn main() {
     // produced is a Windows one. Keyed on `target` (already read above) they apply for
     // windows-x64 and stay off for every cross target. Same host-vs-target confusion as
     // the ggml-blas gate patched below.
+    // Publishing note: this patch is committed in the vendored copy under
+    // `third_party/whisper-rs-sys` and must be carried forward on every re-vendor.
     if target.contains("-windows-") {
-        config.cxxflag("/utf-8");
+        // Local patch: `/utf-8` is an MSVC-only flag. Gating it on the wider
+        // "-windows-" matched `x86_64-pc-windows-gnu` too, where g++ treats it as a
+        // linker input and the CMake C++ compiler check fails outright:
+        //
+        //     g++.exe: error: /utf-8: linker input file not found: No such file or directory
+        //
+        // which broke the whole core build on any Windows host without MSVC. The
+        // flag now follows the actual MSVC C++ compiler; the advapi32 import stays
+        // a Windows-target concern for every ABI.
+        if target.contains("-msvc") {
+            config.cxxflag("/utf-8");
+        }
         println!("cargo:rustc-link-lib=advapi32");
     }
 

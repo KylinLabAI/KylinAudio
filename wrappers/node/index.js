@@ -258,30 +258,32 @@ class Asr {
   recognizeV2(pcm, sampleRate, maxSegments = 256) {
     const lang = Buffer.alloc(64);
     const dur = Buffer.alloc(8); // int64
-    const segmentBytes = koffi.sizeof(KylinSegment) * maxSegments;
-    const segs = koffi.alloc(KylinSegment, maxSegments);
-    koffi.encode(segs, koffi.array('uint8', segmentBytes), new Uint8Array(segmentBytes));
+    // koffi struct types are type descriptors, not constructors: allocate one
+    // contiguous block and decode it as an array of KylinSegment.
+    const segBuf = koffi.alloc(KylinSegment, maxSegments);
+    let count = -1;
+    let segs = [];
     try {
-      const rc = kylin_audio_asr_recognize_v2(
-        this.handle, Int16Array.from(pcm), pcm.length, sampleRate, lang, 64, dur, segs, maxSegments
+      count = kylin_audio_asr_recognize_v2(
+        this.handle, Int16Array.from(pcm), pcm.length, sampleRate, lang, 64, dur, segBuf, maxSegments
       );
-      if (rc < 0) throw new Error('kylin_audio_asr_recognize_v2 error ' + rc + ': ' + lastError());
-      const decoded = koffi.decode(segs, koffi.array(KylinSegment, maxSegments));
-      const segments = decoded.slice(0, rc).map((s) => ({
-        text: s.text.replace(/\0.*$/, ''),
-        start_ms: Number(s.start_ms),
-        end_ms: Number(s.end_ms),
-        confidence: s.confidence,
-      }));
-      return {
-        fullText: segments.map((s) => s.text).join(' '),
-        language: lang.toString('utf8').replace(/\0.*$/, ''),
-        durationMs: Number(dur.readBigInt64LE()),
-        segments,
-      };
+      if (count < 0) throw new Error('kylin_audio_asr_recognize_v2 error ' + count + ': ' + lastError());
+      segs = koffi.decode(segBuf, KylinSegment, maxSegments);
     } finally {
-      koffi.free(segs);
+      koffi.free(segBuf);
     }
+    const segments = segs.slice(0, count).map((s) => ({
+      text: String(s.text).replace(/\0.*$/, ''),
+      start_ms: Number(s.start_ms),
+      end_ms: Number(s.end_ms),
+      confidence: s.confidence,
+    }));
+    return {
+      fullText: segments.map((s) => s.text).join(' '),
+      language: lang.toString('utf8').replace(/\0.*$/, ''),
+      durationMs: Number(dur.readBigInt64LE()),
+      segments,
+    };
   }
   close() {
     if (this.handle) { kylin_audio_asr_destroy(this.handle); this.handle = null; }
