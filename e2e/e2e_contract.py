@@ -9,11 +9,103 @@ The authoritative machine-readable description is `e2e/contract.json`.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 CONTRACT_PATH = Path(__file__).resolve().parent / "contract.json"
 STATUSES = ("pass", "fail", "skip")
+
+# Per-cell baseline / release-gate fragment (sdk-wrapper-e2e-plan.md §7 Phase 5).
+REPORT_KIND = "kylin-e2e-cell"
+REPORT_SCHEMA = 1
+
+
+def sha256_file(path) -> str:
+    if not path or not os.path.isfile(str(path)):
+        return ""
+    digest = hashlib.sha256()
+    with open(str(path), "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def host_slug() -> str:
+    import platform as _platform
+    system = {"Windows": "windows", "Darwin": "macos", "Linux": "linux"}.get(
+        _platform.system(), _platform.system().lower())
+    machine = {"AMD64": "x64", "x86_64": "x64", "arm64": "arm64",
+               "aarch64": "arm64"}.get(_platform.machine(), _platform.machine().lower())
+    return "%s-%s" % (system, machine)
+
+
+def git_state(repo_root) -> tuple:
+    """(commit, dirty) for provenance.
+
+    A report produced from a dirty worktree must NOT certify a release: it claims
+    a commit that does not contain the code that produced the evidence. The gate
+    treats such reports as missing, so evidence is always regenerated post-commit.
+    """
+    import subprocess
+    try:
+        head = subprocess.run(["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+                              capture_output=True, text=True, check=False)
+        status = subprocess.run(["git", "-C", str(repo_root), "status", "--porcelain"],
+                                capture_output=True, text=True, check=False)
+    except OSError:
+        return "", True
+    if head.returncode != 0:
+        return "", True
+    return head.stdout.strip(), bool(status.stdout.strip())
+
+
+def write_cell_report(report_dir, platform, lang, status, reason, records, summary,
+                      artifacts, version, commit, runner="", worktree_dirty=False):
+    """Write one version/commit-bound cell report (baseline + gate fragment).
+
+    `artifacts` is a path or list of paths whose sha256 is recorded as provenance.
+    Never raises into the caller's run: a report failure is a warning, not a
+    reason to turn a real execution into an ambiguous result.
+    """
+    if not report_dir:
+        return ""
+    paths = artifacts if isinstance(artifacts, (list, tuple)) else [artifacts]
+    paths = [str(path) for path in paths if path]
+    directory = os.path.join(str(report_dir), "cells")
+    try:
+        os.makedirs(directory, exist_ok=True)
+        report = {
+            "schema": REPORT_SCHEMA,
+            "kind": REPORT_KIND,
+            "platform": platform,
+            "lang": lang,
+            "runner": runner or host_slug(),
+            "status": status,
+            "reason": reason or "",
+            "version": version or "",
+            "commit": commit or "",
+            "worktree_dirty": bool(worktree_dirty),
+            "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "library": {
+                "path": paths[0] if paths else "",
+                "sha256": sha256_file(paths[0]) if paths else "",
+            },
+            "artifacts": [{"path": path, "sha256": sha256_file(path)} for path in paths],
+            "summary": summary or {},
+            "cases": records or [],
+        }
+        path = os.path.join(directory, "%s-%s-%s.json"
+                            % (platform, report["runner"], lang))
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(report, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        return path
+    except OSError as exc:
+        print("WARNING: could not write the %s/%s cell report: %s" % (platform, lang, exc))
+        return ""
 
 
 def load_contract(path=None) -> dict:
@@ -33,6 +125,43 @@ def required_exit_code(summary: dict) -> int:
 
 def _is_summary(record: dict) -> bool:
     return "ok" in record and "cases" in record
+
+
+def _check_v2_payload(case: str, detail: dict, problems: list) -> None:
+    """Field-order guard for recognize_v2 payloads (plan §7 Phase 5).
+
+    A wrapper that decodes `KylinSegment` with the wrong field order still emits
+    type-correct JSON (swapped start_ms/end_ms look like plausible integers), so
+    a type-only check cannot catch it. The ABI guarantees chronological,
+    non-negative segments; asserting that here makes the wrong layout a visible
+    sample failure (and therefore a gate failure) instead of a silent pass.
+    """
+    segments = detail.get("segments")
+    # Only recognize_v2 payloads carry fullText + object segments; VAD details
+    # also use a "segments" key but as [start, end] pairs, which this guard must
+    # not reinterpret.
+    if "fullText" not in detail or not isinstance(segments, list):
+        return
+    count = detail.get("count")
+    if isinstance(count, int) and not isinstance(count, bool) and count != len(segments):
+        problems.append("%s: count %d != len(segments) %d" % (case, count, len(segments)))
+    for index, segment in enumerate(segments):
+        if not isinstance(segment, dict):
+            problems.append("%s: segments[%d] is not an object" % (case, index))
+            continue
+        start = segment.get("start_ms")
+        end = segment.get("end_ms")
+        if not isinstance(start, int) or isinstance(start, bool):
+            problems.append("%s: segments[%d].start_ms is not an integer" % (case, index))
+            continue
+        if not isinstance(end, int) or isinstance(end, bool):
+            problems.append("%s: segments[%d].end_ms is not an integer" % (case, index))
+            continue
+        if start < 0 or end < 0:
+            problems.append("%s: segments[%d] has a negative timestamp" % (case, index))
+        elif start > end:
+            problems.append("%s: segments[%d] start_ms %d > end_ms %d "
+                            "(struct field order/layout?)" % (case, index, start, end))
 
 
 def validate_stream(text: str, expected=None, contract=None):
@@ -89,6 +218,8 @@ def validate_stream(text: str, expected=None, contract=None):
         detail = record.get("detail")
         if "detail" in record and not isinstance(detail, dict):
             problems.append("case %s detail is not an object" % case)
+        if isinstance(detail, dict):
+            _check_v2_payload(case, detail, problems)
         if status == "skip":
             reason = record.get("reason")
             if not isinstance(reason, str) or not reason.strip():

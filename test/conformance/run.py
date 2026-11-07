@@ -170,6 +170,35 @@ DOCUMENTED_SKIPS = {
                "A harness written now would assume an export/marshalling contract "
                "that has never been produced - see plan section 9 G-15",
 }
+# ------------------------- release gate (§7 Phase 5) -------------------------
+#
+# Every executed cell writes one JSON report under `build/e2e/cells/`. The report
+# is BOTH the per-cell baseline (case-level records) and the gate fragment: it
+# records the version + commit it was executed against and the sha256 of the
+# native library the sample loaded, so a report cannot be reused after a version
+# bump or against a different artifact.
+REPORT_KIND = e2e_contract.REPORT_KIND
+REPORT_SCHEMA = e2e_contract.REPORT_SCHEMA
+DEFAULT_REPORT_DIR = os.path.join(REPO_ROOT, "build", "e2e")
+DESKTOP_LANGS = ("cpp", "rust", "python", "go", "node", "java", "kotlin")
+# The architecture-required matrix (plan §6.1 + §7). The gate refuses to pass
+# when any of these cells has no report for the version+commit being published.
+REQUIRED_CELLS = {
+    "win": DESKTOP_LANGS,
+    "mac": DESKTOP_LANGS + ("js-lite",),
+    "linux": DESKTOP_LANGS,
+    "ios": ("swift", "cpp"),
+    "android": ("kotlin", "dart"),
+    "ohos": ("arkts",),
+}
+# Cells with no executable path at all yet (plan §9 G-15). They are printed on
+# EVERY gate run and are never counted as green; they do not make the gate fail
+# because that is the accepted, documented deviation from Phase 4.
+DOCUMENTED_SKIP_CELLS = {
+    ("mac", "js-lite"): "plan §9 G-15 — no wasm32 core module exists (no emcc/emsdk, "
+                        "no build row); a harness would invent the export contract",
+}
+
 PARITY_MS_TOLERANCE = 1
 PARITY_CONF_TOLERANCE = 0.01
 ENVVAR_LIB = "KYLINAUDIO_LIB"
@@ -612,6 +641,186 @@ def compute_parity(runs):
     return [p01, p02, p03, p04]
 
 
+# --------------------------- per-cell baselines -----------------------------
+
+
+def _git_commit():
+    commit, _dirty = e2e_contract.git_state(REPO_ROOT)
+    return commit
+
+
+def _git_dirty():
+    _commit, dirty = e2e_contract.git_state(REPO_ROOT)
+    return dirty
+
+
+def _write_cell_report(report_dir, platform, lang, status, reason, records, summary,
+                       library, version, commit, runner=""):
+    """Delegate to the shared writer (same schema the mobile report CLI uses)."""
+    return e2e_contract.write_cell_report(
+        report_dir, platform, lang, status, reason, records, summary,
+        library, version, commit, runner=runner,
+        worktree_dirty=_git_dirty())
+
+
+# ------------------------------- gate check ---------------------------------
+
+
+def _load_reports(root):
+    reports = []
+    if not root or not os.path.isdir(root):
+        return reports
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            if not name.endswith(".json"):
+                continue
+            path = os.path.join(dirpath, name)
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    data = json.load(handle)
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get("kind") == REPORT_KIND:
+                data["_path"] = path
+                reports.append(data)
+    return reports
+
+
+def evaluate_gate(reports, version, commit):
+    """Classify every required cell against the reports for `version`+`commit`.
+
+    Pure (no printing, no I/O) so the release semantics are unit-testable.
+
+    Statuses:
+      pass            — at least one report executed the 20-case stream here
+      fail            — a report says the stream/contract failed
+      not-executable  — a runner was attempted but could not execute (reason)
+      missing         — no report for this version+commit (the version-bump case)
+      documented-skip — an accepted, architecture-level gap (never green)
+
+    Exit code is non-zero only for `fail`/`missing`: a runner that honestly says
+    "not executable here" does not fake a pass, and the printed report keeps it
+    visually distinct from an executed cell.
+    """
+    rows = []
+    for platform in sorted(REQUIRED_CELLS):
+        for lang in REQUIRED_CELLS[platform]:
+            cell = "%s/%s" % (platform, lang)
+            skip_reason = DOCUMENTED_SKIP_CELLS.get((platform, lang))
+            if skip_reason:
+                rows.append({"cell": cell, "status": "documented-skip",
+                             "reason": skip_reason})
+                continue
+            candidates = [entry for entry in reports
+                          if entry.get("platform") == platform
+                          and entry.get("lang") == lang]
+            matching = [entry for entry in candidates
+                        if entry.get("version") == version
+                        and entry.get("commit") == commit]
+            # Evidence produced before committing cannot certify the commit it
+            # names: treat dirty-worktree reports exactly like stale ones.
+            fresh = [entry for entry in matching if not entry.get("worktree_dirty")]
+            stale = [entry for entry in candidates if entry not in fresh]
+            dirty_only = bool(matching) and not fresh
+            detail = ""
+            if any(entry.get("status") == "fail" for entry in fresh):
+                failed = [entry for entry in fresh if entry.get("status") == "fail"]
+                detail = failed[0].get("reason") or "sample stream failed"
+                status = "fail"
+            elif any(entry.get("status") == "pass" for entry in fresh):
+                status = "pass"
+            elif fresh:
+                status = "not-executable"
+                detail = fresh[0].get("reason") or "runner could not execute"
+            else:
+                status = "missing"
+                if dirty_only:
+                    detail = "report(s) came from a dirty worktree — re-run after committing"
+                else:
+                    detail = ("only reports for another version/commit exist"
+                              if stale else "no report for this version+commit")
+            row = {"cell": cell, "status": status, "reason": detail}
+            if status == "pass":
+                executed = [entry for entry in fresh if entry.get("status") == "pass"][0]
+                row["runner"] = executed.get("runner", "")
+                row["library"] = executed.get("library", {})
+                row["cases"] = executed.get("summary", {}).get("cases", 0)
+            if stale:
+                row["stale"] = len(stale)
+            rows.append(row)
+    buckets = {name: [row for row in rows if row["status"] == name]
+               for name in ("pass", "fail", "not-executable", "missing", "documented-skip")}
+    return {"rows": rows, "buckets": buckets,
+            "exit_code": 1 if (buckets["fail"] or buckets["missing"]) else 0}
+
+
+def _format_gate(result, version, commit, report_root, report_count):
+    buckets = result["buckets"]
+    lines = ["[gate] E2E release gate — version %s commit %s" % (version, commit or "<unknown>"),
+             "[gate] %d cell report(s) under %s" % (report_count, report_root)]
+    lines.append("")
+    lines.append("PASSED HERE (%d) — the 20-case stream executed against the "
+                 "recorded artifact:" % len(buckets["pass"]))
+    for row in buckets["pass"]:
+        library = row.get("library") or {}
+        lines.append("  %-14s pass  runner=%-12s cases=%s  %s sha256=%s"
+                     % (row["cell"], row.get("runner", ""), row.get("cases", 0),
+                        os.path.basename(library.get("path", "")) or "<library>",
+                        (library.get("sha256") or "")[:16]))
+    lines.append("")
+    lines.append("NOT EXECUTED HERE (%d) — NOT GREEN; this runner could not execute them:"
+                 % len(buckets["not-executable"]))
+    for row in buckets["not-executable"]:
+        lines.append("  %-14s not-executable  %s" % (row["cell"], row["reason"]))
+    lines.append("")
+    lines.append("FAILED (%d):" % len(buckets["fail"]))
+    for row in buckets["fail"]:
+        lines.append("  %-14s fail  %s" % (row["cell"], row["reason"]))
+    lines.append("")
+    lines.append("MISSING (%d) — no report for THIS version+commit "
+                 "(a version bump without re-running E2E lands here):"
+                 % len(buckets["missing"]))
+    for row in buckets["missing"]:
+        lines.append("  %-14s missing  %s%s"
+                     % (row["cell"], row["reason"],
+                        " (%d stale report(s))" % row["stale"] if row.get("stale") else ""))
+    lines.append("")
+    lines.append("DOCUMENTED SKIP (%d) — NOT GREEN; accepted architecture gap:"
+                 % len(buckets["documented-skip"]))
+    for row in buckets["documented-skip"]:
+        lines.append("  %-14s documented-skip  %s" % (row["cell"], row["reason"]))
+    lines.append("")
+    executed = len(buckets["pass"])
+    total = len(result["rows"])
+    if result["exit_code"]:
+        lines.append("E2E GATE: FAILED — %d executed here, %d failed, %d missing, "
+                     "%d not executable here, %d documented skip (of %d required cells)"
+                     % (executed, len(buckets["fail"]), len(buckets["missing"]),
+                        len(buckets["not-executable"]), len(buckets["documented-skip"]), total))
+    elif buckets["not-executable"]:
+        lines.append("E2E GATE: PASSED WITH GAPS — %d of %d cells executed here; "
+                     "%d were NOT executable here and are NOT green (see the list above)"
+                     % (executed, total, len(buckets["not-executable"])))
+    else:
+        lines.append("E2E GATE: PASSED — %d of %d required cells executed here "
+                     "(the remainder are documented skips, printed above as NOT GREEN)"
+                     % (executed, total))
+    return "\n".join(lines)
+
+
+def _gate_main(args):
+    version = args.version
+    if not version:
+        print("ERROR: --gate-check needs --version (the exact version being published)")
+        return 2
+    report_root = args.gate_dir or DEFAULT_REPORT_DIR
+    commit = args.commit or _git_commit()
+    reports = _load_reports(report_root)
+    result = evaluate_gate(reports, version, commit)
+    print(_format_gate(result, version, commit, report_root, len(reports)))
+    return result["exit_code"]
+
+
 def _sample_main(args):
     library = _resolve_library(args.platform, artifact=args.artifact,
                                library=args.library)
@@ -628,6 +837,9 @@ def _sample_main(args):
         langs = list(SAMPLE_LANGS)
     env = dict(os.environ)
     env[ENVVAR_LIB] = library
+    report_dir = args.report_dir or DEFAULT_REPORT_DIR
+    version = args.version
+    commit = args.commit or _git_commit()
     print("[conformance] sample suite platform=%s artifact=%s library=%s"
           % (args.platform, args.artifact, library))
 
@@ -645,18 +857,25 @@ def _sample_main(args):
             print("[%s] skip (sample directory missing)" % lang)
             skipped += 1
             failures += 1 if args.strict else 0
+            _write_cell_report(report_dir, args.platform, lang, "not-executable",
+                               "sample directory missing", None, None, library,
+                               version, commit)
             continue
         reason = _skip_reason(lang, sample_path)
         if reason:
             print("[%s] skip (%s)" % (lang, reason))
             skipped += 1
             failures += 1 if args.strict else 0
+            _write_cell_report(report_dir, args.platform, lang, "not-executable",
+                               reason, None, None, library, version, commit)
             continue
         outcome = _execute_sample(lang, args.platform, sample_path, env)
         if "skip" in outcome:
             print("[%s] skip (%s)" % (lang, outcome["skip"]))
             skipped += 1
             failures += 1 if args.strict else 0
+            _write_cell_report(report_dir, args.platform, lang, "not-executable",
+                               outcome["skip"], None, None, library, version, commit)
             continue
         records, summary, problems = e2e_contract.validate_stream(outcome["stdout"])
         if summary is None:
@@ -670,6 +889,13 @@ def _sample_main(args):
                 problems.append("sample reported ok=%r with %s failed case(s)"
                                 % (summary.get("ok"), summary.get("failed")))
         runs[lang] = {"records": records, "summary": summary, "problems": problems}
+        # One report per cell: baseline (case records) + gate fragment (status,
+        # version/commit, artifact sha256). Written even on failure so the gate
+        # can distinguish "ran and broke" from "never ran".
+        _write_cell_report(report_dir, args.platform, lang,
+                           "fail" if problems else "pass",
+                           "; ".join(problems[:4]), records, summary,
+                           library, version, commit)
         if problems:
             failures += 1
             print("[%s] FAIL — stream does not match e2e/contract.json" % lang)
@@ -727,8 +953,23 @@ def main():
     ap.add_argument("--model", default="",
                     help="ggml model path (real suite); also read from "
                          "KYLIN_ASR_MODEL / KYLINAUDIO_WHISPER_MODEL")
+    ap.add_argument("--version", default="",
+                    help="exact version this run is executed for (sample reports "
+                         "and gate binding, e.g. v0.1.0-rc1)")
+    ap.add_argument("--commit", default="",
+                    help="commit the run is executed at (default: git HEAD)")
+    ap.add_argument("--report-dir", default="",
+                    help="per-cell baseline/gate report root (default build/e2e)")
+    ap.add_argument("--gate-check", action="store_true",
+                    help="evaluate the release gate over --gate-dir and exit non-zero "
+                         "if any required cell failed or has no report for --version")
+    ap.add_argument("--gate-dir", default="",
+                    help="directory holding cell reports for --gate-check "
+                         "(default build/e2e)")
     args = ap.parse_args()
 
+    if args.gate_check:
+        return _gate_main(args)
     if args.suite == "sample":
         return _sample_main(args)
 

@@ -378,7 +378,15 @@ jobs:
           LIB=$(find "$RUNNER_TEMP/kylinaudio-pkg" -name "$LIB_NAME" -print -quit)
           test -n "$LIB"
           python3 test/conformance/run.py --suite sample --platform "$PLATFORM" \
-            --lang all --strict --library "$LIB"
+            --lang all --strict --library "$LIB" --version "$TAG"
+      - name: Upload E2E cell baselines / gate fragments
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-gate-${{ matrix.artifact_suffix }}
+          path: build/e2e/**
+          retention-days: 7
+          if-no-files-found: warn
     strategy:
       fail-fast: false
       matrix:
@@ -446,12 +454,28 @@ jobs:
           script: |
             python3 e2e/Android/Kotlin/run_android_kotlin_e2e.py \
               --abi x86_64 --skip-build --timeout 600
+      - name: Write the Android Kotlin gate cell report
+        if: always()
+        env:
+          LOG: ${{ runner.temp }}/kylinaudio-e2e/android-kotlin/e2e.jsonl
+        run: |
+          python3 e2e/e2e_report.py --platform android --lang kotlin \
+            --log "$LOG" --version "$TAG" --runner android-x64-emulator \
+            --artifact "build/android-x64/release/bin/libkylin_audio.so"
       - name: Upload E2E log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-android-kotlin
           path: ${{ runner.temp }}/kylinaudio-e2e/android-kotlin/e2e.jsonl
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Upload gate cell report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-gate-android-kotlin
+          path: build/e2e/**
           retention-days: 7
           if-no-files-found: warn
 
@@ -510,12 +534,28 @@ jobs:
           script: |
             python3 e2e/Android/Dart/run_android_dart_e2e.py \
               --abi x86_64 --skip-build --timeout 900
+      - name: Write the Android Dart gate cell report
+        if: always()
+        env:
+          LOG: ${{ runner.temp }}/kylinaudio-e2e/android-dart/e2e.jsonl
+        run: |
+          python3 e2e/e2e_report.py --platform android --lang dart \
+            --log "$LOG" --version "$TAG" --runner android-x64-emulator \
+            --artifact "build/android-x64/release/bin/libkylin_audio.so"
       - name: Upload E2E log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-android-dart
           path: ${{ runner.temp }}/kylinaudio-e2e/android-dart/e2e.jsonl
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Upload gate cell report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-gate-android-dart
+          path: build/e2e/**
           retention-days: 7
           if-no-files-found: warn
 
@@ -550,12 +590,28 @@ jobs:
         run: |
           python e2e/Ohos/ArkTs/run_ohos_arkts_e2e.py \
             --skip-build --require-device --timeout 600
+      - name: Write the OHOS ArkTS gate cell report
+        if: always()
+        env:
+          LOG: ${{ runner.temp }}/kylinaudio/ohos-arkts/e2e.jsonl
+        run: |
+          python e2e/e2e_report.py --platform ohos --lang arkts \
+            --log "$LOG" --version "$TAG" --runner ohos-arm64-device \
+            --artifact "build/ohos-arm64/release/bin/libkylin_audio.so"
       - name: Upload E2E log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-ohos-arkts
           path: ${{ runner.temp }}/kylinaudio/ohos-arkts/e2e.jsonl
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Upload gate cell report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-gate-ohos-arkts
+          path: build/e2e/**
           retention-days: 7
           if-no-files-found: warn
 
@@ -589,12 +645,31 @@ jobs:
           echo "::warning title=Swift cell is not type-checked outside this job::The iOS Swift cell was authored on Windows with no Swift toolchain; this job is its first and only compiler. A C-only pass does not verify Swift."
       - name: Run both iOS cells on a simulator (script-owned)
         run: python3 e2e/Ios/run_ios_e2e.py --require-device
+      - name: Write the iOS Swift + C gate cell reports
+        if: always()
+        env:
+          LOG_DIR: ${{ runner.temp }}/kylinaudio/ios
+        run: |
+          for LANG in swift cpp; do
+            python3 e2e/e2e_report.py --platform ios --lang "$LANG" \
+              --log "$LOG_DIR/$LANG/e2e.jsonl" --version "$TAG" \
+              --runner ios-arm64-simulator \
+              --artifact "build/**/obj/apple/KylinAudio.xcframework/*-simulator/libkylin_audio.a"
+          done
       - name: Upload E2E streams
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-ios-sim
           path: ${{ runner.temp }}/kylinaudio/ios/**/e2e.jsonl
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Upload gate cell reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-gate-ios-sim
+          path: build/e2e/**
           retention-days: 7
           if-no-files-found: warn
 
@@ -676,7 +751,18 @@ jobs:
   # ------------------------------------------------------------------
   publish-test-package:
     name: Publish internal test packages (KylinArtifacts)
-    needs: [build-test-package, apple-package, build-python-wheel]
+    # Phase 5: the E2E matrix is a REQUIRED upstream of every -rc publish. Each
+    # cell job uploads `e2e-gate-*`; this job merges them and build.py publish
+    # refuses to continue unless every required cell has a report for THIS tag.
+    needs:
+      - build-test-package
+      - apple-package
+      - build-python-wheel
+      - e2e-sample-matrix
+      - e2e-android-kotlin
+      - e2e-android-dart
+      - e2e-ohos-arkts
+      - e2e-ios-sim
     if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ubuntu-latest
     env:
@@ -727,6 +813,12 @@ jobs:
           pattern: kylinaudio-*
           merge-multiple: true
           path: build/dist
+      - name: Download E2E gate reports into build/e2e
+        uses: actions/download-artifact@v4
+        with:
+          pattern: e2e-gate-*
+          merge-multiple: true
+          path: build/e2e
       - name: Provision KylinArtifacts tooling
         shell: bash
         run: |
@@ -744,6 +836,6 @@ jobs:
         # "<product> <version> for <first platform>").
         env:
           GITHUB_TOKEN: ${{ secrets.GH_CI_PUBLIC_TOKEN }}
-        run: python3 scripts/build.py publish --version "$TAG" --strict
+        run: python3 scripts/build.py publish --version "$TAG" --strict --e2e-gate build/e2e
       - name: Notify
         run: echo "Internal test packages published to KylinArtifacts for $TAG"

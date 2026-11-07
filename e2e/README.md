@@ -266,6 +266,82 @@ skip, never a silent omission (plan §9 G-15).
 Python sample through the contract validator in CI (`build.py test` passes
 `KYLINAUDIO_LIB`); it skips cleanly when no core artifact is staged.
 
+## Release gate, per-cell baselines and provenance
+
+Every executed cell writes one JSON report under `build/e2e/cells/`
+(`<platform>-<runner>-<lang>.json`). The same file is both the **per-cell
+baseline** and the **release-gate fragment**:
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `pass`, `fail`, or `not-executable` (with `reason`) |
+| `summary` / `cases` | the validated 20-case stream and its per-case records |
+| `version`, `commit`, `runner`, `generated_at` | what the run was executed against, on which runner |
+| `library.sha256`, `artifacts[]` | sha256 provenance of the artifact(s) the cell loaded |
+
+Desktop cells are written by `test/conformance/run.py --suite sample`.
+On-device cells are written from the pulled `e2e.jsonl` by
+`e2e/e2e_report.py` (same schema), so mobile evidence enters the gate in one
+format.
+
+### Gate evaluation
+
+```bash
+python test/conformance/run.py --gate-check \
+  --version v0.1.0-rc1 --gate-dir build/e2e
+```
+
+The output separates, and never blurs, these groups:
+
+```text
+PASSED HERE (N)        the 20-case stream ran here against the recorded artifact
+NOT EXECUTED HERE (K)  a runner was attempted but could not execute — NOT GREEN
+FAILED (F)             a stream/contract failed
+MISSING (M)            no report for THIS version+commit (the version-bump case)
+DOCUMENTED SKIP (1)    mac/js-lite, plan §9 G-15 — NOT GREEN
+```
+
+`build.py publish` runs this check for every `-rc` version and refuses to
+continue unless each required cell is `pass` or has an explicit
+`not-executable` reason. Report freshness is bound to the exact version **and**
+commit, so re-publishing a bumped version without re-running the matrix lands in
+`MISSING` and is refused. `--e2e-gate none` is the explicit, loud opt-out used
+only by a track that does not run the matrix yet (`.woodpecker/ci-hub.yaml`,
+tracked as G-16).
+
+### Artifact provenance
+
+The sha256 in `library.sha256` / `artifacts[]` is the artifact the cell actually
+loaded (the extracted package on CI, never a stale `build/` tree). To audit a
+published release:
+
+```bash
+sha256sum libkylin_audio.so            # compare with the cell report's library.sha256
+python scripts/pull-kylinaudio.py      # kyart-pulled artifact into vendor/kylinaudio
+python test/conformance/run.py --suite sample --platform linux --lang all \
+  --strict --artifact pulled
+```
+
+A report is evidence for exactly one `(version, commit, artifact sha256)` triple.
+Copying it to another version, commit, or artifact is a gate failure, not a
+re-usable pass.
+
+### CI wiring
+
+- `ci.yml` runs each cell job, uploads `e2e-gate-*`, and the `-rc` publish job
+  `needs:` every cell job, merges the reports into `build/e2e`, then publishes
+  with `--e2e-gate build/e2e`. A failed cell blocks the publish before any
+  upload — a version bump cannot bypass it.
+- `.woodpecker/ci-hub.yaml` publishes with `--e2e-gate none` (G-16: that track
+  does not run the matrix yet); `build.py` prints an UNGATED warning each time.
+- `.github/workflows/nightly.yml` runs the real-model accuracy pass nightly
+  (`test/run_test.py` via `build.py test --lang rust`); it is CI-produced
+  evidence and is not part of the wrapper E2E gate.
+
+`test/test_e2e_gate.py` covers the gate semantics, the version/commit binding,
+the `not-executable` vs `pass` split, the mobile report CLI, and the
+wrong-`KylinSegment`-field-order probe.
+
 ## Shared fixture
 
 Plan §5.1 requires one synthetic input, generated **in-process** (no file

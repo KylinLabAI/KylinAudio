@@ -2216,6 +2216,37 @@ def release_type(version):
     return "non-official" if re.search(r"-rc\d+$", version) else "official"
 
 
+def _enforce_e2e_gate(version, gate_dir):
+    """Phase 5: a pre-release publish is refused unless the E2E matrix ran.
+
+    The gate is evaluated by `test/conformance/run.py --gate-check`, which binds
+    every cell report to this exact version + commit. Its output separates cells
+    that PASSED HERE from cells that were NOT EXECUTABLE HERE, so a green gate
+    never implies the CI-dependent cells ran. `--e2e-gate none` is the explicit,
+    loud escape hatch for a track that does not run the matrix yet (recorded as
+    an open gap in the plan), never a silent default.
+    """
+    if gate_dir == "none":
+        log("  WARNING: E2E release gate DISABLED (--e2e-gate none). This -rc package")
+        log("           is published WITHOUT a matrix run; the plan tracker records")
+        log("           that track as ungated. Never use this on a gated CI track.")
+        return
+    harness = REPO_ROOT / "test" / "conformance" / "run.py"
+    if not harness.is_file():
+        fail("E2E release gate harness missing: %s" % harness)
+    directory = Path(gate_dir) if gate_dir else (BUILD_ROOT / "e2e")
+    log("E2E release gate (required for -rc): %s" % directory)
+    completed = subprocess.run(
+        [sys.executable, str(harness), "--gate-check",
+         "--version", version, "--gate-dir", str(directory)],
+        cwd=str(REPO_ROOT))
+    if completed.returncode != 0:
+        fail("E2E release gate FAILED for %s — publish refused. Every required cell "
+             "needs a report for this version+commit, or an explicit not-executable "
+             "reason; re-run the matrix (test/conformance/run.py --suite sample) and "
+             "retry. A version bump without re-running E2E lands in MISSING." % version)
+
+
 def cmd_publish(args):
     """ScriptContract §2.5: build + package → artifact CLI publish (the only step that necessarily touches the network)."""
     if any(token.startswith("--release-type") for token in sys.argv[1:]):
@@ -2232,6 +2263,10 @@ def cmd_publish(args):
     rel_type = release_type(version)
     log("publish %s %s -> KylinArtifacts (release-type=%s, mechanically derived from the version suffix)"
         % (PRODUCT, version, rel_type))
+    # Phase 5: the E2E matrix is a REQUIRED gate for -rc publishing, checked
+    # before the release note is read and before any build/publish work.
+    if rel_type == "non-official":
+        _enforce_e2e_gate(version, getattr(args, "e2e_gate", ""))
 
     # The release note becomes the store release BODY. It is attached to EVERY asset
     # command, not just the first: the store keeps one release per product+version and
@@ -2394,6 +2429,13 @@ def main():
                            help="read the store release body from PATH instead of the "
                                 "annotated tag message; a wrong path or empty file is "
                                 "a hard failure before anything uploads")
+    # Phase 5 release gate. `-rc` publishes MUST carry a matrix report bound to the
+    # exact version+commit; `none` is the explicit opt-out used only by a track that
+    # does not run the E2E matrix yet (printed loudly and tracked as an open gap).
+    p_publish.add_argument("--e2e-gate", default="", metavar="DIR|none",
+                           help="directory of per-cell E2E reports that gate -rc "
+                                "publishing (default build/e2e); 'none' disables the "
+                                "gate loudly")
 
     args = parser.parse_args()
     if not args.command:

@@ -202,4 +202,10 @@ steps:
           echo "         \"<product> <version> for <first platform>\" with no changelog."
           echo "         Annotate the tag or override with --notes-file <path>."
         fi
-      - python3 "$SCRIPT" publish --version "$TAG" --strict
+      # Phase 5 release gate: GitHub's ci.yml enforces the E2E matrix for -rc
+      # publishing (publish-test-package needs every e2e job and passes
+      # --e2e-gate build/e2e). THIS track does not run the matrix yet, so the
+      # gate is disabled EXPLICITLY here — build.py prints a loud UNGATED warning
+      # on every such publish. Recorded as an open gap in the plan tracker
+      # (G-16); remove this flag the moment this track produces cell reports.
+      - python3 "$SCRIPT" publish --version "$TAG" --strict --e2e-gate none
