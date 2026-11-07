@@ -27,7 +27,7 @@ fn main() {
     // environment changes, so a fresh core build is picked up by the next build.
     println!("cargo:rerun-if-changed={}", repo.join("kylinartifacts.json").display());
     println!("cargo:rerun-if-changed={}", repo.join("vendor").display());
-    println!("cargo:rerun-if-changed={}", repo.join("build").display());
+    println!("cargo:rerun-if-changed={}", repo.join("build").join(platform_slug()).display());
     if let Ok(file) = env::var("KYLINAUDIO_LIB") {
         println!("cargo:rerun-if-changed={file}");
     }
@@ -59,7 +59,10 @@ fn main() {
 fn resolve(repo: &Path) -> Option<PathBuf> {
     if let Ok(file) = env::var("KYLINAUDIO_LIB") {
         let path = PathBuf::from(file);
-        if path.is_file() {
+        // The C ABI is linked dynamically; a static archive needs platform
+        // runtime/framework flags this demo does not provide, so it is ignored
+        // (the cfg-off warning then explains how to build a shared library).
+        if path.is_file() && is_dynamic(&path) {
             return Some(path);
         }
     }
@@ -173,5 +176,13 @@ fn find_in(dir: &Path) -> Option<PathBuf> {
     ["libkylin_audio.dylib", "libkylin_audio.so", "kylin_audio.dll"]
         .iter()
         .map(|name| dir.join(name))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| is_dynamic(candidate))
+}
+
+fn is_dynamic(path: &Path) -> bool {
+    path.is_file()
+        && matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("dylib" | "so" | "dll")
+        )
 }
