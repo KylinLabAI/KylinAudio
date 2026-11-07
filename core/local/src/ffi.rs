@@ -49,7 +49,7 @@ pub struct KylinVadHandle {
 /// (no `model_path`) or a real `WhisperCppModel` backend.
 #[cfg(feature = "asr")]
 #[repr(C)]
-pub struct KylinAsrHandle {
+pub struct KylinAudioAsrHandle {
     engine: AsrEngine<Box<dyn AsrModel>>,
 }
 
@@ -313,7 +313,7 @@ fn json_preferred_field(cfg: &str) -> Option<Vec<BackendKind>> {
 pub extern "C" fn kylin_audio_asr_create(
     model_path: *const c_char,
     config_json: *const c_char,
-) -> *mut KylinAsrHandle {
+) -> *mut KylinAudioAsrHandle {
     let cfg = opt_str(config_json);
     let language = cfg.as_deref().and_then(|c| json_str_field(c, "language"));
     let n_threads = cfg
@@ -353,12 +353,12 @@ pub extern "C" fn kylin_audio_asr_create(
         config.preferred = p;
     }
     let engine = AsrEngine::new(config, model);
-    Box::into_raw(Box::new(KylinAsrHandle { engine }))
+    Box::into_raw(Box::new(KylinAudioAsrHandle { engine }))
 }
 
 #[cfg(feature = "asr")]
 #[no_mangle]
-pub extern "C" fn kylin_audio_asr_destroy(h: *mut KylinAsrHandle) {
+pub extern "C" fn kylin_audio_asr_destroy(h: *mut KylinAudioAsrHandle) {
     if !h.is_null() {
         unsafe { drop(Box::from_raw(h)) };
     }
@@ -367,7 +367,7 @@ pub extern "C" fn kylin_audio_asr_destroy(h: *mut KylinAsrHandle) {
 #[cfg(feature = "asr")]
 #[no_mangle]
 pub extern "C" fn kylin_audio_asr_recognize(
-    h: *mut KylinAsrHandle,
+    h: *mut KylinAudioAsrHandle,
     pcm: *const i16,
     num_samples: c_int,
     sample_rate: c_int,
@@ -399,7 +399,7 @@ pub extern "C" fn kylin_audio_asr_recognize(
 #[cfg(feature = "asr")]
 #[no_mangle]
 pub extern "C" fn kylin_audio_asr_recognize_stream(
-    h: *mut KylinAsrHandle,
+    h: *mut KylinAudioAsrHandle,
     pcm: *const i16,
     num_samples: c_int,
     sample_rate: c_int,
@@ -466,7 +466,7 @@ pub extern "C" fn kylin_audio_asr_probe(backend: c_int) -> c_int {
 #[cfg(feature = "asr")]
 #[no_mangle]
 pub extern "C" fn kylin_audio_asr_recognize_v2(
-    h: *mut KylinAsrHandle,
+    h: *mut KylinAudioAsrHandle,
     pcm: *const i16,
     num_samples: c_int,
     sample_rate: c_int,
@@ -525,7 +525,7 @@ pub extern "C" fn kylin_audio_asr_recognize_v2(
 /// Opaque incremental recognizer handle (P4: true streaming).
 #[cfg(feature = "asr")]
 #[repr(C)]
-pub struct KylinAsrStreamHandle {
+pub struct KylinAudioAsrStreamHandle {
     stream: WhisperStream,
 }
 
@@ -551,11 +551,11 @@ fn stream_config(cfg: Option<&str>) -> StreamConfig {
 pub extern "C" fn kylin_audio_asr_stream_create(
     model_path: *const c_char,
     config_json: *const c_char,
-) -> *mut KylinAsrStreamHandle {
+) -> *mut KylinAudioAsrStreamHandle {
     let path = opt_str(model_path).unwrap_or_default();
     let config = stream_config(opt_str(config_json).as_deref());
     match WhisperStream::new(&path, config) {
-        Ok(stream) => Box::into_raw(Box::new(KylinAsrStreamHandle { stream })),
+        Ok(stream) => Box::into_raw(Box::new(KylinAudioAsrStreamHandle { stream })),
         Err(e) => {
             let msg = format!(
                 "kylin_audio_asr_stream_create: failed to load whisper model '{}': {}",
@@ -570,7 +570,7 @@ pub extern "C" fn kylin_audio_asr_stream_create(
 
 #[cfg(feature = "asr")]
 #[no_mangle]
-pub extern "C" fn kylin_audio_asr_stream_destroy(h: *mut KylinAsrStreamHandle) {
+pub extern "C" fn kylin_audio_asr_stream_destroy(h: *mut KylinAudioAsrStreamHandle) {
     if !h.is_null() {
         unsafe { drop(Box::from_raw(h)) };
     }
@@ -582,7 +582,7 @@ pub extern "C" fn kylin_audio_asr_stream_destroy(h: *mut KylinAsrStreamHandle) {
 #[cfg(feature = "asr")]
 #[no_mangle]
 pub extern "C" fn kylin_audio_asr_stream_feed(
-    h: *mut KylinAsrStreamHandle,
+    h: *mut KylinAudioAsrStreamHandle,
     pcm: *const i16,
     num_samples: c_int,
     sample_rate: c_int,
@@ -603,7 +603,7 @@ pub extern "C" fn kylin_audio_asr_stream_feed(
 #[cfg(feature = "asr")]
 #[no_mangle]
 pub extern "C" fn kylin_audio_asr_stream_partial(
-    h: *mut KylinAsrStreamHandle,
+    h: *mut KylinAudioAsrStreamHandle,
     out_text: *mut c_char,
     text_capacity: c_int,
 ) -> c_int {
@@ -622,7 +622,7 @@ pub extern "C" fn kylin_audio_asr_stream_partial(
 #[cfg(feature = "asr")]
 #[no_mangle]
 pub extern "C" fn kylin_audio_asr_stream_finalize(
-    h: *mut KylinAsrStreamHandle,
+    h: *mut KylinAudioAsrStreamHandle,
     out_language: *mut c_char,
     language_capacity: c_int,
     out_duration_ms: *mut i64,
@@ -1392,10 +1392,10 @@ mod tests {
     use super::*;
     use crate::asr::BackendStatus;
 
-    fn demo_handle() -> *mut KylinAsrHandle {
+    fn demo_handle() -> *mut KylinAudioAsrHandle {
         let model: Box<dyn AsrModel> = Box::new(DemoAsrModel);
         let engine = AsrEngine::new(AsrConfig::default(), model);
-        Box::into_raw(Box::new(KylinAsrHandle { engine }))
+        Box::into_raw(Box::new(KylinAudioAsrHandle { engine }))
     }
 
     fn tone_pcm(sr: u32, seconds: f32, freq: f32, amp: f32) -> Vec<i16> {
@@ -1478,7 +1478,7 @@ mod tests {
             ..AsrConfig::default()
         };
         let engine = AsrEngine::new(config, model);
-        let h = Box::into_raw(Box::new(KylinAsrHandle { engine }));
+        let h = Box::into_raw(Box::new(KylinAudioAsrHandle { engine }));
         let sr = 16000u32;
         let pcm = tone_pcm(sr, 1.0, 440.0, 0.5);
         let mut lang = [0i8; 16];

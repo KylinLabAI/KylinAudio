@@ -38,7 +38,7 @@ int main(int argc, char** argv) {
 
     // Typed ASR convenience surface (unchanged contract).
     const char* model_path = argc > 1 ? argv[1] : NULL;
-    KylinAsrHandle* asr = kylin_audio_asr_create(model_path, "{\"language\":\"zh\"}");
+    KylinAudioAsrHandle* asr = kylin_audio_asr_create(model_path, "{\"language\":\"zh\"}");
     if (!asr) return report_error("kylin_audio_asr_create", -1);
 
     // Feed 16-bit PCM @ 16000 Hz; read back an AsrResult (v2 contract).

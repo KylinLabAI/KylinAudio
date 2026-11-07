@@ -30,7 +30,7 @@ int main(void) {
     for (int i = 0; i < n2; i++) pcm[n1 + i] = tone[i];
     for (int i = 0; i < n3; i++) pcm[n1 + n2 + i] = sil_b[i];
 
-    KylinAsrHandle *h = kylin_audio_asr_create(NULL, NULL);
+    KylinAudioAsrHandle *h = kylin_audio_asr_create(NULL, NULL);
     if (!h) { fprintf(stderr, "kylin_audio_asr_create failed\n"); return 1; }
 
     char buf[4096];

@@ -45,7 +45,7 @@ type AsrResult struct {
 
 // Asr is a thin handle over the core recognizer.
 type Asr struct {
-	handle *C.KylinAsrHandle
+	handle *C.KylinAudioAsrHandle
 }
 
 // NewAsr creates a recognizer. modelPath may be "" for the deterministic Demo backend.

@@ -108,7 +108,7 @@ napi_value AsrCreate(napi_env env, napi_callback_info info) {
     }
     const char* model = model_path.empty() ? nullptr : model_path.c_str();
     const char* config = config_json.empty() ? nullptr : config_json.c_str();
-    KylinAsrHandle* handle = kylin_audio_asr_create(model, config);
+    KylinAudioAsrHandle* handle = kylin_audio_asr_create(model, config);
 
     napi_value result;
     napi_create_bigint_uint64(env, reinterpret_cast<uint64_t>(handle), &result);
@@ -123,7 +123,7 @@ napi_value AsrDestroy(napi_env env, napi_callback_info info) {
     if (argc < 1 || !HandleArg(env, argv[0], &handle)) {
         return Throw(env, "kylin_audio_asr_destroy(handle) requires a bigint handle");
     }
-    kylin_audio_asr_destroy(reinterpret_cast<KylinAsrHandle*>(handle));
+    kylin_audio_asr_destroy(reinterpret_cast<KylinAudioAsrHandle*>(handle));
     napi_value undefined;
     napi_get_undefined(env, &undefined);
     return undefined;
@@ -204,7 +204,7 @@ napi_value AsrRecognizeV2(napi_env env, napi_callback_info info) {
     std::vector<KylinSegment> segments(static_cast<size_t>(max_segments));
 
     int rc = kylin_audio_asr_recognize_v2(
-        reinterpret_cast<KylinAsrHandle*>(handle),
+        reinterpret_cast<KylinAudioAsrHandle*>(handle),
         static_cast<const int16_t*>(pcm_data), num_samples, sample_rate,
         static_cast<char*>(language_data), language_capacity,
         duration_ptr, segments.data(), max_segments);

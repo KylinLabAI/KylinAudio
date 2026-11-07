@@ -94,6 +94,14 @@ gitignored and never commit them.
      You may freely edit here; try to keep PART 1 untouched.
      ════════════════════════════════════════════════════════════════════════ -->
 
+## Project Positioning
+
+KylinAudio is a **cross-platform audio-processing SDK** (VAD / ASR / TTS / audio
+utils) — the speech sibling of KylinOCR. Offline-first: one standalone Rust core
+behind a stable C ABI, consumed directly or through thin language wrappers. It is
+the successor of the speech-recognition seed repo KylinASR, which keeps its own
+repo and `kylinasr` distribution unchanged.
+
 ## Architecture Constraints (SDK)
 
 - **core/ MUST stay standalone** — it must NOT import or depend on any wrapper

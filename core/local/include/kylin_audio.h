@@ -24,8 +24,8 @@ typedef struct KylinAudioHandle KylinAudioHandle;         /* unified      */
 typedef struct KylinAudioStream KylinAudioStream;         /* unified stream */
 typedef struct KylinVadHandle KylinVadHandle;             /* typed VAD    */
 typedef struct KylinVadStreamHandle KylinVadStreamHandle; /* typed VAD stream */
-typedef struct KylinAsrHandle KylinAsrHandle;             /* typed ASR    */
-typedef struct KylinAsrStreamHandle KylinAsrStreamHandle; /* typed ASR stream */
+typedef struct KylinAudioAsrHandle KylinAudioAsrHandle;             /* typed ASR    */
+typedef struct KylinAudioAsrStreamHandle KylinAudioAsrStreamHandle; /* typed ASR stream */
 
 /* Backend kinds (AsrConfig.preferred chain) */
 enum {
@@ -180,19 +180,19 @@ int kylin_audio_vad_stream_feed(KylinVadStreamHandle* h,
  *  `model_path` NULL/empty -> built-in DemoAsrModel (no weights, deterministic).
  *  `model_path` set -> load a whisper.cpp ggml model.
  *  `config_json` supports {"language","n_threads","min_confidence","preferred"}. */
-KylinAsrHandle* kylin_audio_asr_create(const char* model_path, const char* config_json);
+KylinAudioAsrHandle* kylin_audio_asr_create(const char* model_path, const char* config_json);
 
 /** Destroy an ASR engine. */
-void kylin_audio_asr_destroy(KylinAsrHandle* h);
+void kylin_audio_asr_destroy(KylinAudioAsrHandle* h);
 
 /** Recognize a single audio buffer (whole buffer treated as one segment).
  *  `out_text` must hold at least `text_capacity` bytes. Confidence via `out_conf`. */
-int kylin_audio_asr_recognize(KylinAsrHandle* h,
+int kylin_audio_asr_recognize(KylinAudioAsrHandle* h,
                               const int16_t* pcm, int num_samples, int sample_rate,
                               char* out_text, int text_capacity, float* out_conf);
 
 /** Combined pipeline: VAD -> recognize each segment -> merged UTF-8 text. */
-int kylin_audio_asr_recognize_stream(KylinAsrHandle* h,
+int kylin_audio_asr_recognize_stream(KylinAudioAsrHandle* h,
                                      const int16_t* pcm, int num_samples, int sample_rate,
                                      char* out_text, int text_capacity,
                                      long long* timestamps_ms, int max_segments,
@@ -204,7 +204,7 @@ int kylin_audio_asr_probe(int backend);
 
 /** V2 contract: VAD -> recognize each segment -> segments.
  *  Returns the number of segments written; -1 truncated language, -2 invalid arg. */
-int kylin_audio_asr_recognize_v2(KylinAsrHandle* h,
+int kylin_audio_asr_recognize_v2(KylinAudioAsrHandle* h,
                                  const int16_t* pcm, int num_samples, int sample_rate,
                                  char* out_language, int language_capacity,
                                  long long* out_duration_ms,
@@ -214,23 +214,23 @@ int kylin_audio_asr_recognize_v2(KylinAsrHandle* h,
 
 /** Create an incremental recognizer. NULL/empty model_path -> Demo stream.
  *  config_json supports {"language","n_threads","hop_ms"}. */
-KylinAsrStreamHandle* kylin_audio_asr_stream_create(const char* model_path,
+KylinAudioAsrStreamHandle* kylin_audio_asr_stream_create(const char* model_path,
                                                     const char* config_json);
 
 /** Destroy an incremental recognizer. */
-void kylin_audio_asr_stream_destroy(KylinAsrStreamHandle* h);
+void kylin_audio_asr_stream_destroy(KylinAudioAsrStreamHandle* h);
 
 /** Feed a PCM chunk. Writes the current partial transcript into `out_text`. */
-int kylin_audio_asr_stream_feed(KylinAsrStreamHandle* h,
+int kylin_audio_asr_stream_feed(KylinAudioAsrStreamHandle* h,
                                 const int16_t* pcm, int num_samples, int sample_rate,
                                 char* out_text, int text_capacity);
 
 /** Force a partial refresh without feeding audio. */
-int kylin_audio_asr_stream_partial(KylinAsrStreamHandle* h,
+int kylin_audio_asr_stream_partial(KylinAudioAsrStreamHandle* h,
                                    char* out_text, int text_capacity);
 
 /** Finalize the stream: final segments; resets the stream for reuse. */
-int kylin_audio_asr_stream_finalize(KylinAsrStreamHandle* h,
+int kylin_audio_asr_stream_finalize(KylinAudioAsrStreamHandle* h,
                                     char* out_language, int language_capacity,
                                     long long* out_duration_ms,
                                     KylinSegment* segments, int max_segments);
