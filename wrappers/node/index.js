@@ -39,9 +39,9 @@ function libBase() {
 const lib = koffi.load(resolveLib());
 
 const KylinSegment = koffi.struct('KylinSegment', {
-  text: koffi.array(koffi.char, 256),
-  start_ms: koffi.int64,
-  end_ms: koffi.int64,
+  text: koffi.array('char', 256),
+  start_ms: 'int64',
+  end_ms: 'int64',
   confidence: 'float',
 });
 
@@ -66,13 +66,22 @@ class Asr {
   recognizeV2(pcm, sampleRate, maxSegments = 256) {
     const lang = Buffer.alloc(64);
     const dur = Buffer.alloc(8); // int64
-    const segs = new Array(maxSegments).fill(null).map(() => new KylinSegment());
-    const rc = kylin_audio_asr_recognize_v2(
-      this.handle, Int16Array.from(pcm), pcm.length, sampleRate, lang, 64, dur, segs, maxSegments
-    );
-    if (rc < 0) throw new Error('kylin_audio_asr_recognize_v2 error ' + rc + ': ' + lastError());
-    const segments = segs.slice(0, rc).map((s) => ({
-      text: s.text.replace(/\0.*$/, ''),
+    // koffi struct types are type descriptors, not constructors: allocate one
+    // contiguous block and decode it as an array of KylinSegment.
+    const segBuf = koffi.alloc(KylinSegment, maxSegments);
+    let count = -1;
+    let segs = [];
+    try {
+      count = kylin_audio_asr_recognize_v2(
+        this.handle, Int16Array.from(pcm), pcm.length, sampleRate, lang, 64, dur, segBuf, maxSegments
+      );
+      if (count < 0) throw new Error('kylin_audio_asr_recognize_v2 error ' + count + ': ' + lastError());
+      segs = koffi.decode(segBuf, KylinSegment, maxSegments);
+    } finally {
+      koffi.free(segBuf);
+    }
+    const segments = segs.slice(0, count).map((s) => ({
+      text: String(s.text).replace(/\0.*$/, ''),
       start_ms: Number(s.start_ms),
       end_ms: Number(s.end_ms),
       confidence: s.confidence,

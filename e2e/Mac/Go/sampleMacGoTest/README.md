@@ -11,7 +11,7 @@ cd e2e/Mac/Go/sampleMacGoTest
 CGO_ENABLED=1 \
 CGO_CFLAGS="-I$(git rev-parse --show-toplevel)/core/local/include" \
 go build -o ../../../../build/e2e/mac/go/sampleMacGoTest .
-KYLINAUDIO_LIB=../../../../build/darwin-arm64/release/lib/libkylin_audio.dylib \
+KYLINAUDIO_LIB=../../../../build/darwin-arm64/release/bin/libkylin_audio.dylib \
   ../../../../build/e2e/mac/go/sampleMacGoTest
 ```
 

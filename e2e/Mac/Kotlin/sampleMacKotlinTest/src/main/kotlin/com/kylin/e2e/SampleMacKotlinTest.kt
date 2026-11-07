@@ -319,7 +319,7 @@ private fun func04(pcm: ShortArray): String {
         """"confidence":${"%.6f".format(confidence[0])}}"""
 }
 
-private fun segmentSize(): Long = KylinLib.Segment().size()
+private fun segmentSize(): Long = KylinLib.Segment().size().toLong()
 
 private fun func05(pcm: ShortArray): String {
     val handle = lib.kylin_audio_asr_create(null, null)

@@ -9,7 +9,7 @@ contract from `e2e/contract.json`. ABI and error-path cases also touch the raw
 
 ```bash
 PYTHONPATH=wrappers/python \
-KYLINAUDIO_LIB=build/darwin-arm64/release/lib/libkylin_audio.dylib \
+KYLINAUDIO_LIB=build/darwin-arm64/release/bin/libkylin_audio.dylib \
   python3 e2e/Mac/Python/sampleMacPythonTest/sample.py
 ```
 

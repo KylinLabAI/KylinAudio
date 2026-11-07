@@ -70,9 +70,11 @@ function candidatePaths() {
   const name = libraryName();
   const candidates = [];
   if (process.env.KYLINAUDIO_LIB) {
-    candidates.push(isFile(process.env.KYLINAUDIO_LIB)
+    // An explicit library is exclusive: a wrong path must fail loudly here
+    // instead of quietly loading a build-tree copy (e2e/README.md).
+    return [isFile(process.env.KYLINAUDIO_LIB)
       ? process.env.KYLINAUDIO_LIB
-      : path.join(process.env.KYLINAUDIO_LIB, name));
+      : path.join(process.env.KYLINAUDIO_LIB, name)];
   }
   if (process.env.KYLINAUDIO_DIR) {
     const root = process.env.KYLINAUDIO_DIR;
@@ -89,9 +91,13 @@ function candidatePaths() {
 }
 
 function resolveLibrary() {
-  for (const candidate of candidatePaths()) {
+  const candidates = candidatePaths();
+  for (const candidate of candidates) {
     if (isFile(candidate)) return candidate;
   }
+  // With an explicit library the candidate list holds exactly that path; return
+  // it so the load failure names it instead of falling back to the system loader.
+  if (process.env.KYLINAUDIO_LIB) return candidates[0];
   return libraryName();
 }
 
@@ -114,9 +120,9 @@ const KylinAudioResult = koffi.struct('KylinAudioResult', {
 });
 
 const KylinSegment = koffi.struct('KylinSegment', {
-  text: koffi.array(koffi.char, 256),
-  start_ms: koffi.int64,
-  end_ms: koffi.int64,
+  text: koffi.array('char', 256),
+  start_ms: 'int64',
+  end_ms: 'int64',
   confidence: 'float',
 });
 
@@ -125,7 +131,13 @@ const KylinSegment = koffi.struct('KylinSegment', {
 let fn = null;
 
 function loadApi() {
-  const lib = koffi.load(resolveLibrary());
+  const target = resolveLibrary();
+  let lib;
+  try {
+    lib = koffi.load(target);
+  } catch (error) {
+    throw new Error('failed to load ' + target + ': ' + error.message);
+  }
   return {
   capabilities: lib.func('const char* kylin_audio_capabilities(void)'),
   probe: lib.func('int kylin_audio_probe(const char*)'),
@@ -183,6 +195,9 @@ function lastErrorMessage() {
 
 function decodeCString(pointer) {
   if (!pointer) return '';
+  // koffi already decodes `char*` fields to JS strings; only raw pointers
+  // need a byte-level decode.
+  if (typeof pointer === 'string') return pointer;
   const bytes = koffi.decode(pointer, 'uint8_t', 4096);
   const buffer = Buffer.from(bytes);
   const end = buffer.indexOf(0);
@@ -222,7 +237,7 @@ function inputBuffer(pcmBytes) {
   };
 }
 
-function require(condition, message) {
+function ensure(condition, message) {
   if (!condition) throw new Error(message);
 }
 
@@ -233,16 +248,16 @@ function quote(value) {
 // ------------------------------- cases -------------------------------
 
 function caseAbi01() {
-  require(fn && fn.capabilities, 'library/symbol not resolved');
+  ensure(fn && fn.capabilities, 'library/symbol not resolved');
   return `{"library":${quote(path.basename(resolveLibrary()))},"loaded":true}`;
 }
 
 function caseAbi02() {
   const manifest = fn.capabilities();
-  require(manifest && manifest.length > 0, 'capabilities() returned NULL');
-  require(manifest.indexOf('"capabilities"') !== -1, 'capabilities JSON has no array');
+  ensure(manifest && manifest.length > 0, 'capabilities() returned NULL');
+  ensure(manifest.indexOf('"capabilities"') !== -1, 'capabilities JSON has no array');
   for (const capability of ['vad', 'asr', 'tts']) {
-    require(manifest.indexOf(capability) !== -1, 'missing advertised capability ' + capability);
+    ensure(manifest.indexOf(capability) !== -1, 'missing advertised capability ' + capability);
   }
   return `{"manifest":${quote(manifest)},"capabilities":["vad","asr","tts"]}`;
 }
@@ -250,42 +265,42 @@ function caseAbi02() {
 function caseAbi03() {
   const tts = fn.probe('tts');
   const unknown = fn.probe('bogus');
-  require(tts === 0 && unknown === -2, 'unexpected probe results');
+  ensure(tts === 0 && unknown === -2, 'unexpected probe results');
   return `{"tts":${tts},"unknown":${unknown}}`;
 }
 
 function caseAbi04() {
   const bound = Object.keys(fn).length;
-  require(bound === SYMBOLS.length, `resolved ${bound} of ${SYMBOLS.length} symbols`);
+  ensure(bound === SYMBOLS.length, `resolved ${bound} of ${SYMBOLS.length} symbols`);
   return `{"resolved":${bound},"missing":[]}`;
 }
 
 function caseAbi05() {
   const handle = fn.create('bogus', null);
-  require(handle === null, 'unknown capability unexpectedly created a handle');
+  ensure(handle === null, 'unknown capability unexpectedly created a handle');
   const first = lastErrorMessage();
-  require(first.length > 0, 'last_error was empty after a failed create');
+  ensure(first.length > 0, 'last_error was empty after a failed create');
   const buffer = Buffer.alloc(64);
   const rc = fn.lastError(buffer, buffer.length);
   const second = buffer.toString('utf8').replace(/\0[\s\S]*$/, '');
-  require(rc === 1 && second === '', 'last_error did not clear');
+  ensure(rc === 1 && second === '', 'last_error did not clear');
   return `{"first":${quote(first)},"second_rc":${rc},"second":${quote(second)}}`;
 }
 
 function caseFunc01(pcm) {
   const handle = fn.vadCreate(null, null);
-  require(handle !== null, 'kylin_audio_vad_create failed');
+  ensure(handle !== null, 'kylin_audio_vad_create failed');
   const starts = Buffer.alloc(64 * 8);
   const ends = Buffer.alloc(64 * 8);
   const count = fn.vadDetect(handle, pcm, pcm.length, SAMPLE_RATE, starts, ends, 64);
   fn.vadDestroy(handle);
-  require(count >= 1, 'VAD returned no segment');
+  ensure(count >= 1, 'VAD returned no segment');
   const segments = [];
   let previous = 0n;
   for (let i = 0; i < count; i += 1) {
     const start = starts.readBigInt64LE(i * 8);
     const end = ends.readBigInt64LE(i * 8);
-    require(start >= 0n && start < end && end <= BigInt(TOTAL) && start >= previous,
+    ensure(start >= 0n && start < end && end <= BigInt(TOTAL) && start >= previous,
       'bad/non-monotonic VAD segment');
     previous = end;
     segments.push(`[${start},${end}]`);
@@ -295,13 +310,13 @@ function caseFunc01(pcm) {
 
 function caseFunc02(pcm) {
   const stream = fn.vadStreamCreate(null);
-  require(stream !== null, 'kylin_audio_vad_stream_create failed');
+  ensure(stream !== null, 'kylin_audio_vad_stream_create failed');
   const events = [];
   const feed = (slice) => {
     const starts = Buffer.alloc(128 * 8);
     const ends = Buffer.alloc(128 * 8);
     const produced = fn.vadStreamFeed(stream, slice, slice.length, SAMPLE_RATE, starts, ends, 128);
-    require(produced >= 0, 'vad_stream_feed failed');
+    ensure(produced >= 0, 'vad_stream_feed failed');
     for (let i = 0; i < produced; i += 1) {
       events.push([starts.readBigInt64LE(i * 8), ends.readBigInt64LE(i * 8)]);
     }
@@ -316,7 +331,7 @@ function caseFunc02(pcm) {
   let ordered = false;
   let previousStart = 0n;
   for (const event of events) {
-    require(event[0] >= previousStart && (event[1] === -1n || event[1] > event[0]),
+    ensure(event[0] >= previousStart && (event[1] === -1n || event[1] > event[0]),
       'VAD stream events are not monotonic');
     previousStart = event[0];
     if (event[1] === -1n) opened = true;
@@ -325,7 +340,7 @@ function caseFunc02(pcm) {
       ordered = ordered || opened;
     }
   }
-  require(opened && closed && ordered,
+  ensure(opened && closed && ordered,
     'expected an open segment followed by a closed one');
   const encoded = events.map((event) => `[${event[0]},${event[1]}]`);
   return `{"events":[${encoded.join(',')}],"open":${opened},"closed":${closed}}`;
@@ -335,30 +350,30 @@ const ASR_CONFIG = '{"language":"zh"}';
 
 function caseFunc03(pcm) {
   const handle = fn.asrCreate(null, ASR_CONFIG);
-  require(handle !== null, 'kylin_audio_asr_create failed');
+  ensure(handle !== null, 'kylin_audio_asr_create failed');
   const text = Buffer.alloc(4096);
   const confidence = new Float32Array(1);
   const rc = fn.asrRecognize(handle, pcm, pcm.length, SAMPLE_RATE, text, text.length, confidence);
   fn.asrDestroy(handle);
-  require(rc >= 0, 'kylin_audio_asr_recognize failed');
+  ensure(rc >= 0, 'kylin_audio_asr_recognize failed');
   const transcript = text.toString('utf8').replace(/\0[\s\S]*$/, '');
-  require(transcript.indexOf('kylin-audio-demo://') === 0, 'unexpected demo transcript: ' + transcript);
+  ensure(transcript.indexOf('kylin-audio-demo://') === 0, 'unexpected demo transcript: ' + transcript);
   return `{"text":${quote(transcript)},"confidence":${confidence[0].toFixed(6)}}`;
 }
 
 function caseFunc04(pcm) {
   const handle = fn.asrCreate(null, ASR_CONFIG);
-  require(handle !== null, 'kylin_audio_asr_create failed');
+  ensure(handle !== null, 'kylin_audio_asr_create failed');
   const text = Buffer.alloc(16384);
   const timestamps = Buffer.alloc(1024 * 8);
   const confidence = new Float32Array(1);
   const rc = fn.asrRecognizeStream(handle, pcm, pcm.length, SAMPLE_RATE,
     text, text.length, timestamps, 1024, confidence);
   fn.asrDestroy(handle);
-  require(rc === 0, 'kylin_audio_asr_recognize_stream failed');
+  ensure(rc === 0, 'kylin_audio_asr_recognize_stream failed');
   const transcript = text.toString('utf8').replace(/\0[\s\S]*$/, '');
-  require(transcript.length > 0, 'segmented recognize returned no text');
-  require(confidence[0] >= 0 && confidence[0] <= 1, 'confidence outside [0,1]');
+  ensure(transcript.length > 0, 'segmented recognize returned no text');
+  ensure(confidence[0] >= 0 && confidence[0] <= 1, 'confidence outside [0,1]');
   const count = transcript.split(' ').length;
   const stamps = [];
   for (let i = 0; i < count && i < 1024; i += 1) {
@@ -369,22 +384,25 @@ function caseFunc04(pcm) {
 
 function caseFunc05(pcm) {
   const handle = fn.asrCreate(null, null);
-  require(handle !== null, 'kylin_audio_asr_create failed');
+  ensure(handle !== null, 'kylin_audio_asr_create failed');
   const language = Buffer.alloc(64);
   const duration = Buffer.alloc(8);
-  const segments = Array.from({ length: 64 }, () => new KylinSegment());
+  // koffi struct types are descriptors: allocate one block and decode it.
+  const segBlock = koffi.alloc(KylinSegment, 64);
   const count = fn.asrRecognizeV2(handle, pcm, pcm.length, SAMPLE_RATE,
-    language, language.length, duration, segments, segments.length);
+    language, language.length, duration, segBlock, 64);
+  const segments = koffi.decode(segBlock, KylinSegment, 64);
+  koffi.free(segBlock);
   fn.asrDestroy(handle);
-  require(count >= 1 && count <= segments.length, 'recognize_v2 returned a bad segment count');
+  ensure(count >= 1 && count <= segments.length, 'recognize_v2 returned a bad segment count');
   const languageText = language.toString('utf8').replace(/\0[\s\S]*$/, '');
-  require(languageText.length > 0 && Number(duration.readBigInt64LE()) >= 0, 'bad language/duration');
+  ensure(languageText.length > 0 && Number(duration.readBigInt64LE()) >= 0, 'bad language/duration');
   const used = segments.slice(0, count);
   const texts = [];
   const payload = used.map((segment) => {
     const text = segment.text.replace(/\0[\s\S]*$/, '');
-    require(Buffer.byteLength(text, 'utf8') <= 256, 'segment text exceeds cap');
-    require(segment.start_ms >= 0 && segment.end_ms >= 0, 'recognize_v2 returned a negative timestamp');
+    ensure(Buffer.byteLength(text, 'utf8') <= 256, 'segment text exceeds cap');
+    ensure(segment.start_ms >= 0 && segment.end_ms >= 0, 'recognize_v2 returned a negative timestamp');
     texts.push(text);
     return `{"text":${quote(text)},"start_ms":${segment.start_ms},"end_ms":${segment.end_ms},"confidence":${segment.confidence.toFixed(6)}}`;
   });
@@ -394,7 +412,7 @@ function caseFunc05(pcm) {
 
 function caseFunc06(pcm) {
   const stream = fn.asrStreamCreate(null, null);
-  require(stream !== null, 'kylin_audio_asr_stream_create failed');
+  ensure(stream !== null, 'kylin_audio_asr_stream_create failed');
   const scratch = Buffer.alloc(4096);
   fn.asrStreamFeed(stream, pcm, pcm.length, SAMPLE_RATE, scratch, scratch.length);
   const partial = Buffer.alloc(4096);
@@ -402,9 +420,11 @@ function caseFunc06(pcm) {
   const finalize = () => {
     const language = Buffer.alloc(64);
     const duration = Buffer.alloc(8);
-    const segments = Array.from({ length: 64 }, () => new KylinSegment());
-    const count = fn.asrStreamFinalize(stream, language, language.length, duration, segments, segments.length);
-    require(count >= 0 && count <= segments.length,
+    const segBlock = koffi.alloc(KylinSegment, 64);
+    const count = fn.asrStreamFinalize(stream, language, language.length, duration, segBlock, 64);
+    const segments = koffi.decode(segBlock, KylinSegment, 64);
+    koffi.free(segBlock);
+    ensure(count >= 0 && count <= segments.length,
       'kylin_audio_asr_stream_finalize failed or over-reported segments');
     return {
       count,
@@ -417,10 +437,10 @@ function caseFunc06(pcm) {
   fn.asrStreamFeed(stream, pcm, pcm.length, SAMPLE_RATE, scratch, scratch.length);
   const second = finalize();
   fn.asrStreamDestroy(stream);
-  require(first.text.length > 0 && first.text === second.text && first.count > 0 && second.count > 0,
+  ensure(first.text.length > 0 && first.text === second.text && first.count > 0 && second.count > 0,
     'stream reuse produced a different transcript');
   const partialText = partial.toString('utf8').replace(/\0[\s\S]*$/, '');
-  require(partialText.length === 0 || first.text.startsWith(partialText) || partialText.startsWith(first.text),
+  ensure(partialText.length === 0 || first.text.startsWith(partialText) || partialText.startsWith(first.text),
     'partial is neither a prefix nor a refinement of the final transcript');
   return `{"partial":${quote(partialText)},` +
     `"final":${quote(first.text)},"segments":${first.count},"reused":true}`;
@@ -429,17 +449,17 @@ function caseFunc06(pcm) {
 function caseFunc07() {
   const local = fn.asrProbe(1);
   const unknown = fn.asrProbe(99);
-  require((local === 0 || local === 1) && unknown === -2, 'unexpected backend probes');
+  ensure((local === 0 || local === 1) && unknown === -2, 'unexpected backend probes');
   return `{"local":${local},"unknown":${unknown}}`;
 }
 
 function ttsWav() {
   const handle = fn.ttsCreate('{"engine":"tone"}');
-  require(handle !== null, 'kylin_audio_tts_create failed');
+  ensure(handle !== null, 'kylin_audio_tts_create failed');
   const result = allocResult();
   const rc = fn.ttsSynthesize(handle, 'hello', result);
   const decoded = readResult(result);
-  require(rc === 0 && decoded.hasData && decoded.bytes > 0, 'TTS synthesize failed');
+  ensure(rc === 0 && decoded.hasData && decoded.bytes > 0, 'TTS synthesize failed');
   const wav = decodeBytes(decoded.data, decoded.bytes);
   fn.resultFree(result);
   koffi.free(result);
@@ -449,7 +469,7 @@ function ttsWav() {
 
 function caseFunc08() {
   const wav = ttsWav();
-  require(wav.length >= 4 && wav.subarray(0, 4).toString('ascii') === 'RIFF',
+  ensure(wav.length >= 4 && wav.subarray(0, 4).toString('ascii') === 'RIFF',
     'TTS did not return a WAV payload');
   return `{"bytes":${wav.length},"sha256":"${crypto.createHash('sha256').update(wav).digest('hex')}",` +
     `"head":"RIFF","sample_rate":16000,"channels":1,"encoding":1}`;
@@ -460,32 +480,32 @@ function caseFunc09(pcm) {
   const input = inputBuffer(bytes);
 
   const vad = fn.create('vad', null);
-  require(vad !== null, 'unified vad create failed');
+  ensure(vad !== null, 'unified vad create failed');
   const vadResult = allocResult();
   const vadRc = fn.process(vad, input, vadResult);
   const vadDecoded = readResult(vadResult);
-  require(vadRc === 0 && vadDecoded.meta.length > 0, 'unified VAD returned no meta_json');
+  ensure(vadRc === 0 && vadDecoded.meta.length > 0, 'unified VAD returned no meta_json');
   fn.resultFree(vadResult);
   koffi.free(vadResult);
   fn.destroy(vad);
 
   const asr = fn.create('asr', ASR_CONFIG);
-  require(asr !== null, 'unified asr create failed');
+  ensure(asr !== null, 'unified asr create failed');
   const asrResult = allocResult();
   const asrRc = fn.process(asr, input, asrResult);
   const asrDecoded = readResult(asrResult);
-  require(asrRc === 0 && asrDecoded.text.length > 0, 'unified ASR returned no text');
+  ensure(asrRc === 0 && asrDecoded.text.length > 0, 'unified ASR returned no text');
   fn.resultFree(asrResult);
   koffi.free(asrResult);
   fn.destroy(asr);
 
   const tts = fn.create('tts', '{"engine":"tone"}');
-  require(tts !== null, 'unified tts create failed');
+  ensure(tts !== null, 'unified tts create failed');
   const ttsResult = allocResult();
   const ttsRc = fn.processText(tts, 'hello', ttsResult);
   const ttsDecoded = readResult(ttsResult);
   const head = ttsDecoded.hasData ? decodeBytes(ttsDecoded.data, Math.min(4, ttsDecoded.bytes)).toString('ascii') : '';
-  require(ttsRc === 0 && head === 'RIFF', 'unified TTS returned no WAV');
+  ensure(ttsRc === 0 && head === 'RIFF', 'unified TTS returned no WAV');
   fn.resultFree(ttsResult);
   koffi.free(ttsResult);
   fn.destroy(tts);
@@ -495,17 +515,17 @@ function caseFunc09(pcm) {
 
 function caseFunc10(pcm) {
   const ttsStream = fn.streamCreate('tts', '{"engine":"tone"}');
-  require(ttsStream !== null, 'unified tts stream create failed');
+  ensure(ttsStream !== null, 'unified tts stream create failed');
   const feedResult = allocResult();
   const feedRc = fn.streamFeedText(ttsStream, 'hello', feedResult);
   const feed = readResult(feedResult);
   const head = feed.hasData ? decodeBytes(feed.data, Math.min(4, feed.bytes)).toString('ascii') : '';
-  require(feedRc === 0 && head === 'RIFF', 'unified TTS stream returned no WAV');
+  ensure(feedRc === 0 && head === 'RIFF', 'unified TTS stream returned no WAV');
   const feedBytes = feed.bytes;
   const finalResult = allocResult();
   const finalRc = fn.streamFinalize(ttsStream, finalResult);
   const finalDecoded = readResult(finalResult);
-  require(finalRc === 0, 'unified TTS stream finalize failed');
+  ensure(finalRc === 0, 'unified TTS stream finalize failed');
   const finalBytes = finalDecoded.bytes;
   fn.resultFree(feedResult);
   fn.resultFree(finalResult);
@@ -514,18 +534,18 @@ function caseFunc10(pcm) {
   fn.streamDestroy(ttsStream);
 
   const asrStream = fn.streamCreate('asr', ASR_CONFIG);
-  require(asrStream !== null, 'unified asr stream create failed');
+  ensure(asrStream !== null, 'unified asr stream create failed');
   const bytes = pcmBuffer(pcm);
   const input = inputBuffer(bytes);
   const asrFeedResult = allocResult();
   const asrFeedRc = fn.streamFeed(asrStream, input, asrFeedResult);
-  require(asrFeedRc === 0, 'unified ASR stream feed failed');
+  ensure(asrFeedRc === 0, 'unified ASR stream feed failed');
   const asrFeed = readResult(asrFeedResult);
   const asrFinalResult = allocResult();
   const asrFinalRc = fn.streamFinalize(asrStream, asrFinalResult);
-  require(asrFinalRc === 0, 'unified ASR stream finalize failed');
+  ensure(asrFinalRc === 0, 'unified ASR stream finalize failed');
   const asrFinal = readResult(asrFinalResult);
-  require(asrFeed.text.length > 0 && asrFinal.text.length > 0,
+  ensure(asrFeed.text.length > 0 && asrFinal.text.length > 0,
     'unified ASR stream lost its transcript');
   fn.resultFree(asrFeedResult);
   fn.resultFree(asrFinalResult);
@@ -568,29 +588,29 @@ function parseWav(wav) {
 function caseFunc11() {
   const wav = ttsWav();
   const parsed = parseWav(wav);
-  require(parsed !== null, 'TTS WAV did not parse');
-  require(parsed.sampleRate === SAMPLE_RATE && parsed.channels === 1, 'unexpected WAV format');
+  ensure(parsed !== null, 'TTS WAV did not parse');
+  ensure(parsed.sampleRate === SAMPLE_RATE && parsed.channels === 1, 'unexpected WAV format');
   const handle = fn.vadCreate(null, null);
-  require(handle !== null, 'kylin_audio_vad_create failed');
+  ensure(handle !== null, 'kylin_audio_vad_create failed');
   const starts = Buffer.alloc(64 * 8);
   const ends = Buffer.alloc(64 * 8);
   const count = fn.vadDetect(handle, parsed.pcm, parsed.pcm.length, SAMPLE_RATE, starts, ends, 64);
   fn.vadDestroy(handle);
-  require(count >= 1, 'VAD found no segment in the synthesized WAV');
+  ensure(count >= 1, 'VAD found no segment in the synthesized WAV');
   return `{"wav_parsed":true,"sample_rate":${parsed.sampleRate},"segments":${count}}`;
 }
 
 function caseErr01() {
   const handle = fn.create('bogus', null);
-  require(handle === null, 'unknown capability unexpectedly created a handle');
+  ensure(handle === null, 'unknown capability unexpectedly created a handle');
   const message = lastErrorMessage();
-  require(message.length > 0, 'last_error was empty after a failed create');
+  ensure(message.length > 0, 'last_error was empty after a failed create');
   return `{"handle":false,"error":${quote(message)}}`;
 }
 
 function caseErr02(pcm) {
   const handle = fn.create('asr', ASR_CONFIG);
-  require(handle !== null, 'unified asr create failed');
+  ensure(handle !== null, 'unified asr create failed');
   const result = allocResult();
   const nullRc = fn.process(handle, null, result);
   koffi.free(result);
@@ -598,11 +618,12 @@ function caseErr02(pcm) {
   // and returns 0, so a negative capacity asserts the -2 contract instead.
   const language = Buffer.alloc(64);
   const duration = Buffer.alloc(8);
-  const segments = Array.from({ length: 1 }, () => new KylinSegment());
+  const segments = koffi.alloc(KylinSegment, 1);
   const asr = fn.asrCreate(null, null);
-  require(asr !== null, 'kylin_audio_asr_create failed');
+  ensure(asr !== null, 'kylin_audio_asr_create failed');
   const capacityRc = fn.asrRecognizeV2(asr, pcm, pcm.length, SAMPLE_RATE,
     language, language.length, duration, segments, -1);
+  koffi.free(segments);
   fn.asrDestroy(asr);
   const usableResult = allocResult();
   const usableRc = fn.process(handle, inputBuffer(pcmBuffer(pcm)), usableResult);
@@ -611,9 +632,9 @@ function caseErr02(pcm) {
   fn.resultFree(usableResult);
   koffi.free(usableResult);
   fn.destroy(handle);
-  require(nullRc === -2, 'process(NULL buffer) did not return -2');
-  require(capacityRc === -2, 'recognize_v2 with a negative capacity did not return -2');
-  require(ok, 'handle was not usable after invalid arguments');
+  ensure(nullRc === -2, 'process(NULL buffer) did not return -2');
+  ensure(capacityRc === -2, 'recognize_v2 with a negative capacity did not return -2');
+  ensure(ok, 'handle was not usable after invalid arguments');
   return `{"process_null":${nullRc},"v2_bad_capacity":${capacityRc},"usable":true}`;
 }
 
@@ -630,7 +651,7 @@ function caseLife01(pcm) {
   for (let i = 0; i < 100; i += 1) {
     for (const capability of ['vad', 'asr', 'tts']) {
       const handle = fn.create(capability, null);
-      require(handle !== null, 'create failed for ' + capability);
+      ensure(handle !== null, 'create failed for ' + capability);
       if (capability === 'vad') {
         const result = allocResult();
         fn.process(handle, inputBuffer(bytes), result);
@@ -640,8 +661,8 @@ function caseLife01(pcm) {
       fn.destroy(handle);
     }
   }
-  require(fn.capabilities().length > 0, 'capabilities() returned NULL');
-  require(lastErrorMessage() === '', 'last_error did not clear after stress lifecycle');
+  ensure(fn.capabilities().length > 0, 'capabilities() returned NULL');
+  ensure(lastErrorMessage() === '', 'last_error did not clear after stress lifecycle');
   return `{"iterations":100,"capabilities":["vad","asr","tts"]}`;
 }
 

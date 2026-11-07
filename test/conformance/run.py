@@ -188,13 +188,45 @@ def _lib_name(platform):
     }.get(platform, "libkylin_audio.so")
 
 
-def _resolve_library(platform):
-    """Resolve the concrete library file (KYLINAUDIO_LIB -> build tree -> none).
+def _find_lib_under(root, platform):
+    """Return the platform library file under `root`, or '' when absent."""
+    name = _lib_name(platform)
+    if not root:
+        return ""
+    for sub in ("", "lib", os.path.join("lib", platform), "bin"):
+        candidate = os.path.join(root, sub, name)
+        if os.path.isfile(candidate):
+            return candidate
+    for dirpath, _dirs, files in os.walk(root):
+        if name in files:
+            return os.path.join(dirpath, name)
+    return ""
 
-    An explicitly set value is passed through unchanged so the sample's own
-    resolution order decides; only an unset variable triggers build-tree lookup.
+
+def _pulled_library(platform):
+    """Resolve the library from a `kyart pull` checkout (`vendor/kylinaudio`)."""
+    roots = []
+    value = os.environ.get("KYLINAUDIO_DIR", "")
+    if value:
+        roots.append(value)
+    roots.append(os.path.join(REPO_ROOT, "vendor", "kylinaudio"))
+    for root in roots:
+        found = _find_lib_under(root, platform)
+        if found:
+            return found
+    return ""
+
+
+def _resolve_library(platform, artifact="build", library=""):
+    """Resolve the concrete library file.
+
+    Resolution order: explicit --library > KYLINAUDIO_LIB > (artifact mode)
+    build tree or `kyart pull` checkout. "pulled" deliberately does NOT fall back
+    to the build tree: a pulled run must prove the *published* artifact works.
     """
     name = _lib_name(platform)
+    if library:
+        return library
     value = os.environ.get("KYLINAUDIO_LIB", "")
     if value:
         if os.path.isfile(value):
@@ -205,6 +237,8 @@ def _resolve_library(platform):
                 if os.path.isfile(candidate):
                     return candidate
         return value
+    if artifact == "pulled":
+        return _pulled_library(platform)
     build_root = os.path.join(REPO_ROOT, "build")
     if os.path.isdir(build_root):
         for entry in sorted(os.listdir(build_root)):
@@ -235,6 +269,20 @@ def _find_jna_jar():
     return ""
 
 
+def _node_modules_dir():
+    """Shared node_modules outside the repo (never write deps into the tree)."""
+    return os.path.join(tempfile.gettempdir(), "kylin-e2e", "node_modules")
+
+
+def _node_env(env):
+    """Expose the shared node_modules via NODE_PATH for koffi resolution."""
+    node_env = dict(env)
+    modules = _node_modules_dir()
+    existing = node_env.get("NODE_PATH", "")
+    node_env["NODE_PATH"] = modules + (os.pathsep + existing if existing else "")
+    return node_env
+
+
 def _skip_reason(lang, sample_path):
     """Return a human reason when this host cannot run `lang`, else ''."""
     if lang == "python":
@@ -258,8 +306,9 @@ def _skip_reason(lang, sample_path):
         if not shutil.which("node"):
             return "node not installed"
         probe = subprocess.run([shutil.which("node"), "-e", "require.resolve('koffi')"],
-                               cwd=sample_path, capture_output=True, text=True, check=False)
-        return "" if probe.returncode == 0 else "koffi not installed (run npm install in the sample)"
+                               cwd=sample_path, capture_output=True, text=True, check=False,
+                               env=_node_env(dict(os.environ)))
+        return "" if probe.returncode == 0 else "koffi not installed (npm install koffi)"
     if lang == "java":
         if shutil.which("gradle"):
             return ""
@@ -320,14 +369,23 @@ def _execute_sample(lang, platform, sample_path, env):
         return _run_process([shutil.which("go"), "run", "."], sample_path, env)
     if lang == "node":
         return _run_process([shutil.which("node"), os.path.join(sample_path, "index.js")],
-                            sample_path, env)
+                            sample_path, _node_env(env))
     if lang == "cpp":
         build_dir = os.path.join(tempfile.gettempdir(), "kylin-e2e",
                                  "cpp-%s" % platform)
         os.makedirs(build_dir, exist_ok=True)
-        configure = _run_process([shutil.which("cmake"), "-S", sample_path, "-B",
-                                  build_dir, "-DCMAKE_BUILD_TYPE=Release"],
-                                 sample_path, env)
+        configure_cmd = [shutil.which("cmake"), "-S", sample_path, "-B",
+                         build_dir, "-DCMAKE_BUILD_TYPE=Release"]
+        # Prefer an explicitly discoverable gcc/clang with Ninja (works on hosts
+        # without MSVC). When no such compiler is on PATH, keep CMake's default
+        # generator so Windows CI can use the Visual Studio toolchain.
+        cc = shutil.which("gcc") or shutil.which("clang")
+        cxx = shutil.which("g++") or shutil.which("clang++")
+        if shutil.which("ninja") and cc and cxx:
+            configure_cmd += ["-G", "Ninja",
+                              "-DCMAKE_C_COMPILER=%s" % cc.replace("\\", "/"),
+                              "-DCMAKE_CXX_COMPILER=%s" % cxx.replace("\\", "/")]
+        configure = _run_process(configure_cmd, sample_path, env)
         if configure["returncode"] != 0:
             return configure
         build = _run_process([shutil.which("cmake"), "--build", build_dir,
@@ -509,15 +567,24 @@ def compute_parity(runs):
         })
 
     # PARITY-04 (error-string parity) is registered with the Phase 4 full matrix.
-    p04 = _parity_record("PARITY-04", [], {}, reason=(
-        "error-string parity is registered in Phase 4 (full runnable matrix)"))
+    # It is `pending`, not `skip`: nothing has been skipped here — the case does
+    # not exist yet — so a strict run must not fail on it the way it fails on a
+    # missing toolchain.
+    p04 = {"case": "PARITY-04", "status": "pending",
+           "reason": "error-string parity is registered in Phase 4 (full runnable matrix)"}
 
     return [p01, p02, p03, p04]
 
 
 def _sample_main(args):
-    library = _resolve_library(args.platform)
+    library = _resolve_library(args.platform, artifact=args.artifact,
+                               library=args.library)
     if not library:
+        if args.artifact == "pulled":
+            print("ERROR: --artifact pulled found no %s under KYLINAUDIO_DIR or "
+                  "vendor/kylinaudio (run scripts/pull-kylinaudio.py first)"
+                  % _lib_name(args.platform))
+            return 1
         print("SKIP: no libkylin_audio (set KYLINAUDIO_LIB or build first)")
         return 1 if args.strict else 0
     langs = [entry.strip() for entry in args.lang.split(",") if entry.strip()]
@@ -525,8 +592,8 @@ def _sample_main(args):
         langs = list(SAMPLE_LANGS)
     env = dict(os.environ)
     env[ENVVAR_LIB] = library
-    print("[conformance] sample suite platform=%s library=%s"
-          % (args.platform, library))
+    print("[conformance] sample suite platform=%s artifact=%s library=%s"
+          % (args.platform, args.artifact, library))
 
     runs = {}
     failures = 0
@@ -585,7 +652,7 @@ def _sample_main(args):
         elif status == "skip":
             failures += 1 if args.strict else 0
         line = "%s %s" % (record["case"], status)
-        if status == "skip":
+        if status in ("skip", "pending"):
             line += " (%s)" % record["reason"]
         elif status == "fail":
             line += " — %s" % record["detail"]["error"]
@@ -612,6 +679,11 @@ def main():
                     help="platform cell for the sample suite (mac | win | linux | ...)")
     ap.add_argument("--strict", action="store_true",
                     help="treat a missing toolchain / parity skip as a failure (§6.3)")
+    ap.add_argument("--artifact", choices=("build", "pulled"), default="build",
+                    help="sample suite library source: the local build tree "
+                         "(default) or a `kyart pull` checkout (vendor/kylinaudio)")
+    ap.add_argument("--library", default="",
+                    help="explicit library file (e.g. an extracted build/dist package)")
     ap.add_argument("--model", default="",
                     help="ggml model path (real suite); also read from "
                          "KYLIN_ASR_MODEL / KYLINAUDIO_WHISPER_MODEL")

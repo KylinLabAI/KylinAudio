@@ -248,8 +248,11 @@ std::vector<std::string> candidate_paths() {
     const std::string name = library_name();
     const char* explicit_lib = std::getenv("KYLINAUDIO_LIB");
     if (explicit_lib && *explicit_lib) {
+        // An explicit library is exclusive: a wrong path must fail loudly here
+        // instead of quietly loading a build-tree copy (e2e/README.md).
         std::string value = explicit_lib;
         candidates.push_back(file_exists(value) ? value : join_path(value, name));
+        return candidates;
     }
     const char* package_dir = std::getenv("KYLINAUDIO_DIR");
     if (package_dir && *package_dir) {
@@ -333,8 +336,12 @@ bool load_api(Api& api, std::string& error) {
         }
     }
     if (api.lib == nullptr) {
-        error = std::string("could not load ") + library_name() +
-                " — build the SDK or set KYLINAUDIO_LIB";
+        std::string attempted;
+        for (const std::string& candidate : candidate_paths()) {
+            attempted += "\n  " + candidate;
+        }
+        error = std::string("could not load ") + library_name() + " (attempted:" + attempted +
+                ") — build the SDK or set KYLINAUDIO_LIB";
         return false;
     }
     BIND_SYMBOL(api, kylin_audio_capabilities);

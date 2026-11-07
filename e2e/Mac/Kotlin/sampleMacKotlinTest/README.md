@@ -9,7 +9,7 @@ Kotlin E2E sample for the KylinAudio C ABI using JNA. It implements every case i
 ```bash
 cd e2e/Mac/Kotlin/sampleMacKotlinTest
 gradle installDist
-KYLINAUDIO_LIB=../../../../build/darwin-arm64/release/lib/libkylin_audio.dylib \
+KYLINAUDIO_LIB=../../../../build/darwin-arm64/release/bin/libkylin_audio.dylib \
   build/install/sampleMacKotlinTest/bin/sampleMacKotlinTest
 ```
 

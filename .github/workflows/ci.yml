@@ -317,6 +317,90 @@ jobs:
             artifact_suffix: windows-x64
 
   # ------------------------------------------------------------------
+  # Phase 2 — desktop sample matrix (sdk-wrapper-e2e-plan.md §6.1/§7).
+  # Consumes the packaged artifact uploaded by build-test-package (what
+  # `build/dist/` produced) and runs every language cell against that
+  # artifact — never the source build tree. Extracting into $RUNNER_TEMP
+  # keeps the checkout free of build output.
+  # ------------------------------------------------------------------
+  e2e-sample-matrix:
+    name: E2E samples (${{ matrix.artifact_suffix }})
+    needs: build-test-package
+    runs-on: ${{ matrix.os }}
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Node sample dependency (koffi)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # run.py injects NODE_PATH from Python's tempfile.gettempdir()/kylin-e2e;
+          # $RUNNER_TEMP is a different directory on the hosted images.
+          NODE_MODULES_DIR="$(python3 -c 'import os, tempfile; print(os.path.join(tempfile.gettempdir(), "kylin-e2e"))')"
+          npm install koffi@2.9.0 --prefix "$NODE_MODULES_DIR" --no-audit --no-fund
+      - name: Download staged native package
+        uses: actions/download-artifact@v4
+        with:
+          name: kylinaudio-${{ github.event.inputs.RELEASE_TAG }}-${{ matrix.artifact_suffix }}
+          path: dl
+      - name: Extract package outside the source tree
+        shell: bash
+        env:
+          SUFFIX: ${{ matrix.artifact_suffix }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/kylinaudio-pkg"
+          unzip -o "dl/kylinaudio-$TAG-$SUFFIX.zip" -d "$RUNNER_TEMP/kylinaudio-pkg"
+      - name: Desktop sample matrix (script-owned)
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          LIB_NAME: ${{ matrix.lib }}
+        run: |
+          set -euo pipefail
+          LIB=$(find "$RUNNER_TEMP/kylinaudio-pkg" -name "$LIB_NAME" -print -quit)
+          test -n "$LIB"
+          python3 test/conformance/run.py --suite sample --platform "$PLATFORM" \
+            --lang all --strict --library "$LIB"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact_suffix: linux-x64
+            platform: linux
+            lib: libkylin_audio.so
+          - os: macos-latest
+            artifact_suffix: darwin-arm64
+            platform: mac
+            lib: libkylin_audio.dylib
+          - os: macos-13
+            artifact_suffix: darwin-x64
+            platform: mac
+            lib: libkylin_audio.dylib
+          - os: windows-latest
+            artifact_suffix: windows-x64
+            platform: win
+            lib: kylin_audio.dll
+
+  # ------------------------------------------------------------------
   # P3 mobile deployment — the Apple xcframework (macOS + iOS slices) via
   # build.py, which drives scripts/package_apple.sh inside the single
   # artifact root (never the legacy dist/apple).
