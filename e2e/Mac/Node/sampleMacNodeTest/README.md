@@ -8,13 +8,13 @@ contract from `e2e/contract.json`.
 
 ```bash
 cd e2e/Mac/Node/sampleMacNodeTest
-npm ci
-KYLINAUDIO_LIB=../../../../build/darwin-arm64/release/lib/libkylin_audio.dylib \
+npm install koffi@2.9.0   # no lockfile committed
+KYLINAUDIO_LIB=../../../../build/darwin-arm64/release/bin/libkylin_audio.dylib \
   node index.js
 ```
 
-`npm ci` needs a committed `package-lock.json`; run `npm install` once on the
-verification host to create it. No build artifacts are written into the repo.
+The conformance harness installs `koffi` into the temp folder and injects
+`NODE_PATH`, so no build artifacts or `node_modules` land in the repo.
 
 ## Library resolution
 

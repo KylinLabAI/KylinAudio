@@ -10,7 +10,7 @@ case in `sdk-wrapper-e2e-plan.md` §5.2 and emits the JSON-lines contract from
 ```bash
 cd e2e/Mac/Rust/sampleMacRustTest
 CARGO_TARGET_DIR=../../../../build/e2e/mac/rust cargo build --release
-KYLINAUDIO_LIB=../../../../build/darwin-arm64/release/lib/libkylin_audio.dylib \
+KYLINAUDIO_LIB=../../../../build/darwin-arm64/release/bin/libkylin_audio.dylib \
   ../../../../build/e2e/mac/rust/release/sampleMacRustTest
 ```
 

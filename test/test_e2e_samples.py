@@ -1,12 +1,15 @@
-"""Guards for the Phase 1 cross-language E2E samples (sdk-wrapper-e2e-plan.md §4–§5).
+"""Guards for the cross-language E2E samples (sdk-wrapper-e2e-plan.md §4–§5).
 
-Static checks pin the seven `e2e/Mac/<Lang>/sampleMac<Lang>Test` cells (layout,
-build manifests, the shared 20-case id set, no hard-coded repository paths).
+Static checks pin the seven desktop language cells for every shipped desktop
+platform (`e2e/<Mac|Win|Linux>/<Lang>/sample<Platform><Lang>Test`): layout,
+build manifests, the shared 20-case id set, and no hard-coded repository paths.
 The Python sample is executed against the built core and its stdout is validated
 with `e2e/e2e_contract.py`; when no native library is staged the run skips.
 The parity computation lives in `test/conformance/run.py` and is unit-tested here
 with synthetic per-language details so divergence detection is verified without
-needing every language toolchain on the host.
+needing every language toolchain on the host. Phase 2 also covers the two
+artifact-consumption modes (local build tree vs `kyart pull`) and proves that a
+wrong `KYLINAUDIO_LIB` fails loudly instead of reporting green.
 """
 from __future__ import annotations
 
@@ -20,7 +23,6 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 E2E_DIR = REPO_ROOT / "e2e"
-MAC_DIR = E2E_DIR / "Mac"
 HARNESS_PATH = REPO_ROOT / "test" / "conformance" / "run.py"
 if str(E2E_DIR) not in sys.path:
     sys.path.insert(0, str(E2E_DIR))
@@ -34,7 +36,10 @@ CASES = [
     "ERR-01", "ERR-02", "ERR-03",
     "LIFE-01",
 ]
-# lang -> (directory lang component, entry source relative to the sample dir)
+# plan §6.1 desktop runners: (platform flag, directory component)
+PLATFORMS = {"mac": "Mac", "win": "Win", "linux": "Linux"}
+# lang -> (directory lang component, entry source relative to the sample dir).
+# `{platform}` is the capitalised directory component.
 SAMPLES = {
     "cpp": ("Cpp", "main.cpp"),
     "rust": ("Rust", os.path.join("src", "main.rs")),
@@ -42,9 +47,9 @@ SAMPLES = {
     "go": ("Go", "main.go"),
     "node": ("Node", "index.js"),
     "java": ("Java", os.path.join("src", "main", "java", "com", "kylin", "e2e",
-                                 "SampleMacJavaTest.java")),
+                                 "Sample{platform}JavaTest.java")),
     "kotlin": ("Kotlin", os.path.join("src", "main", "kotlin", "com", "kylin", "e2e",
-                                     "SampleMacKotlinTest.kt")),
+                                     "Sample{platform}KotlinTest.kt")),
 }
 # Build manifests required per language (Python needs none).
 MANIFESTS = {
@@ -59,9 +64,15 @@ MANIFESTS = {
 CODE_SUFFIXES = {".py", ".rs", ".go", ".js", ".java", ".kt", ".cpp", ".kts", ".txt", ".mod", ".json"}
 
 
-def _sample_dir(lang):
-    lang_component, _entry = SAMPLES[lang]
-    return MAC_DIR / lang_component / ("sampleMac%sTest" % lang_component)
+def _sample_dir(platform, lang):
+    platform_component, lang_component = PLATFORMS[platform], SAMPLES[lang][0]
+    return E2E_DIR / platform_component / lang_component / (
+        "sample%s%sTest" % (platform_component, lang_component))
+
+
+def _entry(platform, lang):
+    platform_component = PLATFORMS[platform]
+    return SAMPLES[lang][1].format(platform=platform_component)
 
 
 def _load_harness():
@@ -74,48 +85,58 @@ def _load_harness():
 # ------------------------------- static layout -------------------------------
 
 
+@pytest.mark.parametrize("platform", sorted(PLATFORMS))
 @pytest.mark.parametrize("lang", sorted(SAMPLES))
-def test_sample_directory_name_and_entry(lang):
-    sample = _sample_dir(lang)
+def test_sample_directory_name_and_entry(platform, lang):
+    sample = _sample_dir(platform, lang)
     assert sample.is_dir(), "missing sample directory: %s" % sample
-    assert sample.name == "sampleMac%sTest" % SAMPLES[lang][0]
-    assert (sample / SAMPLES[lang][1]).is_file(), "missing entry source"
+    assert sample.name == "sample%s%sTest" % (PLATFORMS[platform], SAMPLES[lang][0])
+    assert (sample / _entry(platform, lang)).is_file(), "missing entry source"
     assert (sample / "README.md").is_file(), "missing sample README"
 
 
+@pytest.mark.parametrize("platform", sorted(PLATFORMS))
 @pytest.mark.parametrize("lang", sorted(SAMPLES))
-def test_sample_declares_every_case(lang):
-    source = (_sample_dir(lang) / SAMPLES[lang][1]).read_text(encoding="utf-8")
+def test_sample_declares_every_case(platform, lang):
+    source = (_sample_dir(platform, lang) / _entry(platform, lang)).read_text(encoding="utf-8")
     missing = [case for case in CASES if case not in source]
     assert missing == [], "sample does not declare %s" % missing
 
 
+@pytest.mark.parametrize("platform", sorted(PLATFORMS))
 @pytest.mark.parametrize("lang", sorted(MANIFESTS))
-def test_sample_build_manifest(lang):
+def test_sample_build_manifest(platform, lang):
     manifest = MANIFESTS[lang]
     if manifest is None:
         return
-    assert (_sample_dir(lang) / manifest).is_file(), "missing %s" % manifest
+    assert (_sample_dir(platform, lang) / manifest).is_file(), "missing %s" % manifest
 
 
 def test_samples_do_not_hard_code_repository_paths():
     offenders = []
-    for path in sorted(MAC_DIR.rglob("*")):
-        if not path.is_file() or path.suffix not in CODE_SUFFIXES:
-            continue
-        text = path.read_text(encoding="utf-8", errors="replace")
-        for marker in ("C:\\Users\\", "/Users/", "/home/", "KylinAudio-wt-"):
-            if marker in text:
-                offenders.append("%s contains %r" % (path.relative_to(REPO_ROOT), marker))
+    # Toolchain outputs (`build/`, `.gradle/`, target dirs) are generated, gitignored,
+    # and legitimately record the checkout path; the rule is about checked-in sources.
+    generated = {"build", ".gradle", "target", "node_modules", "vendor"}
+    for platform_dir in PLATFORMS.values():
+        for path in sorted((E2E_DIR / platform_dir).rglob("*")):
+            if not path.is_file() or path.suffix not in CODE_SUFFIXES:
+                continue
+            if generated.intersection(path.relative_to(E2E_DIR / platform_dir).parts):
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for marker in ("C:\\Users\\", "/Users/", "/home/", "KylinAudio-wt-"):
+                if marker in text:
+                    offenders.append("%s contains %r" % (path.relative_to(REPO_ROOT), marker))
     assert offenders == []
 
 
-def test_harness_registers_seven_desktop_runners():
+def test_harness_registers_seven_desktop_runners_per_platform():
     harness = _load_harness()
     assert harness.SAMPLE_LANGS == ("cpp", "rust", "python", "go", "node", "java", "kotlin")
-    for lang in harness.SAMPLE_LANGS:
-        assert harness._sample_path("mac", lang).endswith(
-            "sampleMac%sTest" % harness.LANG_DIRS[lang])
+    for platform, platform_component in PLATFORMS.items():
+        for lang in harness.SAMPLE_LANGS:
+            assert harness._sample_path(platform, lang).endswith(
+                "sample%s%sTest" % (platform_component, harness.LANG_DIRS[lang]))
 
 
 # ------------------------------ parity computation -----------------------------
@@ -158,7 +179,7 @@ def test_parity_passes_for_identical_languages():
     for case in ("PARITY-01", "PARITY-02", "PARITY-03"):
         assert parity[case]["status"] == "pass", parity[case]
         assert parity[case]["detail"]["languages"] == ["java", "python", "rust"]
-    assert parity["PARITY-04"]["status"] == "skip"
+    assert parity["PARITY-04"]["status"] == "pending"
 
 
 def test_parity_skips_below_two_languages():
@@ -239,6 +260,10 @@ def _host_library_name():
     return "libkylin_audio.so"
 
 
+def _host_platform():
+    return {"darwin": "mac", "win32": "win"}.get(sys.platform, "linux")
+
+
 def _find_staged_library():
     value = os.environ.get("KYLINAUDIO_LIB", "")
     if value:
@@ -254,11 +279,17 @@ def _find_staged_library():
     return ""
 
 
-def test_python_sample_stream_matches_contract():
+@pytest.mark.parametrize("platform", sorted(PLATFORMS))
+def test_python_sample_stream_matches_contract(platform):
+    # The Python sample resolves the host library name (ctypes cannot load a
+    # foreign `.dll`/`.so`), so only the host cell can run here; the other
+    # platforms are executed by their own CI runners.
+    if platform != _host_platform():
+        pytest.skip("cell runs only on its own platform (%s)" % platform)
     library = _find_staged_library()
     if not library:
         pytest.skip("no staged libkylin_audio (set KYLINAUDIO_LIB or build first)")
-    sample = _sample_dir("python") / "sample.py"
+    sample = _sample_dir(platform, "python") / "sample.py"
     env = dict(os.environ, KYLINAUDIO_LIB=library)
     result = subprocess.run([sys.executable, str(sample)], cwd=str(sample.parent),
                             env=env, capture_output=True, text=True, timeout=300,
@@ -269,3 +300,70 @@ def test_python_sample_stream_matches_contract():
     assert summary is not None and summary["ok"] is True, (summary, diagnostics)
     assert result.returncode == 0
     assert [record["case"] for record in records] == CASES
+
+
+# -------------------------- artifact consumption modes --------------------------
+
+
+def test_pulled_artifact_mode_resolves_vendor_checkout(monkeypatch, tmp_path):
+    harness = _load_harness()
+    monkeypatch.delenv("KYLINAUDIO_LIB", raising=False)
+    # The fallback `vendor/kylinaudio` checkout lives under the repo root; point it
+    # at an empty dir so a real pull on a developer machine cannot mask the assertions.
+    monkeypatch.setattr(harness, "REPO_ROOT", str(tmp_path / "repo"))
+    monkeypatch.setenv("KYLINAUDIO_DIR", str(tmp_path))
+    assert harness._resolve_library("win", artifact="pulled") == ""
+    (tmp_path / "lib").mkdir()
+    pulled = tmp_path / "lib" / "kylin_audio.dll"
+    pulled.write_bytes(b"")
+    assert harness._resolve_library("win", artifact="pulled") == str(pulled)
+
+
+def test_pulled_artifact_mode_does_not_fall_back_to_build_tree(monkeypatch, tmp_path):
+    harness = _load_harness()
+    monkeypatch.delenv("KYLINAUDIO_LIB", raising=False)
+    monkeypatch.delenv("KYLINAUDIO_DIR", raising=False)
+    # The pulled mode only inspects vendor/kylinaudio; with an empty vendor dir
+    # it must report "missing" instead of silently using build/.
+    monkeypatch.setattr(harness, "REPO_ROOT", str(tmp_path))
+    assert harness._resolve_library("win", artifact="pulled") == ""
+
+
+def test_explicit_library_wins(monkeypatch, tmp_path):
+    harness = _load_harness()
+    monkeypatch.delenv("KYLINAUDIO_LIB", raising=False)
+    package = tmp_path / "kylin_audio.dll"
+    package.write_bytes(b"")
+    assert harness._resolve_library("win", artifact="pulled", library=str(package)) == str(package)
+
+
+def test_wrong_library_path_fails_loudly():
+    sample = _sample_dir("win", "python") / "sample.py"
+    bogus = REPO_ROOT / "build" / "does-not-exist" / "kylin_audio.dll"
+    env = dict(os.environ, KYLINAUDIO_LIB=str(bogus))
+    result = subprocess.run([sys.executable, str(sample)], cwd=str(sample.parent),
+                            env=env, capture_output=True, text=True, timeout=300,
+                            check=False)
+    records, summary, problems = e2e_contract.validate_stream(result.stdout)
+    assert problems == [], "a wrong library must still emit a valid contract stream"
+    assert summary is not None and summary["ok"] is False
+    assert summary["failed"] >= 1, summary
+    abi01 = next(record for record in records if record["case"] == "ABI-01")
+    assert abi01["status"] == "fail"
+    assert result.returncode != 0, "a wrong KYLINAUDIO_LIB must exit non-zero"
+    assert str(bogus) in (abi01["detail"].get("error") or "")
+
+
+@pytest.mark.parametrize("platform", sorted(PLATFORMS))
+@pytest.mark.parametrize("lang", ["cpp", "rust", "go", "node"])
+def test_native_samples_treat_explicit_library_as_exclusive(platform, lang):
+    """A wrong KYLINAUDIO_LIB must never fall through to the build tree.
+
+    Harness-level resolution already refuses to fall back, but each sample
+    resolves the library itself; a sample that kept the build-tree candidates
+    after an explicit path could load a stale library and report a green run
+    for the wrong artifact. The exclusive branch is the invariant this guards.
+    """
+    source = (_sample_dir(platform, lang) / _entry(platform, lang)).read_text(encoding="utf-8")
+    marker = "explicit library is exclusive"
+    assert marker in source, "%s/%s lost the exclusive KYLINAUDIO_LIB branch" % (platform, lang)

@@ -9,7 +9,7 @@ C++ E2E sample for the KylinAudio C ABI. It implements every case in
 ```bash
 cmake -S e2e/Mac/Cpp/sampleMacCppTest -B build/e2e/mac/cpp
 cmake --build build/e2e/mac/cpp
-KYLINAUDIO_LIB=build/darwin-arm64/release/lib/libkylin_audio.dylib \
+KYLINAUDIO_LIB=build/darwin-arm64/release/bin/libkylin_audio.dylib \
   build/e2e/mac/cpp/sampleMacCppTest
 ```
 

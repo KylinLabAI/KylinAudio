@@ -56,24 +56,34 @@ records, summary, problems = validate_stream(captured_stdout)
 by the conformance harness from multiple samples, so a single sample does not
 emit them.
 
-## Phase 1 samples (Mac)
+## Desktop samples (Mac, Win, Linux)
 
-Seven desktop language cells implement the same 20 cases against one core:
+Seven desktop language cells implement the same 20 cases against one core, on
+every shipped desktop platform. The directory name is the cell identity:
+`e2e/<Platform>/<Lang>/sample<Platform><Lang>Test`.
 
-| Language | Sample directory | Build / run |
+| Language | Entry | Build / run |
 | --- | --- | --- |
-| C++ | `Mac/Cpp/sampleMacCppTest` | `cmake -S <dir> -B <tmp>/cpp && cmake --build <tmp>/cpp` |
-| Rust | `Mac/Rust/sampleMacRustTest` | `cargo run --release --manifest-path <dir>/Cargo.toml` |
-| Python | `Mac/Python/sampleMacPythonTest` | `python <dir>/sample.py` |
-| Go | `Mac/Go/sampleMacGoTest` | `CGO_ENABLED=1 go run .` (needs a C compiler for cgo) |
-| Node | `Mac/Node/sampleMacNodeTest` | `npm install && node index.js` (koffi ≥ 2.9) |
-| Java | `Mac/Java/sampleMacJavaTest` | `gradle run` (or `javac` + `java` with JNA 5.14.0 on the classpath) |
-| Kotlin | `Mac/Kotlin/sampleMacKotlinTest` | `gradle run` (Kotlin JVM 1.9.24, JNA 5.14.0) |
+| C++ | `main.cpp` | `cmake -S <dir> -B <tmp>/cpp && cmake --build <tmp>/cpp` |
+| Rust | `src/main.rs` | `cargo run --release --manifest-path <dir>/Cargo.toml` |
+| Python | `sample.py` | `python <dir>/sample.py` |
+| Go | `main.go` | `CGO_ENABLED=1 go run .` (needs a C compiler for cgo) |
+| Node | `index.js` | `node index.js` (koffi ≥ 2.9 on `NODE_PATH` or installed locally) |
+| Java | `Sample<Platform>JavaTest.java` | `gradle run` (or `javac` + `java` with JNA 5.14.0) |
+| Kotlin | `Sample<Platform>KotlinTest.kt` | `gradle run` (Kotlin JVM, JNA 5.14.0) |
+
+Cells are intentionally independent consumer apps: each platform gets the same
+case logic against its own artifact, so a cell can be built/run on its own and a
+broken cell cannot hide behind a shared harness. `e2e/README.md` and
+`test/test_e2e_samples.py` pin the identical 20-case id set for every cell.
 
 Every sample resolves the core by the documented order and accepts
 `KYLINAUDIO_LIB` as a concrete file; `KYLINAUDIO_DIR` and the local `build/`
 tree are honored as well (the Java/Kotlin cells go through the JNA wrapper's
-resolver).
+resolver). A path that does not load is a hard failure, never a
+silently-skipped sample: cells with a guarded loader (Python, Java, Kotlin)
+emit `ABI-01` `fail` with the attempted path, the rest exit non-zero before the
+first record, which the harness reports as a failure (no terminal summary).
 
 ### Detail schemas used by parity
 
@@ -111,10 +121,37 @@ validates each stdout stream against `contract.json`, and computes
 
 ```bash
 export KYLINAUDIO_LIB=/path/to/libkylin_audio        # concrete file
-python test/conformance/run.py --suite sample --lang all
-python test/conformance/run.py --suite sample --lang python,rust,java
-python test/conformance/run.py --suite sample --lang all --strict
+python test/conformance/run.py --suite sample --platform win --lang all
+python test/conformance/run.py --suite sample --platform linux --lang python,rust,java
+python test/conformance/run.py --suite sample --platform mac --lang all --strict
 ```
+
+`--platform` selects the cell set (`mac`, `win`, `linux`) and therefore the
+library file name the harness expects.
+
+### Artifact consumption modes
+
+A cell must pass against the shipped artifact, not only against the local build
+tree. Two modes are supported:
+
+```bash
+# 1. packaged artifact: extract what `build/dist/` produced, pass the file
+python test/conformance/run.py --suite sample --platform linux --lang all \
+  --strict --library /tmp/kylinaudio-pkg/lib/libkylin_audio.so
+
+# 2. pulled artifact: `scripts/pull-kylinaudio.py` populates vendor/kylinaudio
+python scripts/pull-kylinaudio.py
+python test/conformance/run.py --suite sample --platform linux --lang all \
+  --strict --artifact pulled
+```
+
+`--artifact pulled` resolves the library only from `KYLINAUDIO_DIR` /
+`vendor/kylinaudio`; it deliberately does not fall back to `build/`, so a
+missing pull fails instead of passing on a stale local build. `KYLINAUDIO_LIB`
+also takes precedence over both modes, which is what makes the negative test
+(`KYLINAUDIO_LIB` pointing at a wrong file) fail loudly: the sample reports
+`ABI-01` `fail` with the attempted path and exits non-zero
+(`test/test_e2e_samples.py::test_wrong_library_path_fails_loudly`).
 
 - A language whose toolchain is absent prints `skip (<reason>)`; it is a hard
   failure only with `--strict` (plan §6.3).
@@ -160,8 +197,10 @@ python e2e/fixtures/gen_fixture.py --out "$TEMP/kylin-e2e-fixture.wav" --wav
 
 - Resolve the native core by the documented order (`KYLINAUDIO_LIB` →
   `KYLINAUDIO_DIR`/`vendor/` → local `build/` → system), never by a hard-coded
-  repository path.
-- A load failure is a hard `fail` (ABI-01), never a language-native fallback.
+  repository path. An explicit `KYLINAUDIO_LIB` is exclusive: it must not fall
+  through to the remaining candidates.
+- A load failure is a hard `fail` (ABI-01, or no terminal summary), never a
+  language-native fallback.
 - Do not add recognition/synthesis logic; delegate to the core C ABI.
 - Keep stdout JSON-only; use stderr for progress and diagnostics.
 - Do not write artifacts into the repository tree; use the system temp folder.

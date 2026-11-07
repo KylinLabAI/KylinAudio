@@ -54,8 +54,21 @@ def repo_root() -> Path:
 
 
 sys.path.insert(0, str(repo_root() / "wrappers" / "python"))
-import kylin_audio  # noqa: E402
-import kylin_audio.kylin_audio as impl  # noqa: E402
+_LOAD_ERROR = ""
+try:
+    import kylin_audio  # noqa: E402
+    import kylin_audio.kylin_audio as impl  # noqa: E402
+except Exception as exc:  # noqa: BLE001 - a load failure is the ABI-01 case failure
+    _LOAD_ERROR = "%s: %s" % (type(exc).__name__, exc)
+    kylin_audio = None
+
+    class _UnavailableCore:
+        """Surface the real load error from every case that touches the core."""
+
+        def __getattr__(self, name):
+            raise RuntimeError("core library not loaded: %s" % _LOAD_ERROR)
+
+    impl = _UnavailableCore()
 
 
 def fixture_pcm() -> list:

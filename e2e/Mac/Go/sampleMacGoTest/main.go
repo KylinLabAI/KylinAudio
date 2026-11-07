@@ -10,6 +10,114 @@ package main
 #cgo CFLAGS: -I${SRCDIR}/../../../../core/local/include
 #include <kylin_audio.h>
 #include <stdlib.h>
+
+// Dynamic symbol trampolines.
+//
+// This sample must not link against the SDK: it resolves every symbol at
+// runtime so it can run against the build tree, a packaged driver, or a vendor
+// checkout (KYLINAUDIO_LIB). A C function pointer cannot be called from Go
+// directly — cgo gives it no callable Go type — and storing the address in a Go
+// func value makes the compiler emit a Go-ABI indirect call. On windows/amd64
+// the Go internal ABI passes arguments in AX/BX/CX/DI/SI/R8.., not the Win64
+// RCX/RDX/R8/R9, so zero-argument calls happened to work while every call with
+// an argument read garbage (ABI-03 probe mismatch, then an access violation
+// inside kylin_audio_create). Each symbol therefore gets a one-line C
+// trampoline that performs a real C-ABI indirect call.
+
+#define KA_TRAMPOLINE(NAME, RET, DECL, PARAMS, ARGS)         \
+	typedef RET (*ka_##NAME##_t) DECL;                       \
+	static inline RET ka_##NAME PARAMS {                     \
+		return ((ka_##NAME##_t)fn) ARGS;                     \
+	}
+
+KA_TRAMPOLINE(capabilities, const char *, (void),
+	(void *fn), ())
+KA_TRAMPOLINE(probe, int, (const char *),
+	(void *fn, const char *capability), (capability))
+KA_TRAMPOLINE(create, KylinAudioHandle *, (const char *, const char *),
+	(void *fn, const char *capability, const char *config_json), (capability, config_json))
+KA_TRAMPOLINE(destroy, void, (KylinAudioHandle *),
+	(void *fn, KylinAudioHandle *h), (h))
+KA_TRAMPOLINE(process, int, (KylinAudioHandle *, const KylinAudioBuffer *, KylinAudioResult *),
+	(void *fn, KylinAudioHandle *h, const KylinAudioBuffer *in, KylinAudioResult *out), (h, in, out))
+KA_TRAMPOLINE(process_text, int, (KylinAudioHandle *, const char *, KylinAudioResult *),
+	(void *fn, KylinAudioHandle *h, const char *text, KylinAudioResult *out), (h, text, out))
+KA_TRAMPOLINE(result_free, void, (KylinAudioResult *),
+	(void *fn, KylinAudioResult *result), (result))
+KA_TRAMPOLINE(stream_create, KylinAudioStream *, (const char *, const char *),
+	(void *fn, const char *capability, const char *config_json), (capability, config_json))
+KA_TRAMPOLINE(stream_destroy, void, (KylinAudioStream *),
+	(void *fn, KylinAudioStream *h), (h))
+KA_TRAMPOLINE(stream_feed, int, (KylinAudioStream *, const KylinAudioBuffer *, KylinAudioResult *),
+	(void *fn, KylinAudioStream *h, const KylinAudioBuffer *in, KylinAudioResult *out), (h, in, out))
+KA_TRAMPOLINE(stream_feed_text, int, (KylinAudioStream *, const char *, KylinAudioResult *),
+	(void *fn, KylinAudioStream *h, const char *text, KylinAudioResult *out), (h, text, out))
+KA_TRAMPOLINE(stream_finalize, int, (KylinAudioStream *, KylinAudioResult *),
+	(void *fn, KylinAudioStream *h, KylinAudioResult *out), (h, out))
+KA_TRAMPOLINE(tts_create, KylinAudioHandle *, (const char *),
+	(void *fn, const char *config_json), (config_json))
+KA_TRAMPOLINE(tts_synthesize, int, (KylinAudioHandle *, const char *, KylinAudioResult *),
+	(void *fn, KylinAudioHandle *h, const char *text, KylinAudioResult *out), (h, text, out))
+KA_TRAMPOLINE(vad_create, KylinVadHandle *, (const char *, const char *),
+	(void *fn, const char *model_path, const char *config_json), (model_path, config_json))
+KA_TRAMPOLINE(vad_destroy, void, (KylinVadHandle *),
+	(void *fn, KylinVadHandle *h), (h))
+KA_TRAMPOLINE(vad_detect, int,
+	(KylinVadHandle *, const int16_t *, int, int, long long *, long long *, int),
+	(void *fn, KylinVadHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
+	 long long *out_starts, long long *out_ends, int max_segments),
+	(h, pcm, num_samples, sample_rate, out_starts, out_ends, max_segments))
+KA_TRAMPOLINE(vad_stream_create, KylinVadStreamHandle *, (const char *),
+	(void *fn, const char *config_json), (config_json))
+KA_TRAMPOLINE(vad_stream_destroy, void, (KylinVadStreamHandle *),
+	(void *fn, KylinVadStreamHandle *h), (h))
+KA_TRAMPOLINE(vad_stream_feed, int,
+	(KylinVadStreamHandle *, const int16_t *, int, int, long long *, long long *, int),
+	(void *fn, KylinVadStreamHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
+	 long long *out_starts, long long *out_ends, int max_events),
+	(h, pcm, num_samples, sample_rate, out_starts, out_ends, max_events))
+KA_TRAMPOLINE(asr_create, KylinAsrHandle *, (const char *, const char *),
+	(void *fn, const char *model_path, const char *config_json), (model_path, config_json))
+KA_TRAMPOLINE(asr_destroy, void, (KylinAsrHandle *),
+	(void *fn, KylinAsrHandle *h), (h))
+KA_TRAMPOLINE(asr_recognize, int,
+	(KylinAsrHandle *, const int16_t *, int, int, char *, int, float *),
+	(void *fn, KylinAsrHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
+	 char *out_text, int text_capacity, float *out_conf),
+	(h, pcm, num_samples, sample_rate, out_text, text_capacity, out_conf))
+KA_TRAMPOLINE(asr_recognize_stream, int,
+	(KylinAsrHandle *, const int16_t *, int, int, char *, int, long long *, int, float *),
+	(void *fn, KylinAsrHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
+	 char *out_text, int text_capacity, long long *timestamps_ms, int max_segments, float *out_conf),
+	(h, pcm, num_samples, sample_rate, out_text, text_capacity, timestamps_ms, max_segments, out_conf))
+KA_TRAMPOLINE(asr_probe, int, (int),
+	(void *fn, int backend), (backend))
+KA_TRAMPOLINE(asr_recognize_v2, int,
+	(KylinAsrHandle *, const int16_t *, int, int, char *, int, long long *, KylinSegment *, int),
+	(void *fn, KylinAsrHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
+	 char *out_language, int language_capacity, long long *out_duration_ms,
+	 KylinSegment *segments, int max_segments),
+	(h, pcm, num_samples, sample_rate, out_language, language_capacity, out_duration_ms,
+	 segments, max_segments))
+KA_TRAMPOLINE(asr_stream_create, KylinAsrStreamHandle *, (const char *, const char *),
+	(void *fn, const char *model_path, const char *config_json), (model_path, config_json))
+KA_TRAMPOLINE(asr_stream_destroy, void, (KylinAsrStreamHandle *),
+	(void *fn, KylinAsrStreamHandle *h), (h))
+KA_TRAMPOLINE(asr_stream_feed, int,
+	(KylinAsrStreamHandle *, const int16_t *, int, int, char *, int),
+	(void *fn, KylinAsrStreamHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
+	 char *out_text, int text_capacity),
+	(h, pcm, num_samples, sample_rate, out_text, text_capacity))
+KA_TRAMPOLINE(asr_stream_partial, int, (KylinAsrStreamHandle *, char *, int),
+	(void *fn, KylinAsrStreamHandle *h, char *out_text, int text_capacity),
+	(h, out_text, text_capacity))
+KA_TRAMPOLINE(asr_stream_finalize, int,
+	(KylinAsrStreamHandle *, char *, int, long long *, KylinSegment *, int),
+	(void *fn, KylinAsrStreamHandle *h, char *out_language, int language_capacity,
+	 long long *out_duration_ms, KylinSegment *segments, int max_segments),
+	(h, out_language, language_capacity, out_duration_ms, segments, max_segments))
+KA_TRAMPOLINE(last_error, int, (char *, int),
+	(void *fn, char *out, int cap), (out, cap))
 */
 import "C"
 
@@ -132,17 +240,124 @@ type api struct {
 	lastError          lastErrorFn
 }
 
-func bind[T any](a *api, name string, target *T) {
-	if address := loadSymbol(a.lib, name); address != nil {
-		// A Go func value points at a funcval whose first word is the code
-		// address. Store the resolved address in a heap funcval (kept alive by
-		// the func value stored in a) so the indirect call reaches the symbol.
-		holder := new(uintptr)
-		*holder = uintptr(address)
-		*target = *(*T)(unsafe.Pointer(&holder))
-		a.resolved = append(a.resolved, name)
-	} else {
-		a.missing = append(a.missing, name)
+// bind wraps a resolved address in the Go func value the case code calls. The
+// closure is the only place the address is used, so the C-ABI trampoline — not
+// Go's internal ABI — is what actually crosses into the library.
+func (a *api) bind(name string, address unsafe.Pointer) {
+	switch name {
+	case "kylin_audio_capabilities":
+		a.capabilities = func() *C.char { return C.ka_capabilities(address) }
+	case "kylin_audio_probe":
+		a.probe = func(capability *C.char) C.int { return C.ka_probe(address, capability) }
+	case "kylin_audio_create":
+		a.create = func(capability, config *C.char) *C.KylinAudioHandle {
+			return C.ka_create(address, capability, config)
+		}
+	case "kylin_audio_destroy":
+		a.destroy = func(h *C.KylinAudioHandle) { C.ka_destroy(address, h) }
+	case "kylin_audio_process":
+		a.process = func(h *C.KylinAudioHandle, in *C.KylinAudioBuffer, out *C.KylinAudioResult) C.int {
+			return C.ka_process(address, h, in, out)
+		}
+	case "kylin_audio_process_text":
+		a.processText = func(h *C.KylinAudioHandle, text *C.char, out *C.KylinAudioResult) C.int {
+			return C.ka_process_text(address, h, text, out)
+		}
+	case "kylin_audio_result_free":
+		a.resultFree = func(result *C.KylinAudioResult) { C.ka_result_free(address, result) }
+	case "kylin_audio_stream_create":
+		a.streamCreate = func(capability, config *C.char) *C.KylinAudioStream {
+			return C.ka_stream_create(address, capability, config)
+		}
+	case "kylin_audio_stream_destroy":
+		a.streamDestroy = func(h *C.KylinAudioStream) { C.ka_stream_destroy(address, h) }
+	case "kylin_audio_stream_feed":
+		a.streamFeed = func(h *C.KylinAudioStream, in *C.KylinAudioBuffer, out *C.KylinAudioResult) C.int {
+			return C.ka_stream_feed(address, h, in, out)
+		}
+	case "kylin_audio_stream_feed_text":
+		a.streamFeedText = func(h *C.KylinAudioStream, text *C.char, out *C.KylinAudioResult) C.int {
+			return C.ka_stream_feed_text(address, h, text, out)
+		}
+	case "kylin_audio_stream_finalize":
+		a.streamFinalize = func(h *C.KylinAudioStream, out *C.KylinAudioResult) C.int {
+			return C.ka_stream_finalize(address, h, out)
+		}
+	case "kylin_audio_tts_create":
+		a.ttsCreate = func(config *C.char) *C.KylinAudioHandle { return C.ka_tts_create(address, config) }
+	case "kylin_audio_tts_synthesize":
+		a.ttsSynthesize = func(h *C.KylinAudioHandle, text *C.char, out *C.KylinAudioResult) C.int {
+			return C.ka_tts_synthesize(address, h, text, out)
+		}
+	case "kylin_audio_vad_create":
+		a.vadCreate = func(model, config *C.char) *C.KylinVadHandle {
+			return C.ka_vad_create(address, model, config)
+		}
+	case "kylin_audio_vad_destroy":
+		a.vadDestroy = func(h *C.KylinVadHandle) { C.ka_vad_destroy(address, h) }
+	case "kylin_audio_vad_detect":
+		a.vadDetect = func(h *C.KylinVadHandle, pcm *C.int16_t, num, rate C.int,
+			starts, ends *C.longlong, max C.int) C.int {
+			return C.ka_vad_detect(address, h, pcm, num, rate, starts, ends, max)
+		}
+	case "kylin_audio_vad_stream_create":
+		a.vadStreamCreate = func(config *C.char) *C.KylinVadStreamHandle {
+			return C.ka_vad_stream_create(address, config)
+		}
+	case "kylin_audio_vad_stream_destroy":
+		a.vadStreamDestroy = func(h *C.KylinVadStreamHandle) { C.ka_vad_stream_destroy(address, h) }
+	case "kylin_audio_vad_stream_feed":
+		a.vadStreamFeed = func(h *C.KylinVadStreamHandle, pcm *C.int16_t, num, rate C.int,
+			starts, ends *C.longlong, max C.int) C.int {
+			return C.ka_vad_stream_feed(address, h, pcm, num, rate, starts, ends, max)
+		}
+	case "kylin_audio_asr_create":
+		a.asrCreate = func(model, config *C.char) *C.KylinAsrHandle {
+			return C.ka_asr_create(address, model, config)
+		}
+	case "kylin_audio_asr_destroy":
+		a.asrDestroy = func(h *C.KylinAsrHandle) { C.ka_asr_destroy(address, h) }
+	case "kylin_audio_asr_recognize":
+		a.asrRecognize = func(h *C.KylinAsrHandle, pcm *C.int16_t, num, rate C.int,
+			text *C.char, cap C.int, conf *C.float) C.int {
+			return C.ka_asr_recognize(address, h, pcm, num, rate, text, cap, conf)
+		}
+	case "kylin_audio_asr_recognize_stream":
+		a.asrRecognizeStream = func(h *C.KylinAsrHandle, pcm *C.int16_t, num, rate C.int,
+			text *C.char, cap C.int, stamps *C.longlong, max C.int, conf *C.float) C.int {
+			return C.ka_asr_recognize_stream(address, h, pcm, num, rate, text, cap, stamps, max, conf)
+		}
+	case "kylin_audio_asr_probe":
+		a.asrProbe = func(backend C.int) C.int { return C.ka_asr_probe(address, backend) }
+	case "kylin_audio_asr_recognize_v2":
+		a.asrRecognizeV2 = func(h *C.KylinAsrHandle, pcm *C.int16_t, num, rate C.int,
+			language *C.char, cap C.int, duration *C.longlong,
+			segments *C.KylinSegment, max C.int) C.int {
+			return C.ka_asr_recognize_v2(address, h, pcm, num, rate, language, cap,
+				duration, segments, max)
+		}
+	case "kylin_audio_asr_stream_create":
+		a.asrStreamCreate = func(model, config *C.char) *C.KylinAsrStreamHandle {
+			return C.ka_asr_stream_create(address, model, config)
+		}
+	case "kylin_audio_asr_stream_destroy":
+		a.asrStreamDestroy = func(h *C.KylinAsrStreamHandle) { C.ka_asr_stream_destroy(address, h) }
+	case "kylin_audio_asr_stream_feed":
+		a.asrStreamFeed = func(h *C.KylinAsrStreamHandle, pcm *C.int16_t, num, rate C.int,
+			text *C.char, cap C.int) C.int {
+			return C.ka_asr_stream_feed(address, h, pcm, num, rate, text, cap)
+		}
+	case "kylin_audio_asr_stream_partial":
+		a.asrStreamPartial = func(h *C.KylinAsrStreamHandle, text *C.char, cap C.int) C.int {
+			return C.ka_asr_stream_partial(address, h, text, cap)
+		}
+	case "kylin_audio_asr_stream_finalize":
+		a.asrStreamFinalize = func(h *C.KylinAsrStreamHandle, language *C.char, cap C.int,
+			duration *C.longlong, segments *C.KylinSegment, max C.int) C.int {
+			return C.ka_asr_stream_finalize(address, h, language, cap, duration, segments, max)
+		}
+	case "kylin_last_error":
+		a.lastError = func(out *C.char, cap C.int) C.int { return C.ka_last_error(address, out, cap) }
 	}
 }
 
@@ -191,11 +406,12 @@ func candidatePaths() []string {
 	name := libraryName()
 	var candidates []string
 	if value := os.Getenv("KYLINAUDIO_LIB"); value != "" {
+		// An explicit library is exclusive: a wrong path must fail loudly here
+		// instead of quietly loading a build-tree copy (e2e/README.md).
 		if isFile(value) {
-			candidates = append(candidates, value)
-		} else {
-			candidates = append(candidates, filepath.Join(value, name))
+			return []string{value}
 		}
+		return []string{filepath.Join(value, name)}
 	}
 	if root := os.Getenv("KYLINAUDIO_DIR"); root != "" {
 		candidates = append(candidates,
@@ -222,41 +438,19 @@ func loadLibrary() (*api, error) {
 		}
 	}
 	if loaded == nil {
-		return nil, fmt.Errorf("could not load %s — build the SDK or set KYLINAUDIO_LIB", libraryName())
+		return nil, fmt.Errorf("could not load %s (attempted: %v) — build the SDK or set KYLINAUDIO_LIB",
+			libraryName(), candidatePaths())
 	}
 	a := &api{lib: loaded, path: path}
-	bind(a, "kylin_audio_capabilities", &a.capabilities)
-	bind(a, "kylin_audio_probe", &a.probe)
-	bind(a, "kylin_audio_create", &a.create)
-	bind(a, "kylin_audio_destroy", &a.destroy)
-	bind(a, "kylin_audio_process", &a.process)
-	bind(a, "kylin_audio_process_text", &a.processText)
-	bind(a, "kylin_audio_result_free", &a.resultFree)
-	bind(a, "kylin_audio_stream_create", &a.streamCreate)
-	bind(a, "kylin_audio_stream_destroy", &a.streamDestroy)
-	bind(a, "kylin_audio_stream_feed", &a.streamFeed)
-	bind(a, "kylin_audio_stream_feed_text", &a.streamFeedText)
-	bind(a, "kylin_audio_stream_finalize", &a.streamFinalize)
-	bind(a, "kylin_audio_tts_create", &a.ttsCreate)
-	bind(a, "kylin_audio_tts_synthesize", &a.ttsSynthesize)
-	bind(a, "kylin_audio_vad_create", &a.vadCreate)
-	bind(a, "kylin_audio_vad_destroy", &a.vadDestroy)
-	bind(a, "kylin_audio_vad_detect", &a.vadDetect)
-	bind(a, "kylin_audio_vad_stream_create", &a.vadStreamCreate)
-	bind(a, "kylin_audio_vad_stream_destroy", &a.vadStreamDestroy)
-	bind(a, "kylin_audio_vad_stream_feed", &a.vadStreamFeed)
-	bind(a, "kylin_audio_asr_create", &a.asrCreate)
-	bind(a, "kylin_audio_asr_destroy", &a.asrDestroy)
-	bind(a, "kylin_audio_asr_recognize", &a.asrRecognize)
-	bind(a, "kylin_audio_asr_recognize_stream", &a.asrRecognizeStream)
-	bind(a, "kylin_audio_asr_probe", &a.asrProbe)
-	bind(a, "kylin_audio_asr_recognize_v2", &a.asrRecognizeV2)
-	bind(a, "kylin_audio_asr_stream_create", &a.asrStreamCreate)
-	bind(a, "kylin_audio_asr_stream_destroy", &a.asrStreamDestroy)
-	bind(a, "kylin_audio_asr_stream_feed", &a.asrStreamFeed)
-	bind(a, "kylin_audio_asr_stream_partial", &a.asrStreamPartial)
-	bind(a, "kylin_audio_asr_stream_finalize", &a.asrStreamFinalize)
-	bind(a, "kylin_last_error", &a.lastError)
+	for _, name := range symbolNames {
+		address := loadSymbol(a.lib, name)
+		if address == nil {
+			a.missing = append(a.missing, name)
+			continue
+		}
+		a.resolved = append(a.resolved, name)
+		a.bind(name, address)
+	}
 	return a, nil
 }
 
@@ -308,8 +502,15 @@ func rawBytes(pcm []int16) []byte {
 	return data
 }
 
-func buffer(data []byte) C.KylinAudioBuffer {
-	var input C.KylinAudioBuffer
+// buffer builds the input descriptor in C memory. cgo rejects a Go pointer to
+// Go memory that itself holds a Go pointer, which is exactly what a stack
+// KylinAudioBuffer carrying the PCM slice would be; the descriptor therefore
+// lives in a C allocation and only the (pointer-free) PCM slice stays in Go
+// memory. The returned func frees the descriptor and keeps the slice alive for
+// the duration of the call.
+func buffer(data []byte) (*C.KylinAudioBuffer, func()) {
+	input := (*C.KylinAudioBuffer)(C.malloc(C.size_t(unsafe.Sizeof(C.KylinAudioBuffer{}))))
+	input.data = nil
 	if len(data) > 0 {
 		input.data = (*C.uint8_t)(unsafe.Pointer(&data[0]))
 	}
@@ -317,7 +518,10 @@ func buffer(data []byte) C.KylinAudioBuffer {
 	input.sample_rate = C.uint32_t(sampleRate)
 	input.channels = C.uint16_t(1)
 	input.encoding = C.uint32_t(C.KYLIN_AUDIO_ENCODING_PCM_S16LE)
-	return input
+	return input, func() {
+		C.free(unsafe.Pointer(input))
+		runtime.KeepAlive(data)
+	}
 }
 
 func require(condition bool, message string) error {
@@ -685,7 +889,8 @@ func caseFunc08(a *api) (string, error) {
 
 func caseFunc09(a *api, pcm []int16) (string, error) {
 	data := rawBytes(pcm)
-	input := buffer(data)
+	input, releaseInput := buffer(data)
+	defer releaseInput()
 
 	vadName, releaseVad := cstring("vad")
 	defer releaseVad()
@@ -694,7 +899,7 @@ func caseFunc09(a *api, pcm []int16) (string, error) {
 		return "", err
 	}
 	var vadResult C.KylinAudioResult
-	rc := int(a.process(vad, &input, &vadResult))
+	rc := int(a.process(vad, input, &vadResult))
 	if err := require(rc == 0 && cstr(vadResult.meta_json) != "", "unified VAD returned no meta_json"); err != nil {
 		return "", err
 	}
@@ -710,7 +915,7 @@ func caseFunc09(a *api, pcm []int16) (string, error) {
 		return "", err
 	}
 	var asrResult C.KylinAudioResult
-	rc = int(a.process(asr, &input, &asrResult))
+	rc = int(a.process(asr, input, &asrResult))
 	if err := require(rc == 0 && cstr(asrResult.text) != "", "unified ASR returned no text"); err != nil {
 		return "", err
 	}
@@ -779,9 +984,10 @@ func caseFunc10(a *api, pcm []int16) (string, error) {
 		return "", err
 	}
 	data := rawBytes(pcm)
-	input := buffer(data)
+	input, releaseInput := buffer(data)
+	defer releaseInput()
 	var asrFeed C.KylinAudioResult
-	rc = int(a.streamFeed(asrStream, &input, &asrFeed))
+	rc = int(a.streamFeed(asrStream, input, &asrFeed))
 	if err := require(rc == 0, "unified ASR stream feed failed"); err != nil {
 		return "", err
 	}
@@ -905,9 +1111,10 @@ func caseErr02(a *api, pcm []int16) (string, error) {
 		(*C.char)(unsafe.Pointer(&language[0])), 64, &duration, &segments[0], -1))
 	a.asrDestroy(asrHandle)
 	data := rawBytes(pcm)
-	input := buffer(data)
+	input, releaseInput := buffer(data)
+	defer releaseInput()
 	var usable C.KylinAudioResult
-	usableRc := int(a.process(handle, &input, &usable))
+	usableRc := int(a.process(handle, input, &usable))
 	ok := usableRc == 0 && cstr(usable.text) != ""
 	a.resultFree(&usable)
 	a.destroy(handle)
@@ -941,10 +1148,11 @@ func caseLife01(a *api, pcm []int16) (string, error) {
 				return "", err
 			}
 			if capability == "vad" {
-				input := buffer(data)
+				input, releaseInput := buffer(data)
 				var result C.KylinAudioResult
-				a.process(handle, &input, &result)
+				a.process(handle, input, &result)
 				a.resultFree(&result)
+				releaseInput()
 			}
 			a.destroy(handle)
 		}

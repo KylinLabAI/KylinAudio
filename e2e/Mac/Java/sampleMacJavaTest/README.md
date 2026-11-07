@@ -9,7 +9,7 @@ from `e2e/contract.json`.
 ```bash
 cd e2e/Mac/Java/sampleMacJavaTest
 gradle installDist
-KYLINAUDIO_LIB=../../../../build/darwin-arm64/release/lib/libkylin_audio.dylib \
+KYLINAUDIO_LIB=../../../../build/darwin-arm64/release/bin/libkylin_audio.dylib \
   build/install/sampleMacJavaTest/bin/sampleMacJavaTest
 ```
 

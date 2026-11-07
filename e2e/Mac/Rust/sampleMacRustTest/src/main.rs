@@ -104,8 +104,14 @@ fn resolve_library() -> Result<(Library, String), String> {
     let build = repo_root().join("build");
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(value) = std::env::var("KYLINAUDIO_LIB") {
+        // An explicit library is exclusive: a wrong path must fail loudly here
+        // instead of quietly loading a build-tree copy (e2e/README.md).
         let path = PathBuf::from(&value);
-        candidates.push(if path.is_dir() { path.join(name) } else { path });
+        let path = if path.is_dir() { path.join(name) } else { path };
+        return match unsafe { Library::new(&path) } {
+            Ok(lib) => Ok((lib, path.to_string_lossy().into_owned())),
+            Err(err) => Err(format!("cannot load {}: {}", path.display(), err)),
+        };
     }
     for entry in ["darwin-arm64", "darwin-x64", "windows-x64", "linux-x64", "linux-arm64"] {
         for sub in ["bin", "stage/lib", "lib"] {
@@ -121,12 +127,17 @@ fn resolve_library() -> Result<(Library, String), String> {
         }
     }
     candidates.push(PathBuf::from(name));
+    let mut attempted = String::new();
     for candidate in candidates {
+        attempted.push_str(&format!("\n  {}", candidate.display()));
         if let Ok(lib) = unsafe { Library::new(&candidate) } {
             return Ok((lib, candidate.to_string_lossy().into_owned()));
         }
     }
-    Err(format!("cannot load {}: set KYLINAUDIO_LIB or build the SDK first", name))
+    Err(format!(
+        "cannot load {} (attempted:{}) — set KYLINAUDIO_LIB or build the SDK first",
+        name, attempted
+    ))
 }
 
 unsafe fn sym<T: Copy>(lib: &Library, name: &str) -> Result<T, String> {
