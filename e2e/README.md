@@ -68,11 +68,18 @@ desktop binaries: the core ships inside the app package (`jniLibs` / `.framework
 
 The Android driver builds the Rust core through `scripts/build.py` with
 `--platform android-<abi>` (cross-compiling with the NDK), stages the `.so`
-into a `$TEMP` `jniLibs/<abi>/` tree, assembles the debug APK with Gradle
+and the NDK's `libc++_shared.so` into a `$TEMP` `jniLibs/<abi>/` tree,
+assembles the debug APK with Gradle
 (AGP 8.9.1 / Gradle 8.11.1 / Kotlin 2.1.10, JNA 5.14.0 `@aar`), installs it on
 the selected `adb` device, launches `MainActivity`, waits for
 `filesDir/e2e.jsonl`, and validates the stream with `e2e/e2e_contract.py`.
 Nothing generated is written into the repo tree.
+
+**Windows host note.** Android builds on Windows must run from a short root
+(e.g. `C:\kw`), the same rule the core build already states: the whisper.cpp
+CMake scratch path adds ~185 characters, so a deep checkout makes ninja fail
+with `mkdir(CMakeFiles/...): No such file or directory` even with
+`LongPathsEnabled=1`.
 
 ## Desktop samples (Mac, Win, Linux)
 
