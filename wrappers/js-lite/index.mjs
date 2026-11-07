@@ -46,7 +46,7 @@ function api() {
 
 function lastError() {
   const buf = new Uint8Array(4096);
-  mod.kylin_last_error(buf, 4096);
+  mod.kylin_audio_last_error(buf, 4096);
   let n = 0; while (n < buf.length && buf[n]) n++;
   return new TextDecoder().decode(buf.subarray(0, n));
 }

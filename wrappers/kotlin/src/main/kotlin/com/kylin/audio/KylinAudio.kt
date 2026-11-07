@@ -26,7 +26,7 @@ interface KylinAudioLib : Library {
         handle: Pointer?, pcm: ShortArray?, n: Int, sampleRate: Int,
         lang: ByteArray?, langCap: Int, durationMs: LongArray?, segs: Array<KylinSegment.ByValue?>, maxSegs: Int
     ): Int
-    fun kylin_last_error(out: ByteArray?, cap: Int): Int
+    fun kylin_audio_last_error(out: ByteArray?, cap: Int): Int
 
     companion object {
         val INSTANCE: KylinAudioLib = Native.load(
@@ -63,7 +63,7 @@ class Asr(modelPath: String? = null, configJson: String? = null) : AutoCloseable
 
     private fun lastError(): String {
         val buf = ByteArray(4096)
-        KylinAudioLib.INSTANCE.kylin_last_error(buf, buf.size)
+        KylinAudioLib.INSTANCE.kylin_audio_last_error(buf, buf.size)
         return cstr(buf)
     }
 

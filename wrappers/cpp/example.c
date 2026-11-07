@@ -10,7 +10,7 @@ int main(int argc, char** argv) {
     void* asr = kylin_audio_asr_create(model_path, "{\"language\":\"zh\"}");
     if (!asr) {
         char err[1024] = {0};
-        kylin_last_error(err, sizeof(err));
+        kylin_audio_last_error(err, sizeof(err));
         fprintf(stderr, "kylin_audio_asr_create failed: %s\n", err);
         return 1;
     }
@@ -24,7 +24,7 @@ int main(int argc, char** argv) {
     int cnt = kylin_audio_asr_recognize_v2(asr, pcm, n, sample_rate, lang, 64, &duration_ms, segs, 64);
     if (cnt < 0) {
         char err[1024] = {0};
-        kylin_last_error(err, sizeof(err));
+        kylin_audio_last_error(err, sizeof(err));
         fprintf(stderr, "kylin_audio_asr_recognize_v2 error %d: %s\n", cnt, err);
     } else {
         for (int i = 0; i < cnt; i++) {

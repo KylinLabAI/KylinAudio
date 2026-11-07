@@ -141,7 +141,7 @@ impl Asr {
     fn last_error_of(lib: &Library) -> String {
         let mut buf = vec![0i8; 4096];
         unsafe {
-            if let Ok(f) = lib.get::<LastErrorFn>(b"kylin_last_error\0") {
+            if let Ok(f) = lib.get::<LastErrorFn>(b"kylin_audio_last_error\0") {
                 f(buf.as_mut_ptr(), 4096);
             }
         }

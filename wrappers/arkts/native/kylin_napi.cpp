@@ -64,7 +64,7 @@ napi_value LastError(napi_env env, napi_callback_info info) {
     napi_value argv[2] = {nullptr, nullptr};
     napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
     if (argc < 2) {
-        return Throw(env, "kylin_last_error(buffer, capacity) requires 2 arguments");
+        return Throw(env, "kylin_audio_last_error(buffer, capacity) requires 2 arguments");
     }
 
     napi_typedarray_type type;
@@ -75,7 +75,7 @@ napi_value LastError(napi_env env, napi_callback_info info) {
     if (napi_get_typedarray_info(env, argv[0], &type, &length, &data, &array_buffer,
                                  &offset) != napi_ok ||
         type != napi_uint8_array || data == nullptr) {
-        return Throw(env, "kylin_last_error(buffer, capacity): buffer must be a Uint8Array");
+        return Throw(env, "kylin_audio_last_error(buffer, capacity): buffer must be a Uint8Array");
     }
 
     int32_t capacity = 0;
@@ -86,7 +86,7 @@ napi_value LastError(napi_env env, napi_callback_info info) {
     if (static_cast<size_t>(capacity) > length) {
         capacity = static_cast<int32_t>(length);
     }
-    int rc = kylin_last_error(static_cast<char*>(data), capacity);
+    int rc = kylin_audio_last_error(static_cast<char*>(data), capacity);
 
     napi_value result;
     napi_create_int32(env, rc, &result);
@@ -254,7 +254,7 @@ napi_value Init(napi_env env, napi_value exports) {
          nullptr, napi_default, nullptr},
         {"kylin_audio_asr_recognize_v2", nullptr, AsrRecognizeV2, nullptr, nullptr,
          nullptr, napi_default, nullptr},
-        {"kylin_last_error", nullptr, LastError, nullptr, nullptr,
+        {"kylin_audio_last_error", nullptr, LastError, nullptr, nullptr,
          nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports,

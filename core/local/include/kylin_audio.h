@@ -81,7 +81,8 @@ typedef struct KylinAudioResult {
     uint32_t encoding;
 } KylinAudioResult;
 
-/** Capabilities JSON, e.g. {"capabilities":["vad","asr","tts"],...}.
+/** Capabilities JSON, e.g.
+ *  {"capabilities":["vad","asr","tts"],"available":[...],"engines":{...},...}.
  *  Pointer is valid for the process lifetime; do not free. */
 const char* kylin_audio_capabilities(void);
 
@@ -91,7 +92,7 @@ int kylin_audio_probe(const char* capability);
 /** Create a unified handle. `capability` is "vad", "asr" or "tts".
  *  ASR config: {"model_path","language","n_threads","min_confidence","preferred"}
  *  VAD config: {"energy_threshold"}
- *  TTS config: {"engine":"auto|system|tone","voice","sample_rate"}
+ *  TTS config: {"engine":"auto|system|model|tone","voice","sample_rate"}
  *  Returns NULL on failure; read `kylin_audio_last_error`. */
 KylinAudioHandle* kylin_audio_create(const char* capability, const char* config_json);
 
@@ -240,12 +241,6 @@ int kylin_audio_asr_stream_finalize(KylinAsrStreamHandle* h,
  *  Returns 0 on success, -1 if truncated, -2 if `out` is null/zero-capacity,
  *  1 if no error is pending (writes an empty string). */
 int kylin_audio_last_error(char* out, int cap);
-
-/** Deprecated compatibility alias for `kylin_audio_last_error` (same signature).
- *  Exported because legacy bindings (C++ example, Node, Go, Kotlin, ArkTS,
- *  js-lite, Dart, Rust) resolve this pre-rename symbol. New code should call
- *  `kylin_audio_last_error`. */
-int kylin_last_error(char* out, int cap);
 
 #ifdef __cplusplus
 }

@@ -23,7 +23,7 @@ export interface KylinNativeAsr {
     maxSegments: number,
   ): number;
   /** Fills `out` (Uint8Array) with the pending error; returns 0/1/-1/-2 like the C ABI. */
-  kylin_last_error(out: Uint8Array, capacity: number): number;
+  kylin_audio_last_error(out: Uint8Array, capacity: number): number;
 }
 
 declare const native: KylinNativeAsr;

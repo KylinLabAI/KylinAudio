@@ -98,7 +98,7 @@ One handle type drives every capability. `kylin_audio_capabilities()` returns
 
 ```c
 /* TTS: text in, WAV out. */
-KylinAudioHandle *tts = kylin_audio_create("tts", "{\"engine\":\"tone\"}");
+KylinAudioHandle *tts = kylin_audio_create("tts", "{\"engine\":\"auto\"}");
 KylinAudioResult out = {0};
 kylin_audio_process_text(tts, "hello", &out);   /* out.data = WAV bytes */
 kylin_audio_result_free(&out);
@@ -120,9 +120,11 @@ wav = ka.TTS(engine="auto").synthesize("你好，世界")
 text = ka.Asr().recognize_stream(pcm, 16000)[0]
 ```
 
-TTS engines are offline: `system` uses the OS synthesizer (Windows
-`System.Speech`, macOS `say`, Linux `espeak-ng`); `tone` is a deterministic
-pure-Rust engine used as the v0.1.0 fallback and test fixture.
+TTS engines are offline: `system` uses the OS synthesizer (Windows WinRT
+`SpeechSynthesizer`, macOS `NSSpeechSynthesizer`, Linux `espeak-ng`), `model` is
+the pure-Rust offline speech model (no external weights), and `tone` is a
+deterministic test fixture. `auto` picks `system` when the host probe succeeds
+and `model` otherwise; it never falls back to `tone`.
 
 ## Consuming the published SDK (KylinArtifacts)
 

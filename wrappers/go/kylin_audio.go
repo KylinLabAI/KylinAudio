@@ -61,7 +61,7 @@ func NewAsr(modelPath, configJSON string) (*Asr, error) {
 // LastError returns the core's most recent error message.
 func lastError() string {
 	buf := make([]byte, 1024)
-	C.kylin_last_error((*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)))
+	C.kylin_audio_last_error((*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)))
 	n := 0
 	for n < len(buf) && buf[n] != 0 {
 		n++

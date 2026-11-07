@@ -21,7 +21,7 @@ export class Asr {
 
   static lastError(): string {
     const buf = new Uint8Array(4096);
-    native.kylin_last_error(buf, 4096);
+    native.kylin_audio_last_error(buf, 4096);
     let n = 0;
     while (n < buf.length && buf[n] !== 0) n++;
     return String.fromCharCode(...buf.subarray(0, n));

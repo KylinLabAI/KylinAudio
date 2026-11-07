@@ -3,6 +3,30 @@
 All notable changes to this SDK are recorded here. Versions follow the
 `v<major>.<minor>.<patch>` tag convention used by KylinArtifacts.
 
+## Unreleased
+
+### Changed — breaking
+
+- Removed the deprecated `kylin_last_error` compatibility alias (OQ-4: no
+  compatibility layer). Every wrapper now binds `kylin_audio_last_error`.
+- TTS engine A is a pure-Rust offline **model** engine (`engine:"model"`):
+  a compact phoneme/formant synthesizer with no external weights. The
+  deterministic `tone` engine is now only a test fixture.
+- `engine:"auto"` resolves explicitly: the system synthesizer when the host
+  probe succeeds, otherwise the offline model. `tone` is never implicit.
+- The system TTS backend uses WinRT `SpeechSynthesizer` on Windows and
+  `NSSpeechSynthesizer` on macOS (AIFF-C decoded in-core), replacing the
+  PowerShell `System.Speech` / `say` CLI paths.
+
+### Added
+
+- `core/local/src/audio/registry.rs` — capability registry (`CAPABILITIES`,
+  `CAPABILITY_SPECS`) as the single source of truth for `kylin_audio_capabilities()`;
+  the capabilities JSON now advertises the engines per capability.
+- `core/local/src/audio/mod.rs` — `AudioResult`, the capability result type
+  converted once in the FFI layer, plus AIFF/AIFF-C parsing.
+- `core/local/src/tts/engine.rs` — `TtsEngine` trait (`synthesize` / `stream`).
+
 ## v0.1.0 — 2026-11-06
 
 First release of **KylinAudio**, seeded from the KylinASR core (commit

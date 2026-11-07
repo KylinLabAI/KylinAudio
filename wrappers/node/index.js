@@ -50,11 +50,11 @@ const kylin_audio_asr_destroy = lib.func('void kylin_audio_asr_destroy(void*)');
 const kylin_audio_asr_recognize_v2 = lib.func(
   'int kylin_audio_asr_recognize_v2(void*, const int16_t*, int, int, char*, int, int64_t*, KylinSegment*, int)'
 );
-const kylin_last_error = lib.func('int kylin_last_error(char*, int)');
+const kylin_audio_last_error = lib.func('int kylin_audio_last_error(char*, int)');
 
 function lastError() {
   const buf = Buffer.alloc(4096);
-  kylin_last_error(buf, 4096);
+  kylin_audio_last_error(buf, 4096);
   return buf.toString('utf8').replace(/\0.*$/, '');
 }
 

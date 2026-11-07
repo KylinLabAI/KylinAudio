@@ -1,0 +1,161 @@
+//! Capability registry — the single source of truth for the capabilities the
+//! core advertises and the backends each capability can select.
+//!
+//! The C ABI (`kylin_audio_capabilities`) and the unified handle factory both
+//! read from this table instead of duplicating a capability list in strings.
+
+use std::sync::OnceLock;
+
+/// Capability identifiers advertised by the core, in display order.
+pub const CAPABILITIES: &[&str] = &["vad", "asr", "tts"];
+
+/// A backend a capability can select through `config_json`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BackendSpec {
+    /// Backend identifier (`energy`, `whisper_cpp`, `system`, `model`, `tone`, `cloud`).
+    pub id: &'static str,
+    /// Whether the backend runs without a network connection.
+    pub offline: bool,
+}
+
+/// One capability and its backends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CapabilitySpec {
+    pub id: &'static str,
+    pub backends: &'static [BackendSpec],
+}
+
+const VAD_BACKENDS: &[BackendSpec] = &[BackendSpec {
+    id: "energy",
+    offline: true,
+}];
+const ASR_BACKENDS: &[BackendSpec] = &[
+    BackendSpec {
+        id: "local",
+        offline: true,
+    },
+    BackendSpec {
+        id: "system",
+        offline: true,
+    },
+    BackendSpec {
+        id: "demo",
+        offline: true,
+    },
+    BackendSpec {
+        id: "cloud",
+        offline: false,
+    },
+];
+const TTS_BACKENDS: &[BackendSpec] = &[
+    BackendSpec {
+        id: "system",
+        offline: true,
+    },
+    BackendSpec {
+        id: "model",
+        offline: true,
+    },
+    BackendSpec {
+        id: "tone",
+        offline: true,
+    },
+];
+
+/// Every advertised capability with its backend list.
+pub const CAPABILITY_SPECS: &[CapabilitySpec] = &[
+    CapabilitySpec {
+        id: "vad",
+        backends: VAD_BACKENDS,
+    },
+    CapabilitySpec {
+        id: "asr",
+        backends: ASR_BACKENDS,
+    },
+    CapabilitySpec {
+        id: "tts",
+        backends: TTS_BACKENDS,
+    },
+];
+
+/// Whether `capability` is advertised by the core.
+pub fn is_known(capability: &str) -> bool {
+    CAPABILITIES.contains(&capability)
+}
+
+/// Look up a capability spec by identifier.
+pub fn spec(capability: &str) -> Option<&'static CapabilitySpec> {
+    CAPABILITY_SPECS.iter().find(|s| s.id == capability)
+}
+
+/// Whether a backend identifier belongs to `capability`.
+pub fn has_backend(capability: &str, backend: &str) -> bool {
+    spec(capability)
+        .map(|s| s.backends.iter().any(|b| b.id == backend))
+        .unwrap_or(false)
+}
+
+/// Capabilities JSON advertised by `kylin_audio_capabilities()`.
+///
+/// Shape: `{"capabilities":[…],"available":[…],"engines":{…},"encodings":[…],"version":"…"}`.
+pub fn capabilities_json() -> String {
+    let caps = json_array(CAPABILITIES);
+    let engines = CAPABILITY_SPECS
+        .iter()
+        .map(|spec| {
+            let ids: Vec<&str> = spec.backends.iter().map(|b| b.id).collect();
+            format!("\"{}\":{}", spec.id, json_array(&ids))
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{{\"capabilities\":{},\"available\":{},\"engines\":{{{}}},\"encodings\":[\"pcm_s16le\",\"wav\",\"utf8\"],\"version\":\"{}\"}}",
+        caps,
+        caps,
+        engines,
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+/// Cached capabilities JSON (built once per process).
+pub fn capabilities_json_cached() -> &'static str {
+    static JSON: OnceLock<String> = OnceLock::new();
+    JSON.get_or_init(capabilities_json)
+}
+
+fn json_array(items: &[&str]) -> String {
+    let quoted: Vec<String> = items.iter().map(|i| format!("\"{i}\"")).collect();
+    format!("[{}]", quoted.join(","))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_lists_the_advertised_capabilities() {
+        assert_eq!(CAPABILITIES, &["vad", "asr", "tts"]);
+        for cap in CAPABILITIES {
+            assert!(is_known(cap));
+            assert!(spec(cap).is_some());
+        }
+        assert!(!is_known("emotion"));
+    }
+
+    #[test]
+    fn tts_backends_include_the_offline_engines() {
+        for backend in ["system", "model", "tone"] {
+            assert!(has_backend("tts", backend), "missing tts backend {backend}");
+        }
+        assert!(!has_backend("tts", "cloud"));
+    }
+
+    #[test]
+    fn capabilities_json_advertises_every_capability_and_engine() {
+        let json = capabilities_json();
+        assert!(json.contains("\"capabilities\":[\"vad\",\"asr\",\"tts\"]"));
+        assert!(json.contains("\"engines\":{"));
+        assert!(json.contains("\"tts\":[\"system\",\"model\",\"tone\"]"));
+        assert!(json.contains("\"version\":\""));
+    }
+}
