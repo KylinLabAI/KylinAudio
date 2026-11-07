@@ -114,9 +114,12 @@ public final class KylinAudio {
     private let lastErrorFn: @convention(c) (UnsafeMutablePointer<CChar>?, Int32) -> Int32
     private let createFn: @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> UnsafeMutableRawPointer?
     private let destroyFn: @convention(c) (UnsafeMutableRawPointer?) -> Void
-    private let processFn: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CAudioBuffer>?, UnsafeMutablePointer<CAudioResult>?) -> Int32
-    private let processTextFn: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, UnsafeMutablePointer<CAudioResult>?) -> Int32
-    private let resultFreeFn: @convention(c) (UnsafeMutablePointer<CAudioResult>?) -> Void
+    // Struct pointers are declared as raw pointers: `@convention(c)` requires
+    // Objective-C-representable types, and Swift structs are not. Call sites pass
+    // `&value`, which bridges to the same address.
+    private let processFn: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Int32
+    private let processTextFn: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, UnsafeMutableRawPointer?) -> Int32
+    private let resultFreeFn: @convention(c) (UnsafeMutableRawPointer?) -> Void
 
     private let vadCreateFn: @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> UnsafeMutableRawPointer?
     private let vadDestroyFn: @convention(c) (UnsafeMutableRawPointer?) -> Void
@@ -129,7 +132,7 @@ public final class KylinAudio {
     private let asrProbeFn: @convention(c) (Int32) -> Int32
 
     private let ttsCreateFn: @convention(c) (UnsafePointer<CChar>?) -> UnsafeMutableRawPointer?
-    private let ttsSynthesizeFn: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, UnsafeMutablePointer<CAudioResult>?) -> Int32
+    private let ttsSynthesizeFn: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, UnsafeMutableRawPointer?) -> Int32
 
     private static let textCapacity = 4096
 
@@ -161,9 +164,9 @@ public final class KylinAudio {
         lastErrorFn = resolve("kylin_audio_last_error", (@convention(c) (UnsafeMutablePointer<CChar>?, Int32) -> Int32).self)
         createFn = resolve("kylin_audio_create", (@convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> UnsafeMutableRawPointer?).self)
         destroyFn = resolve("kylin_audio_destroy", (@convention(c) (UnsafeMutableRawPointer?) -> Void).self)
-        processFn = resolve("kylin_audio_process", (@convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CAudioBuffer>?, UnsafeMutablePointer<CAudioResult>?) -> Int32).self)
-        processTextFn = resolve("kylin_audio_process_text", (@convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, UnsafeMutablePointer<CAudioResult>?) -> Int32).self)
-        resultFreeFn = resolve("kylin_audio_result_free", (@convention(c) (UnsafeMutablePointer<CAudioResult>?) -> Void).self)
+        processFn = resolve("kylin_audio_process", (@convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Int32).self)
+        processTextFn = resolve("kylin_audio_process_text", (@convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, UnsafeMutableRawPointer?) -> Int32).self)
+        resultFreeFn = resolve("kylin_audio_result_free", (@convention(c) (UnsafeMutableRawPointer?) -> Void).self)
         vadCreateFn = resolve("kylin_audio_vad_create", (@convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> UnsafeMutableRawPointer?).self)
         vadDestroyFn = resolve("kylin_audio_vad_destroy", (@convention(c) (UnsafeMutableRawPointer?) -> Void).self)
         vadDetectFn = resolve("kylin_audio_vad_detect", (@convention(c) (UnsafeMutableRawPointer?, UnsafePointer<Int16>?, Int32, Int32, UnsafeMutablePointer<Int64>?, UnsafeMutablePointer<Int64>?, Int32) -> Int32).self)
@@ -173,7 +176,7 @@ public final class KylinAudio {
         asrRecognizeV2Fn = resolve("kylin_audio_asr_recognize_v2", (@convention(c) (UnsafeMutableRawPointer?, UnsafePointer<Int16>?, Int32, Int32, UnsafeMutablePointer<CChar>?, Int32, UnsafeMutablePointer<Int64>?, UnsafeMutableRawPointer?, Int32) -> Int32).self)
         asrProbeFn = resolve("kylin_audio_asr_probe", (@convention(c) (Int32) -> Int32).self)
         ttsCreateFn = resolve("kylin_audio_tts_create", (@convention(c) (UnsafePointer<CChar>?) -> UnsafeMutableRawPointer?).self)
-        ttsSynthesizeFn = resolve("kylin_audio_tts_synthesize", (@convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, UnsafeMutablePointer<CAudioResult>?) -> Int32).self)
+        ttsSynthesizeFn = resolve("kylin_audio_tts_synthesize", (@convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?, UnsafeMutableRawPointer?) -> Int32).self)
     }
 
     deinit {

@@ -1,0 +1,13 @@
+[package]
+name = "kylin-conformance-rust"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Cross-language conformance adapter for the KylinAudio Rust wrapper"
+
+# Build glue only: the adapter is a separate crate so `test/conformance/run.py`
+# can `cargo run` it without touching the published wrapper crate.
+[dependencies]
+kylin-audio = { path = "../../../../wrappers/rust" }
+
+[workspace]

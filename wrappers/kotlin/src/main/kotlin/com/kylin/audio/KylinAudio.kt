@@ -12,13 +12,13 @@ import com.sun.jna.Structure
 
 /** One recognized segment (KylinAudio AsrSegment). */
 @Structure.FieldOrder("text", "start_ms", "end_ms", "confidence")
-open class KylinSegment : Structure() {
+open class KylinSegment(p: Pointer? = null) : Structure(p) {
     @JvmField var text: ByteArray = ByteArray(256)
     @JvmField var start_ms: Long = 0
     @JvmField var end_ms: Long = 0
     @JvmField var confidence: Float = 0f
 
-    class ByValue : KylinSegment(), Structure.ByValue
+    class ByValue(p: Pointer? = null) : KylinSegment(p), Structure.ByValue
 }
 
 /** `KylinAudioBuffer`: caller-owned PCM/WAV bytes plus their format. */
@@ -48,7 +48,7 @@ interface KylinAudioLib : Library {
     fun kylin_audio_asr_destroy(handle: Pointer?)
     fun kylin_audio_asr_recognize_v2(
         handle: Pointer?, pcm: ShortArray?, n: Int, sampleRate: Int,
-        lang: ByteArray?, langCap: Int, durationMs: LongArray?, segs: Array<KylinSegment.ByValue?>, maxSegs: Int
+        lang: ByteArray?, langCap: Int, durationMs: LongArray?, segs: Pointer?, maxSegs: Int
     ): Int
     fun kylin_audio_last_error(out: ByteArray?, cap: Int): Int
 
@@ -86,13 +86,18 @@ class Asr(modelPath: String? = null, configJson: String? = null) : AutoCloseable
     fun recognizeV2(pcm: ShortArray, sampleRate: Int, maxSegments: Int = 256): AsrResult {
         val lang = ByteArray(64)
         val dur = LongArray(1)
-        val segs: Array<KylinSegment.ByValue?> = Array(maxSegments) { KylinSegment.ByValue() }
+        // JNA structure arrays must share one contiguous allocation. Pass a raw
+        // Pointer into a single Memory block and read each element back through
+        // `useMemory`, which keeps the bounds check satisfied on all JNA versions.
+        val stride = KylinSegment.ByValue().size().toLong()
+        val segs = Memory(stride * maxSegments)
         val rc = KylinAudioLib.INSTANCE.kylin_audio_asr_recognize_v2(
             handle, pcm, pcm.size, sampleRate, lang, 64, dur, segs, maxSegments
         )
         if (rc < 0) throw RuntimeException("kylin_audio_asr_recognize_v2 error $rc: " + lastError())
         val segments = (0 until rc).map { i ->
-            val s = segs[i]!!
+            val s = KylinSegment.ByValue(segs.share(i * stride))
+            s.read()
             AsrSegmentView(cstr(s.text), s.start_ms, s.end_ms, s.confidence)
         }
         return AsrResult(segments.joinToString(" ") { it.text }, cstr(lang), dur[0], segments)

@@ -30,6 +30,15 @@ All notable changes to this SDK are recorded here. Versions follow the
   converted once in the FFI layer, plus AIFF/AIFF-C parsing.
 - `core/local/src/tts/engine.rs` — `TtsEngine` trait (`synthesize` / `stream`).
 
+### Fixed
+
+- Kotlin wrapper `Asr.recognizeV2` now writes segments into one contiguous JNA
+  allocation; separately constructed `KylinSegment` elements tripped JNA's
+  backing-address check on every call.
+- Swift wrapper compiles under Swift 6: `@convention(c)` signatures use raw
+  pointers for `CAudioBuffer` / `CAudioResult` (local Swift structs are not
+  Objective-C-representable), with `&value` bridging preserved at call sites.
+
 ## v0.1.0 — 2026-11-06
 
 First release of **KylinAudio**, seeded from the KylinASR core (commit
