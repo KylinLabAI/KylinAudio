@@ -67,6 +67,8 @@ desktop binaries: the core ships inside the app package (`jniLibs` / `.framework
 | Kotlin | `e2e/Android/Kotlin/sampleAndroidKotlinTest` | `python e2e/Android/Kotlin/run_android_kotlin_e2e.py [--abi x86_64\|arm64-v8a]` |
 | Dart (Flutter) | `e2e/Android/Dart/sampleAndroidDartTest` | `python e2e/Android/Dart/run_android_dart_e2e.py [--abi x86_64\|arm64-v8a]` |
 | ArkTS (OHOS) | `e2e/Ohos/ArkTs/sampleOhosArkTsTest` | `python e2e/Ohos/ArkTs/run_ohos_arkts_e2e.py [--require-device]` |
+| Swift (iOS) | `e2e/Ios/Swift/sampleIosSwiftTest` | `python e2e/Ios/run_ios_e2e.py --lang swift` |
+| C (iOS) | `e2e/Ios/Cpp/sampleIosCppTest` | `python e2e/Ios/run_ios_e2e.py --lang cpp` |
 
 The Android drivers build the Rust core through `scripts/build.py` with
 `--platform android-<abi>` (cross-compiling with the NDK), stage the `.so`
@@ -111,6 +113,29 @@ Without an attached `hdc` target (and with no emulator image installed) the
 driver still builds, signs and verifies the HAP, prints the core/HAP hashes, and
 exits **2** with an explicit caveat — it never reports a device pass it did not
 observe. `--require-device` turns that caveat into a failure.
+
+**iOS (Swift, C).** Both cells link the core **statically** against the
+simulator slice of `KylinAudio.xcframework`; neither uses `dlopen`, which iOS
+forbids for a bundled library. The Swift cell imports `kylin_audio.h` with
+`-import-objc-header` rather than going through `wrappers/swift`, whose symbol
+resolution is the macOS `dlopen` path. The C cell references every declared
+export (ABI-04), so the static link itself proves the archive carries the whole
+surface.
+`run_ios_e2e.py` packages the xcframework through `scripts/build.py`, compiles
+each sample for `arm64-apple-ios13.0-simulator` with `xcrun`, spawns it in a
+booted simulator with `simctl spawn`, and validates the stream — no Xcode
+project, no app bundle.
+The cells are CLI harnesses, not the SwiftUI/XCTest apps plan §5.2 names: a
+hand-authored `.pbxproj` cannot be validated on this Windows host, and an
+XCTest bundle would run the same static link on the same simulator through an
+extra runner. The deviation is recorded in
+[`e2e/Ios/Swift/sampleIosSwiftTest/README.md`](Ios/Swift/sampleIosSwiftTest/README.md).
+Without macOS on arm64 (the xcframework only carries an arm64 simulator slice)
+the driver prints a CAVEAT and exits **2**; `--require-device` turns that into a
+failure, which is what the `e2e-ios-sim` CI job uses. On such a host
+`--host-smoke` still compiles the unchanged `main.c` against the host-native
+core and runs the 20 cases, which proves the case logic but not the iOS link
+path.
 
 **Windows host note.** Android and OHOS core builds on Windows must run from a
 short root (e.g. `C:\kw`), the same rule the core build already states: the whisper.cpp

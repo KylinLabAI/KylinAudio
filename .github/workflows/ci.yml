@@ -560,6 +560,38 @@ jobs:
           if-no-files-found: warn
 
   # ------------------------------------------------------------------
+  # iOS cells (Swift + C). macos-14 is arm64, which matches the arm64-only
+  # ios-simulator slice package_apple.sh produces; an x86_64 runner cannot
+  # execute it. The driver packages the xcframework, compiles both samples
+  # against it with xcrun, spawns them in a booted simulator and validates the
+  # streams. --require-device turns "no simulator runtime" into a failure.
+  # ------------------------------------------------------------------
+  e2e-ios-sim:
+    name: E2E iOS simulator (Swift + C)
+    runs-on: macos-14
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+      - name: Run both iOS cells on a simulator (script-owned)
+        run: python3 e2e/Ios/run_ios_e2e.py --require-device
+      - name: Upload E2E streams
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-ios-sim
+          path: ${{ runner.temp }}/kylinaudio/ios/**/e2e.jsonl
+          retention-days: 7
+          if-no-files-found: warn
+
+  # ------------------------------------------------------------------
   # P3 mobile deployment — the Apple xcframework (macOS + iOS slices) via
   # build.py, which drives scripts/package_apple.sh inside the single
   # artifact root (never the legacy dist/apple).
