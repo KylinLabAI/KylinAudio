@@ -1275,7 +1275,7 @@ def python_test(root, platform_slug, config, version):
     # (platform selection + publish slot derivation) so it is actually EXERCISED by CI
     # instead of only being runnable by hand.
     run([sys.executable, "-m", "pytest", "test/test_infra.py",
-         "test/test_build_targets.py", "-q"],
+         "test/test_build_targets.py", "test/test_symbol_contract.py", "-q"],
         cwd=REPO_ROOT, env=env)
     run([sys.executable, "test/run_test.py", "regression"], cwd=REPO_ROOT, env=env)
     run([sys.executable, "test/run_test.py", "benchmark",
