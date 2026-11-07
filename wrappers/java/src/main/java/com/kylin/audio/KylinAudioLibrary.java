@@ -2,7 +2,6 @@ package com.kylin.audio;
 
 import com.sun.jna.Library;
 import com.sun.jna.Native;
-import com.sun.jna.NativeLong;
 import com.sun.jna.Pointer;
 import com.sun.jna.Structure;
 
@@ -96,11 +95,11 @@ public interface KylinAudioLibrary extends Library {
     int kylin_audio_asr_stream_finalize(Pointer stream, byte[] outLanguage, int languageCapacity,
                                         long[] outDurationMs, Pointer segments, int maxSegments);
 
-    /** {@code KylinAudioBuffer}. */
+    /** {@code KylinAudioBuffer}. Zero-initialize, then point at caller-owned audio. */
     @Structure.FieldOrder({"data", "bytes", "sample_rate", "channels", "encoding"})
     class AudioBuffer extends Structure {
         public Pointer data;
-        public NativeLong bytes;
+        public long bytes;
         public int sample_rate;
         public short channels;
         public int encoding;
@@ -110,7 +109,7 @@ public interface KylinAudioLibrary extends Library {
     @Structure.FieldOrder({"data", "bytes", "text", "meta_json", "sample_rate", "channels", "encoding"})
     class AudioResult extends Structure {
         public Pointer data;
-        public NativeLong bytes;
+        public long bytes;
         public Pointer text;
         public Pointer meta_json;
         public int sample_rate;

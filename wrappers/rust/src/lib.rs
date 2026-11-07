@@ -182,7 +182,7 @@ impl Asr {
         if rc < 0 {
             return Err(format!("kylin_audio_asr_recognize_v2 error {}: {}", rc, self.last_error()));
         }
-        let segments = segs[..rc as usize]
+        let segments: Vec<AsrSegmentView> = segs[..rc as usize]
             .iter()
             .map(|s| AsrSegmentView {
                 text: unsafe { CStr::from_ptr(s.text.as_ptr()) }.to_string_lossy().into_owned(),

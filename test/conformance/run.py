@@ -14,10 +14,23 @@ for one language. Register runners in `_discover_runners()`; a language with no
 registered runner is simply not exercised, so `--lang all` degrades gracefully
 when a toolchain is absent.
 
+Two suites are available:
+
+- `real` (default) — the GC-P2 real-speech accuracy/contract layer above.
+- `sample` — builds and runs the `e2e/<Platform>/<Lang>/sample<Platform><Lang>Test`
+  programs from sdk-wrapper-e2e-plan.md §5, validates each sample's JSON-lines
+  stream against `e2e/contract.json`, and computes the cross-language
+  `PARITY-01…PARITY-03` cases from the samples' own outputs. A language whose
+  toolchain is absent is a visible `skip` with a reason (a hard failure under
+  `--strict`), never a silent pass.
+
 Usage:
     python test/conformance/run.py --lang python
     python test/conformance/run.py --lang all
     python test/conformance/run.py --lang python --suite real --model <ggml>
+    python test/conformance/run.py --suite sample --lang all
+    python test/conformance/run.py --suite sample --lang python,rust,java
+    python test/conformance/run.py --suite sample --lang all --strict
 
 Gate: needs a built `libkylin_audio` (KYLINAUDIO_LIB) and, for the real suite, a
 downloaded ggml model (KYLIN_ASR_MODEL / KYLINAUDIO_WHISPER_MODEL); otherwise the
@@ -26,10 +39,17 @@ run is skipped.
 import argparse
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(REPO_ROOT, "wrappers", "python"))
+_E2E_DIR = os.path.join(REPO_ROOT, "e2e")
+if _E2E_DIR not in sys.path:
+    sys.path.insert(0, _E2E_DIR)
+import e2e_contract  # noqa: E402
 FIXTURE_MANIFEST = os.path.join(REPO_ROOT, "test", "fixtures", "real_manifest.json")
 
 
@@ -121,14 +141,484 @@ def _check_shape(result):
     return problems
 
 
+# ---------------------------- sample suite (§5) -----------------------------
+#
+# Phase 1 of sdk-wrapper-e2e-plan.md registers one runner per desktop language.
+# A runner builds/starts the sample program in `e2e/<Platform>/<Lang>/` and its
+# stdout is validated against `e2e/contract.json`; the same records then feed the
+# cross-language PARITY cases. Missing toolchains are visible skips with a reason
+# (hard failures under --strict, per plan §6.3), never silent passes.
+
+PLATFORM_DIRS = {
+    "mac": "Mac", "win": "Win", "linux": "Linux",
+    "ios": "IOS", "android": "Android", "ohos": "Ohos",
+}
+LANG_DIRS = {
+    "cpp": "Cpp", "rust": "Rust", "python": "Python", "go": "Go", "node": "Node",
+    "java": "Java", "kotlin": "Kotlin", "dart": "Dart", "swift": "Swift",
+    "arkts": "ArkTs", "js-lite": "JsLite",
+}
+SAMPLE_LANGS = ("cpp", "rust", "python", "go", "node", "java", "kotlin")
+SAMPLE_TIMEOUT = 900
+PARITY_MS_TOLERANCE = 1
+PARITY_CONF_TOLERANCE = 0.01
+ENVVAR_LIB = "KYLINAUDIO_LIB"
+EXPECTED_V2_KEYS = {"fullText", "language", "durationMs", "segments", "count"}
+EXPECTED_SEGMENT_KEYS = {"text", "start_ms", "end_ms", "confidence"}
+
+
+def _sample_name(platform_dir, lang_dir):
+    return "sample%s%sTest" % (platform_dir, lang_dir)
+
+
+def _sample_path(platform, lang):
+    platform_dir = PLATFORM_DIRS.get(platform)
+    lang_dir = LANG_DIRS.get(lang)
+    if not platform_dir or not lang_dir:
+        return ""
+    return os.path.join(REPO_ROOT, "e2e", platform_dir, lang_dir,
+                        _sample_name(platform_dir, lang_dir))
+
+
+def _lib_name(platform):
+    return {
+        "mac": "libkylin_audio.dylib",
+        "win": "kylin_audio.dll",
+        "linux": "libkylin_audio.so",
+    }.get(platform, "libkylin_audio.so")
+
+
+def _resolve_library(platform):
+    """Resolve the concrete library file (KYLINAUDIO_LIB -> build tree -> none).
+
+    An explicitly set value is passed through unchanged so the sample's own
+    resolution order decides; only an unset variable triggers build-tree lookup.
+    """
+    name = _lib_name(platform)
+    value = os.environ.get("KYLINAUDIO_LIB", "")
+    if value:
+        if os.path.isfile(value):
+            return value
+        if os.path.isdir(value):
+            for sub in ("", "lib", os.path.join("lib", platform)):
+                candidate = os.path.join(value, sub, name)
+                if os.path.isfile(candidate):
+                    return candidate
+        return value
+    build_root = os.path.join(REPO_ROOT, "build")
+    if os.path.isdir(build_root):
+        for entry in sorted(os.listdir(build_root)):
+            for sub in ("bin", os.path.join("stage", "lib"), "lib"):
+                candidate = os.path.join(build_root, entry, "release", sub, name)
+                if os.path.isfile(candidate):
+                    return candidate
+    return ""
+
+
+def _find_jna_jar():
+    value = os.environ.get("JNA_JAR", "")
+    if value and os.path.isfile(value):
+        return value
+    maven = os.path.expanduser(os.path.join(
+        "~", ".m2", "repository", "net", "java", "dev", "jna", "jna",
+        "5.14.0", "jna-5.14.0.jar"))
+    if os.path.isfile(maven):
+        return maven
+    gradle = os.path.expanduser(os.path.join(
+        "~", ".gradle", "caches", "modules-2", "files-2.1",
+        "net.java.dev.jna", "jna"))
+    if os.path.isdir(gradle):
+        for root, _dirs, files in os.walk(gradle):
+            for entry in sorted(files):
+                if entry.startswith("jna-") and entry.endswith(".jar"):
+                    return os.path.join(root, entry)
+    return ""
+
+
+def _skip_reason(lang, sample_path):
+    """Return a human reason when this host cannot run `lang`, else ''."""
+    if lang == "python":
+        return ""
+    if lang == "cpp":
+        if not shutil.which("cmake"):
+            return "cmake not installed"
+        if not any(shutil.which(name) for name in
+                   ("cc", "gcc", "clang", "cl", "g++", "clang++")):
+            return "no C/C++ compiler"
+        return ""
+    if lang == "rust":
+        return "" if shutil.which("cargo") else "cargo not installed"
+    if lang == "go":
+        if not shutil.which("go"):
+            return "go not installed"
+        if not any(shutil.which(name) for name in ("gcc", "clang", "cc", "cl")):
+            return "cgo needs a C compiler (gcc/clang/cl)"
+        return ""
+    if lang == "node":
+        if not shutil.which("node"):
+            return "node not installed"
+        probe = subprocess.run([shutil.which("node"), "-e", "require.resolve('koffi')"],
+                               cwd=sample_path, capture_output=True, text=True, check=False)
+        return "" if probe.returncode == 0 else "koffi not installed (run npm install in the sample)"
+    if lang == "java":
+        if shutil.which("gradle"):
+            return ""
+        if not shutil.which("javac") or not shutil.which("java"):
+            return "gradle/javac not installed"
+        return "" if _find_jna_jar() else "JNA jar not found (set JNA_JAR)"
+    if lang == "kotlin":
+        return "" if shutil.which("gradle") else "gradle not installed"
+    return ""
+
+
+def _run_process(command, cwd, env):
+    try:
+        completed = subprocess.run(command, cwd=cwd, env=env, capture_output=True,
+                                   text=True, timeout=SAMPLE_TIMEOUT, check=False)
+        return {"returncode": completed.returncode, "stdout": completed.stdout,
+                "stderr": completed.stderr}
+    except subprocess.TimeoutExpired as exc:
+        return {"returncode": 124, "stdout": "", "stderr": "timeout: %s" % exc}
+    except OSError as exc:
+        return {"returncode": 127, "stdout": "", "stderr": "cannot execute: %s" % exc}
+
+
+def _find_built(build_dir, name):
+    for root, _dirs, files in os.walk(build_dir):
+        for entry in files:
+            if entry == name:
+                return os.path.join(root, entry)
+    return ""
+
+
+def _gradle_run(lang, sample_path, env):
+    """Run a Gradle sample without writing build/.gradle into the repo tree."""
+    root = os.path.join(tempfile.gettempdir(), "kylin-e2e")
+    gradle_env = dict(env, KYLIN_SAMPLE_BUILD_DIR=os.path.join(root, "gradle-%s" % lang))
+    return _run_process([shutil.which("gradle"), "run", "--quiet", "--no-daemon",
+                         "--console=plain",
+                         "--project-cache-dir", os.path.join(root, "gradle-cache-%s" % lang)],
+                        sample_path, gradle_env)
+
+
+def _execute_sample(lang, platform, sample_path, env):
+    """Build/start one sample. Returns {'skip': reason} or a process result."""
+    platform_dir = PLATFORM_DIRS[platform]
+    lang_dir = LANG_DIRS[lang]
+    name = _sample_name(platform_dir, lang_dir)
+    if lang == "python":
+        return _run_process([sys.executable, os.path.join(sample_path, "sample.py")],
+                            sample_path, env)
+    if lang == "rust":
+        target = os.path.join(tempfile.gettempdir(), "kylin-e2e",
+                              "rust-%s" % platform)
+        rust_env = dict(env, CARGO_TARGET_DIR=target)
+        manifest = os.path.join(sample_path, "Cargo.toml")
+        return _run_process([shutil.which("cargo"), "run", "--release", "--quiet",
+                             "--manifest-path", manifest], sample_path, rust_env)
+    if lang == "go":
+        return _run_process([shutil.which("go"), "run", "."], sample_path, env)
+    if lang == "node":
+        return _run_process([shutil.which("node"), os.path.join(sample_path, "index.js")],
+                            sample_path, env)
+    if lang == "cpp":
+        build_dir = os.path.join(tempfile.gettempdir(), "kylin-e2e",
+                                 "cpp-%s" % platform)
+        os.makedirs(build_dir, exist_ok=True)
+        configure = _run_process([shutil.which("cmake"), "-S", sample_path, "-B",
+                                  build_dir, "-DCMAKE_BUILD_TYPE=Release"],
+                                 sample_path, env)
+        if configure["returncode"] != 0:
+            return configure
+        build = _run_process([shutil.which("cmake"), "--build", build_dir,
+                              "--config", "Release"], sample_path, env)
+        if build["returncode"] != 0:
+            return build
+        executable = _find_built(build_dir, name + (".exe" if platform == "win" else ""))
+        if not executable:
+            return {"returncode": 127, "stdout": "",
+                    "stderr": "built executable %s not found under %s" % (name, build_dir)}
+        return _run_process([executable], sample_path, env)
+    if lang == "java":
+        gradle = shutil.which("gradle")
+        if gradle:
+            return _gradle_run(lang, sample_path, env)
+        jar = _find_jna_jar()
+        classes = os.path.join(tempfile.gettempdir(), "kylin-e2e", "java")
+        os.makedirs(classes, exist_ok=True)
+        sources = []
+        for root, _dirs, files in os.walk(sample_path):
+            sources += [os.path.join(root, f) for f in files if f.endswith(".java")]
+        wrapper_root = os.path.join(REPO_ROOT, "wrappers", "java", "src", "main", "java")
+        for root, _dirs, files in os.walk(wrapper_root):
+            sources += [os.path.join(root, f) for f in files if f.endswith(".java")]
+        compile_step = _run_process([shutil.which("javac"), "-encoding", "UTF-8",
+                                     "-d", classes, "-cp", jar] + sources,
+                                    REPO_ROOT, env)
+        if compile_step["returncode"] != 0:
+            return compile_step
+        main_class = "com.kylin.e2e.Sample%s%sTest" % (platform_dir, lang_dir)
+        return _run_process([shutil.which("java"), "-cp", classes + os.pathsep + jar,
+                             main_class], sample_path, env)
+    if lang == "kotlin":
+        return _gradle_run(lang, sample_path, env)
+    return {"skip": "no sample runner registered for this language"}
+
+
+def _case_detail(records, case):
+    for record in records:
+        if record.get("case") == case and record.get("status") == "pass":
+            detail = record.get("detail")
+            return detail if isinstance(detail, dict) else {}
+    return None
+
+
+def _norm_text(value):
+    return " ".join(value.split()) if isinstance(value, str) else ""
+
+
+def _parity_record(case, problems, detail, reason=None):
+    if reason:
+        return {"case": case, "status": "skip", "reason": reason}
+    if problems:
+        return {"case": case, "status": "fail",
+                "detail": dict(detail, error="; ".join(problems))}
+    return {"case": case, "status": "pass", "detail": detail}
+
+
+def compute_parity(runs):
+    """Compute PARITY-01…PARITY-03 from validated per-language sample runs.
+
+    `runs` maps lang -> {'records': [...], 'summary': {...}, 'problems': [...]}.
+    Only a language whose whole 20-case stream passed contributes; anything else
+    was already reported as a sample failure/skip.
+    """
+    eligible = {}
+    for lang in sorted(runs):
+        run = runs[lang]
+        summary = run.get("summary")
+        if not summary or not summary.get("ok") or run.get("problems"):
+            continue
+        candidates = {}
+        for case in ("FUNC-05", "FUNC-08"):
+            detail = _case_detail(run["records"], case)
+            if detail is not None:
+                candidates[case] = detail
+        if candidates:
+            eligible[lang] = candidates
+
+    # PARITY-01 — ASR parity (fullText, segment count, timestamps, confidence).
+    asr = [(lang, entry["FUNC-05"]) for lang, entry in eligible.items()
+           if "FUNC-05" in entry]
+    if len(asr) < 2:
+        p01 = _parity_record("PARITY-01", [], {}, reason=(
+            "needs >= 2 languages with a passed FUNC-05 (have %d)" % len(asr)))
+    else:
+        ref_lang, ref = asr[0]
+        problems = []
+        for lang, detail in asr[1:]:
+            if _norm_text(ref.get("fullText")) != _norm_text(detail.get("fullText")):
+                problems.append("%s fullText differs from %s" % (lang, ref_lang))
+            ref_segments = ref.get("segments") if isinstance(ref.get("segments"), list) else []
+            segments = detail.get("segments") if isinstance(detail.get("segments"), list) else []
+            if len(ref_segments) != len(segments):
+                problems.append("%s segment count %d != %d (%s)"
+                                % (lang, len(segments), len(ref_segments), ref_lang))
+                continue
+            for index, (left, right) in enumerate(zip(ref_segments, segments)):
+                if not isinstance(left, dict) or not isinstance(right, dict):
+                    problems.append("%s segment %d is not an object" % (lang, index))
+                    continue
+                if _norm_text(right.get("text")) != _norm_text(left.get("text")):
+                    problems.append("%s segment %d text differs from %s"
+                                    % (lang, index, ref_lang))
+                for field in ("start_ms", "end_ms"):
+                    if abs(int(left.get(field, 0)) - int(right.get(field, 0))) > PARITY_MS_TOLERANCE:
+                        problems.append("%s segment %d %s differs by > %d ms"
+                                        % (lang, index, field, PARITY_MS_TOLERANCE))
+                try:
+                    delta = abs(float(left.get("confidence", 0))
+                                - float(right.get("confidence", 0)))
+                except (TypeError, ValueError):
+                    delta = 1.0
+                if delta > PARITY_CONF_TOLERANCE:
+                    problems.append("%s segment %d confidence differs by > %.2f"
+                                    % (lang, index, PARITY_CONF_TOLERANCE))
+        p01 = _parity_record("PARITY-01", problems, {
+            "languages": [lang for lang, _entry in asr],
+            "fullText": _norm_text(ref.get("fullText")),
+            "segments": len(ref.get("segments") or []),
+        })
+
+    # PARITY-02 — TTS parity (deterministic tone engine: identical WAV bytes).
+    tts = [(lang, entry["FUNC-08"]) for lang, entry in eligible.items()
+           if "FUNC-08" in entry]
+    if len(tts) < 2:
+        p02 = _parity_record("PARITY-02", [], {}, reason=(
+            "needs >= 2 languages with a passed FUNC-08 (have %d)" % len(tts)))
+    else:
+        ref_lang, ref = tts[0]
+        problems = []
+        for lang, detail in tts[1:]:
+            if detail.get("bytes") != ref.get("bytes"):
+                problems.append("%s WAV bytes %r != %r (%s)"
+                                % (lang, detail.get("bytes"), ref.get("bytes"), ref_lang))
+            if detail.get("sha256") != ref.get("sha256"):
+                problems.append("%s WAV sha256 differs from %s" % (lang, ref_lang))
+            for field in ("sample_rate", "channels", "encoding"):
+                if detail.get(field) != ref.get(field):
+                    problems.append("%s %s %r != %r" % (lang, field, detail.get(field),
+                                                        ref.get(field)))
+        p02 = _parity_record("PARITY-02", problems, {
+            "languages": [lang for lang, _entry in tts],
+            "bytes": ref.get("bytes"),
+            "sha256": ref.get("sha256"),
+        })
+
+    # PARITY-03 — recognize_v2 shape parity (no language-specific renaming).
+    shapes = []
+    problems = []
+    for lang, entry in eligible.items():
+        detail = entry.get("FUNC-05")
+        if detail is None:
+            continue
+        keys = set(detail.keys())
+        segment_keys = set()
+        segments = detail.get("segments")
+        if isinstance(segments, list) and segments and isinstance(segments[0], dict):
+            segment_keys = set(segments[0].keys())
+        shapes.append((lang, keys, segment_keys))
+        if keys != EXPECTED_V2_KEYS:
+            problems.append("%s FUNC-05 keys %s != contract %s"
+                            % (lang, sorted(keys), sorted(EXPECTED_V2_KEYS)))
+        if segment_keys != EXPECTED_SEGMENT_KEYS:
+            problems.append("%s segment keys %s != contract %s"
+                            % (lang, sorted(segment_keys), sorted(EXPECTED_SEGMENT_KEYS)))
+    if len(shapes) < 2:
+        p03 = _parity_record("PARITY-03", [], {}, reason=(
+            "needs >= 2 languages with a passed FUNC-05 (have %d)" % len(shapes)))
+    else:
+        reference = shapes[0]
+        for lang, keys, segment_keys in shapes[1:]:
+            if keys != reference[1] or segment_keys != reference[2]:
+                problems.append("%s shape differs from %s" % (lang, reference[0]))
+        p03 = _parity_record("PARITY-03", problems, {
+            "languages": [lang for lang, _keys, _segment_keys in shapes],
+            "fields": sorted(reference[1]),
+            "segment_fields": sorted(reference[2]),
+        })
+
+    # PARITY-04 (error-string parity) is registered with the Phase 4 full matrix.
+    p04 = _parity_record("PARITY-04", [], {}, reason=(
+        "error-string parity is registered in Phase 4 (full runnable matrix)"))
+
+    return [p01, p02, p03, p04]
+
+
+def _sample_main(args):
+    library = _resolve_library(args.platform)
+    if not library:
+        print("SKIP: no libkylin_audio (set KYLINAUDIO_LIB or build first)")
+        return 1 if args.strict else 0
+    langs = [entry.strip() for entry in args.lang.split(",") if entry.strip()]
+    if args.lang == "all":
+        langs = list(SAMPLE_LANGS)
+    env = dict(os.environ)
+    env[ENVVAR_LIB] = library
+    print("[conformance] sample suite platform=%s library=%s"
+          % (args.platform, library))
+
+    runs = {}
+    failures = 0
+    skipped = 0
+    for lang in langs:
+        sample_path = _sample_path(args.platform, lang)
+        if lang not in SAMPLE_LANGS:
+            print("[%s] skip (no sample registered for this language)" % lang)
+            skipped += 1
+            failures += 1 if args.strict else 0
+            continue
+        if not os.path.isdir(sample_path):
+            print("[%s] skip (sample directory missing)" % lang)
+            skipped += 1
+            failures += 1 if args.strict else 0
+            continue
+        reason = _skip_reason(lang, sample_path)
+        if reason:
+            print("[%s] skip (%s)" % (lang, reason))
+            skipped += 1
+            failures += 1 if args.strict else 0
+            continue
+        outcome = _execute_sample(lang, args.platform, sample_path, env)
+        if "skip" in outcome:
+            print("[%s] skip (%s)" % (lang, outcome["skip"]))
+            skipped += 1
+            failures += 1 if args.strict else 0
+            continue
+        records, summary, problems = e2e_contract.validate_stream(outcome["stdout"])
+        if summary is None:
+            problems.append("no terminal summary (exit %d)" % outcome["returncode"])
+        else:
+            required = e2e_contract.required_exit_code(summary)
+            if outcome["returncode"] != required:
+                problems.append("exit code %d != %d required by summary"
+                                % (outcome["returncode"], required))
+            if summary.get("ok") is not True or summary.get("failed", 0) != 0:
+                problems.append("sample reported ok=%r with %s failed case(s)"
+                                % (summary.get("ok"), summary.get("failed")))
+        runs[lang] = {"records": records, "summary": summary, "problems": problems}
+        if problems:
+            failures += 1
+            print("[%s] FAIL — stream does not match e2e/contract.json" % lang)
+            for problem in problems[:8]:
+                print("    %s" % problem)
+            for line in (outcome.get("stderr") or "").strip().splitlines()[-6:]:
+                print("    stderr: %s" % line)
+        else:
+            print("[%s] ok (%d cases, %d skipped)"
+                  % (lang, summary["cases"], summary["skipped"]))
+
+    for record in compute_parity(runs):
+        status = record["status"]
+        if status == "fail":
+            failures += 1
+        elif status == "skip":
+            failures += 1 if args.strict else 0
+        line = "%s %s" % (record["case"], status)
+        if status == "skip":
+            line += " (%s)" % record["reason"]
+        elif status == "fail":
+            line += " — %s" % record["detail"]["error"]
+        else:
+            line += " (%s)" % ", ".join(record["detail"].get("languages", []))
+        print(line)
+
+    if not runs:
+        print("SKIP: no sample language is runnable on this host (%d skipped)" % skipped)
+        return 1 if failures else 0
+    if failures:
+        print("SAMPLE SUITE FAILED: %d problem(s)" % failures)
+        return 1
+    print("SAMPLE SUITE OK (%d language(s) executed, %d skipped)"
+          % (len(runs), skipped))
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description="KylinAudio cross-language conformance")
     ap.add_argument("--lang", default="all", help="wrapper language(s) or 'all'")
-    ap.add_argument("--suite", default="real", help="fixture suite (real)")
+    ap.add_argument("--suite", default="real", help="fixture suite (real | sample)")
+    ap.add_argument("--platform", default="mac",
+                    help="platform cell for the sample suite (mac | win | linux | ...)")
+    ap.add_argument("--strict", action="store_true",
+                    help="treat a missing toolchain / parity skip as a failure (§6.3)")
     ap.add_argument("--model", default="",
                     help="ggml model path (real suite); also read from "
                          "KYLIN_ASR_MODEL / KYLINAUDIO_WHISPER_MODEL")
     args = ap.parse_args()
+
+    if args.suite == "sample":
+        return _sample_main(args)
 
     RUNNERS = _discover_runners()
 

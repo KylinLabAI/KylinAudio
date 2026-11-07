@@ -1,0 +1,21 @@
+[package]
+name = "sampleMacRustTest"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone sample: keep it out of the repo-level workspace so the single
+# build entry (`scripts/build.py`) stays the only way the SDK itself is built.
+[workspace]
+
+[[bin]]
+name = "sampleMacRustTest"
+path = "src/main.rs"
+
+[dependencies]
+libloading = "0.8"
+sha2 = "0.10"
+kylin-audio = { path = "../../../../wrappers/rust" }
+
+[profile.release]
+panic = "abort"
