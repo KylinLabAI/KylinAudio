@@ -88,11 +88,6 @@ mod ffi {
             config_json: *const c_char,
         ) -> *mut KylinAudioStream;
         pub fn kylin_audio_stream_destroy(h: *mut KylinAudioStream);
-        pub fn kylin_audio_stream_feed(
-            h: *mut KylinAudioStream,
-            input: *const KylinAudioBuffer,
-            out: *mut KylinAudioResult,
-        ) -> c_int;
         pub fn kylin_audio_stream_feed_text(
             h: *mut KylinAudioStream,
             text: *const c_char,
@@ -225,41 +220,53 @@ mod pipeline {
         })?
     }
 
-    /// Streaming TTS lifecycle: create → feed (2 chunks) → finalize.
-    /// Returns the chunk byte counts and the final WAV size.
-    pub fn tts_stream(parts: &[&str]) -> Result<Vec<usize>, String> {
-        let cap = cstring("tts");
-        let cfg = cstring(r#"{"engine":"tone"}"#);
-        let stream = unsafe { kylin_audio_stream_create(cap.as_ptr(), cfg.as_ptr()) };
-        if stream.is_null() {
-            return Err(format!("stream_create(tts) failed: {}", last_error()));
-        }
-        let mut chunk_sizes = Vec::new();
-        let mut failure = None;
-        for part in parts {
-            let mut out = KylinAudioResult::default();
-            let c_text = cstring(part);
-            let rc = unsafe { kylin_audio_stream_feed_text(stream, c_text.as_ptr(), &mut out) };
-            chunk_sizes.push(out.bytes);
-            unsafe { kylin_audio_result_free(&mut out) };
-            if rc != 0 {
-                failure = Some(format!("stream feed failed ({rc}): {}", last_error()));
-                break;
+    /// One live streaming handle, so the UI can show a real idle → streaming →
+    /// finalized transition instead of a cosmetic flag.
+    pub struct StreamSession {
+        handle: *mut KylinAudioStream,
+        chunks: Vec<usize>,
+    }
+
+    impl StreamSession {
+        pub fn new(handle: *mut KylinAudioStream) -> Self {
+            StreamSession {
+                handle,
+                chunks: Vec::new(),
             }
         }
-        if failure.is_none() {
+
+        pub fn feed(&mut self, text: &str) -> Result<usize, String> {
+            let c_text = cstring(text);
             let mut out = KylinAudioResult::default();
-            let rc = unsafe { kylin_audio_stream_finalize(stream, &mut out) };
-            if rc != 0 {
-                failure = Some(format!("stream finalize failed ({rc}): {}", last_error()));
-            }
-            chunk_sizes.push(out.bytes);
+            let rc = unsafe { kylin_audio_stream_feed_text(self.handle, c_text.as_ptr(), &mut out) };
+            let bytes = out.bytes;
             unsafe { kylin_audio_result_free(&mut out) };
+            if rc != 0 {
+                return Err(format!("stream feed failed ({rc}): {}", last_error()));
+            }
+            self.chunks.push(bytes);
+            Ok(bytes)
         }
-        unsafe { kylin_audio_stream_destroy(stream) };
-        match failure {
-            Some(err) => Err(err),
-            None => Ok(chunk_sizes),
+
+        pub fn finalize(mut self) -> Result<Vec<usize>, String> {
+            let mut out = KylinAudioResult::default();
+            let rc = unsafe { kylin_audio_stream_finalize(self.handle, &mut out) };
+            let bytes = out.bytes;
+            unsafe { kylin_audio_result_free(&mut out) };
+            self.chunks.push(bytes);
+            if rc != 0 {
+                return Err(format!("stream finalize failed ({rc}): {}", last_error()));
+            }
+            Ok(std::mem::take(&mut self.chunks))
+        }
+    }
+
+    impl Drop for StreamSession {
+        fn drop(&mut self) {
+            if !self.handle.is_null() {
+                unsafe { kylin_audio_stream_destroy(self.handle) };
+                self.handle = std::ptr::null_mut();
+            }
         }
     }
 }
@@ -317,6 +324,7 @@ mod app {
         asr_text: String,
         asr_meta: String,
         tts_log: Vec<String>,
+        stream: Option<pipeline::StreamSession>,
         stream_state: StreamState,
         stream_log: Vec<String>,
     }
@@ -332,6 +340,7 @@ mod app {
                 asr_text: String::new(),
                 asr_meta: String::new(),
                 tts_log: Vec::new(),
+                stream: None,
                 stream_state: StreamState::Idle,
                 stream_log: Vec::new(),
             };
@@ -398,19 +407,49 @@ mod app {
         }
 
         fn start_stream(&mut self) {
+            self.stream = None;
+            self.stream_log.clear();
+            let cap = std::ffi::CString::new("tts").expect("capability");
+            let cfg = std::ffi::CString::new(r#"{"engine":"tone"}"#).expect("config");
+            let handle = unsafe { ffi::kylin_audio_stream_create(cap.as_ptr(), cfg.as_ptr()) };
+            if handle.is_null() {
+                self.stream_state = StreamState::Idle;
+                self.stream_log
+                    .push(format!("stream_create failed: {}", ffi::last_error()));
+                return;
+            }
+            self.stream = Some(pipeline::StreamSession::new(handle));
             self.stream_state = StreamState::Streaming;
             self.stream_log
-                .push("stream created; feeding two text chunks".to_string());
+                .push("state idle -> streaming; handle created".to_string());
+        }
+
+        fn feed_stream(&mut self) {
+            let Some(session) = self.stream.as_mut() else {
+                self.stream_log
+                    .push("feed ignored: no live stream (press Start)".to_string());
+                return;
+            };
+            match session.feed("Kylin") {
+                Ok(bytes) => self
+                    .stream_log
+                    .push(format!("fed chunk: {bytes} bytes (state streaming)")),
+                Err(e) => self.stream_log.push(e),
+            }
         }
 
         fn finish_stream(&mut self) {
-            let parts = ["Kylin", "Audio"];
-            match pipeline::tts_stream(&parts) {
+            let Some(session) = self.stream.take() else {
+                self.stream_log
+                    .push("finalize ignored: no live stream (press Start)".to_string());
+                return;
+            };
+            match session.finalize() {
                 Ok(sizes) => {
                     self.stream_state = StreamState::Finalized;
                     let total: usize = sizes.iter().sum();
                     self.stream_log.push(format!(
-                        "chunk bytes {sizes:?} (total {total}); final state {}",
+                        "chunk bytes {sizes:?} (total {total}); state streaming -> {}",
                         self.stream_state.label()
                     ));
                 }
@@ -422,8 +461,11 @@ mod app {
         }
 
         fn reset_stream(&mut self) {
+            self.stream = None;
             self.stream_state = StreamState::Idle;
             self.stream_log.clear();
+            self.stream_log
+                .push("handle destroyed; state -> idle".to_string());
         }
     }
 
@@ -500,7 +542,10 @@ mod app {
                         if ui.button("Start").clicked() {
                             self.start_stream();
                         }
-                        if ui.button("Feed + finalize").clicked() {
+                        if ui.button("Feed chunk").clicked() {
+                            self.feed_stream();
+                        }
+                        if ui.button("Finalize").clicked() {
                             self.finish_stream();
                         }
                         if ui.button("Reset").clicked() {
@@ -533,7 +578,7 @@ mod tests {
         }
         for cap in ["vad", "asr", "tts"] {
             let rc = ffi::probe(cap);
-            assert!(rc == 0 || rc == 1, "probe({cap}) returned {rc}");
+            assert_eq!(rc, 0, "probe({cap}) = {rc}: capability not available");
         }
         assert_eq!(ffi::probe("emotion"), -2);
     }

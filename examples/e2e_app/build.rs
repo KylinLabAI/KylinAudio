@@ -23,20 +23,24 @@ fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let repo = manifest.join("..").join("..");
 
+    // Re-resolve when the library or its declaration changes, not just when the
+    // environment changes, so a fresh core build is picked up by the next build.
+    println!("cargo:rerun-if-changed={}", repo.join("kylinartifacts.json").display());
+    println!("cargo:rerun-if-changed={}", repo.join("vendor").display());
+    println!("cargo:rerun-if-changed={}", repo.join("build").display());
+    if let Ok(file) = env::var("KYLINAUDIO_LIB") {
+        println!("cargo:rerun-if-changed={file}");
+    }
+
     match resolve(&repo) {
         Some(lib) => {
             let dir = lib.parent().expect("library has a parent directory");
             println!("cargo:rustc-link-search=native={}", dir.display());
-            if lib.extension().and_then(|e| e.to_str()) == Some("a") {
-                println!("cargo:rustc-link-lib=static=kylin_audio");
-                // The static archive pulls in the bundled ggml backend.
-                if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-                    println!("cargo:rustc-link-lib=framework=Accelerate");
-                }
-            } else {
-                println!("cargo:rustc-link-lib=dylib=kylin_audio");
-                // Let the built binary find a pulled/vendored dylib without
-                // DYLD_LIBRARY_PATH; harmless on Windows.
+            println!("cargo:rustc-link-lib=dylib=kylin_audio");
+            // Let the built binary find a pulled/vendored dylib without
+            // DYLD_LIBRARY_PATH. Not valid for MSVC, which uses the DLL's
+            // import library next to the binary instead.
+            if env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("unix") {
                 println!("cargo:rustc-link-arg=-Wl,-rpath,{}", dir.display());
             }
             println!("cargo:rustc-cfg=has_kylinaudio_lib");
@@ -122,7 +126,11 @@ fn json_link(text: &str) -> Option<String> {
 fn platform_slug() -> String {
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
-    let arch = if arch == "x86_64" { "x64" } else { arch.as_str() };
+    let arch = match arch.as_str() {
+        "x86_64" => "x64".to_string(),
+        "aarch64" | "arm64" => "arm64".to_string(),
+        other => other.to_string(),
+    };
     match os.as_str() {
         "macos" => format!("darwin-{arch}"),
         "windows" => format!("windows-{arch}"),
@@ -146,25 +154,15 @@ fn find_build_output(build: &Path, slug: &str) -> Option<PathBuf> {
         Vec::new()
     };
     for root in &roots {
-        // Prefer a shared library across every output folder before any archive:
-        // a static archive needs the platform's math framework flags, which only
-        // the published dylib/so/dll avoids.
+        // Only shared libraries are linkable without extra platform framework
+        // flags; a static archive falls through to the cfg-off warning instead of
+        // failing the link with undefined C++ runtime symbols.
         for sub in ["bin", "lib", "stage/lib"] {
-            if let Some(hit) = find_dynamic(&root.join(sub)) {
+            if let Some(hit) = find_in(&root.join(sub)) {
                 return Some(hit);
             }
         }
-        if let Some(hit) = find_dynamic(root) {
-            return Some(hit);
-        }
-    }
-    for root in &roots {
-        for sub in ["lib", "stage/lib", "bin"] {
-            if let Some(hit) = find_static(&root.join(sub)) {
-                return Some(hit);
-            }
-        }
-        if let Some(hit) = find_static(root) {
+        if let Some(hit) = find_in(root) {
             return Some(hit);
         }
     }
@@ -172,18 +170,7 @@ fn find_build_output(build: &Path, slug: &str) -> Option<PathBuf> {
 }
 
 fn find_in(dir: &Path) -> Option<PathBuf> {
-    find_dynamic(dir).or_else(|| find_static(dir))
-}
-
-fn find_dynamic(dir: &Path) -> Option<PathBuf> {
     ["libkylin_audio.dylib", "libkylin_audio.so", "kylin_audio.dll"]
-        .iter()
-        .map(|name| dir.join(name))
-        .find(|candidate| candidate.is_file())
-}
-
-fn find_static(dir: &Path) -> Option<PathBuf> {
-    ["libkylin_audio.a", "kylin_audio.lib"]
         .iter()
         .map(|name| dir.join(name))
         .find(|candidate| candidate.is_file())
