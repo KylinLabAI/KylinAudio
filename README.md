@@ -38,7 +38,7 @@ KylinAudio/
 │   ├── native/      #   per-platform FFI glue (ios/macos/android/ohos/windows)
 │   └── cloud/       #   cloud ASR (placeholder, v0.1.0 not implemented)
 ├── wrappers/        # thin per-language packages, delegate to core
-├── examples/        # integration demos (core_only, c_example, python_example)
+├── examples/        # integration demos (core_only, c_example, e2e_app, python_example, tts_example)
 ├── test/            # centralized tests (core + wrappers layered)
 ├── e2e/             # cross-language E2E samples + shared contract/fixture
 ├── docs/            # architecture + API docs (pointer to draft)
