@@ -652,6 +652,16 @@ pub extern "C" fn kylin_audio_last_error(out: *mut c_char, cap: c_int) -> c_int 
     }
 }
 
+/// Deprecated compatibility alias for [`kylin_audio_last_error`].
+///
+/// The pre-rename symbol is still bound by the C++ example, Node, Go, Kotlin,
+/// ArkTS, js-lite, Dart and Rust wrappers. Keep it exported so those bindings
+/// resolve; new code calls `kylin_audio_last_error`.
+#[no_mangle]
+pub extern "C" fn kylin_last_error(out: *mut c_char, cap: c_int) -> c_int {
+    kylin_audio_last_error(out, cap)
+}
+
 // =========================================================================
 // Unified capability API (KylinAudio §2)
 // =========================================================================

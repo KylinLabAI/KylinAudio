@@ -241,6 +241,12 @@ int kylin_audio_asr_stream_finalize(KylinAsrStreamHandle* h,
  *  1 if no error is pending (writes an empty string). */
 int kylin_audio_last_error(char* out, int cap);
 
+/** Deprecated compatibility alias for `kylin_audio_last_error` (same signature).
+ *  Exported because legacy bindings (C++ example, Node, Go, Kotlin, ArkTS,
+ *  js-lite, Dart, Rust) resolve this pre-rename symbol. New code should call
+ *  `kylin_audio_last_error`. */
+int kylin_last_error(char* out, int cap);
+
 #ifdef __cplusplus
 }
 #endif
