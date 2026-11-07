@@ -711,6 +711,28 @@ def _wrapper_sysroot(wrapper):
     return candidate if candidate.is_dir() else None
 
 
+def _libclang_dir(ndk_bin):
+    """Directory holding a libclang loadable by bindgen, or None.
+
+    Linux/macOS NDKs bundle libclang next to the cross compilers; the Windows
+    NDK does not. Probe, in order: the NDK itself, `LLVM_HOME`, and the
+    directory of the `clang` found on PATH. Returning None deliberately lets
+    bindgen emit its own "set LIBCLANG_PATH" failure instead of us inventing a
+    path that does not exist.
+    """
+    names = ("libclang.dll", "libclang.so", "libclang.so.1", "libclang.dylib")
+    candidates = [Path(ndk_bin)]
+    if os.environ.get("LLVM_HOME"):
+        candidates.append(Path(os.environ["LLVM_HOME"]) / "bin")
+    clang = shutil.which("clang")
+    if clang:
+        candidates.append(Path(clang).resolve().parent)
+    for candidate in candidates:
+        if any((candidate / name).is_file() for name in names):
+            return candidate
+    return None
+
+
 def _cross_c_toolchain(triple):
     """C/C++ cross toolchain for a non-host target (skill Rule 23).
 
@@ -728,8 +750,16 @@ def _cross_c_toolchain(triple):
     """
     env = {}
     slug = triple.replace("-", "_")
+    # Android triples differ only by ABI/clang prefix; the rest of the NDK
+    # wiring is identical, so one table drives all registered Android targets
+    # instead of a per-arch copy (a missing entry is a fail-closed lookup).
+    android_abis = {
+        "aarch64-linux-android": ("arm64-v8a", "aarch64-linux-android"),
+        "x86_64-linux-android": ("x86_64", "x86_64-linux-android"),
+    }
 
-    if triple == "aarch64-linux-android":
+    if triple in android_abis:
+        abi, clang_prefix = android_abis[triple]
         ndk = os.environ.get("ANDROID_NDK_HOME")
         if not ndk:
             fail("android build needs ANDROID_NDK_HOME (absolute NDK root). "
@@ -741,19 +771,35 @@ def _cross_c_toolchain(triple):
         bindir = Path(ndk) / "toolchains" / "llvm" / "prebuilt" / prebuilt / "bin"
         # The NDK ships API-suffixed wrappers (aarch64-linux-android<NN>-clang) and
         # NO unsuffixed one, so cc-rs's default lookup can never find it: pick the
-        # highest available API level.
-        clangs = sorted(bindir.glob("aarch64-linux-android*-clang"))
+        # highest available API level. On Windows the executable wrapper is the
+        # `.cmd` shim — the extension-less sibling is a bash script and CreateProcess
+        # cannot run it (it fails as "not a valid application"), and `llvm-ar` ships
+        # only as `llvm-ar.exe`.
+        wrapper_suffix = ".cmd" if host_key() == "windows" else ""
+        clangs = sorted(bindir.glob(clang_prefix + "*-clang" + wrapper_suffix))
         if not clangs:
-            fail("no aarch64-linux-android*-clang under %s" % bindir)
+            fail("no %s*-clang%s under %s" % (clang_prefix, wrapper_suffix, bindir))
         clang = clangs[-1]
-        cxx = Path(str(clang) + "++")
-        ar = bindir / "llvm-ar"
+        if wrapper_suffix:
+            cxx = clang.with_name(clang.name[:-len(wrapper_suffix)] + "++" + wrapper_suffix)
+        else:
+            cxx = Path(str(clang) + "++")
+        ar = bindir / ("llvm-ar.exe" if host_key() == "windows" else "llvm-ar")
         if not cxx.is_file() or not ar.is_file():
             fail("NDK toolchain incomplete under %s (need %s and llvm-ar)" % (bindir, cxx.name))
         env["CC_" + slug] = str(clang)
         env["CXX_" + slug] = str(cxx)
         env["AR_" + slug] = str(ar)
         env["CARGO_TARGET_%s_LINKER" % slug.upper()] = str(clang)
+        # bindgen (whisper-rs-sys) dlopen's libclang at build-script runtime and
+        # fails closed with "Unable to find libclang" when it is not on the
+        # loader path. Linux/macOS NDKs ship libclang beside the cross compilers;
+        # the Windows NDK does NOT, so fall back to a host LLVM (LLVM_HOME, then
+        # the directory holding `clang` on PATH) rather than pinning a machine
+        # path. If nothing is found, bindgen's own message is the actionable one.
+        libclang_dir = _libclang_dir(bindir)
+        if libclang_dir:
+            env["LIBCLANG_PATH"] = str(libclang_dir)
 
         # The NDK compiler does NOT find its own headers when invoked without the
         # sysroot (bindgen and cc-rs call it bare), which is what produced
@@ -763,14 +809,29 @@ def _cross_c_toolchain(triple):
         sysroot = bindir.parent / "sysroot"
         if not sysroot.is_dir():
             fail("NDK sysroot not found at %s" % sysroot)
-        target = clang.name.replace("-clang", "")   # e.g. aarch64-linux-android35
+        clang_stem = clang.name[:-len(wrapper_suffix)] if wrapper_suffix else clang.name
+        target = clang_stem.replace("-clang", "")   # e.g. aarch64-linux-android35
         # Quoted for the same reason as the ohos branch: an NDK installed under a path
         # with spaces splits at the space and the sysroot silently stops applying. The
         # fleet's NDK path happens to have no space today, so this is the latent half of
         # the defect rather than the active one — but it is the same flag and the same
         # failure, so it is fixed here too rather than waiting for the next install path.
         sysflag = _sysroot_flag(sysroot)
-        env["BINDGEN_EXTRA_CLANG_ARGS_" + triple] = "%s --target=%s" % (sysflag, target)
+        # A host libclang (the Windows NDK ships no libclang, so bindgen may run on
+        # the host LLVM) does not know the NDK's compiler builtin headers; without
+        # `-resource-dir` every translation unit dies at
+        # `fatal error: 'stdbool.h' file not found`. The NDK keeps them under
+        # `lib/clang/<version>`, so point libclang at the highest version present.
+        resource_dirs = sorted((bindir.parent / "lib" / "clang").glob("*"))
+        # bindgen shell-splits this string with POSIX rules, so a Windows
+        # backslash path is eaten as an escape and the flag silently stops
+        # applying (`fatal error: 'stdio.h' file not found`). Forward slashes
+        # are valid everywhere clang accepts a path, so use them here only.
+        bindgen_sysroot = str(sysroot).replace("\\", "/")
+        resource_flag = (' -resource-dir="%s"' % str(resource_dirs[-1]).replace("\\", "/")
+                         ) if resource_dirs else ""
+        env["BINDGEN_EXTRA_CLANG_ARGS_" + triple] = '--sysroot="%s" --target=%s%s' % (
+            bindgen_sysroot, target, resource_flag)
         env["CFLAGS_" + slug] = sysflag
         env["CXXFLAGS_" + slug] = sysflag
 
@@ -799,7 +860,7 @@ def _cross_c_toolchain(triple):
         # on CMake's default `Unix Makefiles` and needs no such tool.
         if host_key() == "windows":
             env["CMAKE_GENERATOR"] = "Ninja"
-        env["ANDROID_ABI"] = "arm64-v8a"
+        env["ANDROID_ABI"] = abi
         env["ANDROID_PLATFORM"] = "android-24"
         log("  android toolchain: CC=%s sysroot=%s" % (clang.name, sysroot))
 

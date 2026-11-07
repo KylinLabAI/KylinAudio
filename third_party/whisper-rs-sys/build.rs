@@ -242,10 +242,33 @@ fn main() {
     }
 
     // Android: hand CMake the NDK toolchain file (see the note above).
-    if target == "aarch64-linux-android" {
+    //
+    // Local patch (KylinAudio): this used to match `aarch64-linux-android` only,
+    // so an x86_64 Android build (the emulator ABI) reached CMake with the
+    // toolchain file but no ANDROID_ABI. The NDK toolchain then defaults to
+    // armeabi-v7a/android-21, mixes `--target=armv7-...` into an x86_64
+    // translation unit and dies in the compiler check with
+    // `error: unknown target CPU 'armv7-a'`. Derive the ABI from the target
+    // triple so every registered Android target is configured correctly.
+    if target.ends_with("-linux-android") || target.ends_with("-linux-androideabi") {
+        let android_abi = if target.starts_with("aarch64") {
+            "arm64-v8a"
+        } else if target.starts_with("x86_64") {
+            "x86_64"
+        } else if target.starts_with("armv7") || target.starts_with("arm-") {
+            "armeabi-v7a"
+        } else if target.starts_with("i686") {
+            "x86"
+        } else if target.starts_with("riscv64") {
+            "riscv64"
+        } else {
+            ""
+        };
         if let Ok(ndk) = env::var("ANDROID_NDK_HOME") {
             config.define("CMAKE_TOOLCHAIN_FILE", format!("{}/build/cmake/android.toolchain.cmake", ndk));
-            config.define("ANDROID_ABI", "arm64-v8a");
+            if !android_abi.is_empty() {
+                config.define("ANDROID_ABI", android_abi);
+            }
             config.define("ANDROID_PLATFORM", "android-24");
         }
     }

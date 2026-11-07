@@ -56,6 +56,24 @@ records, summary, problems = validate_stream(captured_stdout)
 by the conformance harness from multiple samples, so a single sample does not
 emit them.
 
+## Mobile samples (Android, iOS, Ohos)
+
+Mobile cells run the same 20 cases on real devices/emulators. They are not
+desktop binaries: the core ships inside the app package (`jniLibs` / `.framework`
+/ `.har`) and the sample is a launcher app whose runner pulls a JSON-lines log.
+
+| Language | Cell | Driver |
+| --- | --- | --- |
+| Kotlin | `e2e/Android/Kotlin/sampleAndroidKotlinTest` | `python e2e/Android/Kotlin/run_android_kotlin_e2e.py [--abi x86_64\|arm64-v8a]` |
+
+The Android driver builds the Rust core through `scripts/build.py` with
+`--platform android-<abi>` (cross-compiling with the NDK), stages the `.so`
+into a `$TEMP` `jniLibs/<abi>/` tree, assembles the debug APK with Gradle
+(AGP 8.9.1 / Gradle 8.11.1 / Kotlin 2.1.10, JNA 5.14.0 `@aar`), installs it on
+the selected `adb` device, launches `MainActivity`, waits for
+`filesDir/e2e.jsonl`, and validates the stream with `e2e/e2e_contract.py`.
+Nothing generated is written into the repo tree.
+
 ## Desktop samples (Mac, Win, Linux)
 
 Seven desktop language cells implement the same 20 cases against one core, on
