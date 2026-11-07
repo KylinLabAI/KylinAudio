@@ -90,17 +90,18 @@ unfilled publish must never report green).
 build + package → artifact CLI). When `build/dist/` is already populated — the CI case, where
 the builders hand the staged assets over — it publishes them as-is and never rebuilds.
 Otherwise its `--lang` default is the repo's **producible set** (`PUBLISH_LANGS` =
-`rust,python,cpp,dart,go,node,js-lite,java,kotlin,arkts`) rather than `all`, because a language
-whose toolchain is registered but not installed on a given host is fatal under `--strict`.
-`PUBLISH_LANGS` is the whole declared set minus **`swift`** — the one language that stages
-nothing at all. `CHECK_ONLY_LANGS` is `rust` + `swift`, and it is a DIFFERENT axis: it only
-exists so the completeness gate does not go looking for a `<language>`-segmented asset that
-cannot exist (rust ships the bare `<platform>` core slice; `swift` has no wrapper). `rust`
-is therefore in BOTH sets — check-only for the gate, publishable as the core slice — while
-`python` is in NEITHER's exempt sense: it stages a real deliverable,
-`kylinaudio-<v>-python-any.whl`, and is checked like any other binding.
-Five of the seven bindings below the core pair are a pure source copy needing no compiler;
-`cpp` and `dart` compile/typecheck first, so they keep their toolchain probe and a host
+`rust,python,swift,cpp,dart,go,node,js-lite,java,kotlin,arkts`) rather than `all`, because a
+language whose toolchain is registered but not installed on a given host is fatal under
+`--strict`.
+`CHECK_ONLY_LANGS` is `rust` alone and it is a DIFFERENT axis: it only exists so the
+completeness gate does not go looking for a `<language>`-segmented asset that cannot exist
+(the core ships as the bare `<platform>` slice). `rust` is therefore in BOTH sets —
+check-only for the gate, publishable as the core slice. `python` is in neither exempt sense:
+it stages a real deliverable, `kylinaudio-<v>-python-any.whl`, and is checked like any other
+binding. Nothing else is exempt since `swift` gained a real SwiftPM wrapper in Phase 0.4.
+Seven of the nine bindings below the core pair are a pure source copy needing no compiler
+(`swift`, `go`, `node`, `js-lite`, `java`, `kotlin`, `arkts`); `cpp` and `dart`
+compile/typecheck first, so they keep their toolchain probe and a host
 without `cc` / `flutter` will fail `publish --strict` loudly rather than skip a declared
 deliverable.
 A local re-run over a stale `build/<p>/<c>/pkg` still fails loudly on an asset-name collision —
@@ -129,9 +130,8 @@ green CI and wrong assets:
     `build` that produced only a subset (one platform's core slice, or just the wheel);
     expanding `all` would report work this invocation was never asked to do. The rows that
     DO get checked are the ones naming their languages explicitly.
-  * `CHECK_ONLY_LANGS` (`rust`, `swift`) are skipped: neither stages an asset carrying a
-    `<language>` segment (the core slice is bare `<platform>`; `wrappers/swift` does not
-    exist).
+  * `CHECK_ONLY_LANGS` (`rust`) is skipped: it stages the bare `<platform>` core slice,
+    which carries no `<language>` segment.
   * It is a **one-way** check (declared ⊆ staged) — it does not flag a *stray* staged asset,
     because
   `build/<p>/<c>/pkg` legitimately accumulates across invocations for the same platform and
@@ -186,15 +186,12 @@ with a loud WARNING instead of being silently re-spelled.
 | `kotlin` | `kotlin` | |
 | `arkts` | `arkts` | |
 
-`swift` is registered as a `--lang` but is **check-only**: `wrappers/swift` does not exist,
-so it can produce no asset, and it is therefore absent from `PUBLISH_LANGS` and from
-`BINDING_TOKENS`. It stays registered because `ci.yml`'s `swift-native` job gates on
-`build.py test --lang swift` (the Apple system-backend typecheck + self-test seam) — an
-unregistered value is rejected outright, which is how that job sat red on every `-rc` tag
-while `swift` had been dropped from `LANGS`. "A binding that can produce no asset must never
-be reported as green" is satisfied by keeping it out of the **publish** set, not by making
-the value unspellable. When the wrapper lands: add its token to `BINDING_TOKENS` and remove
-it from `CHECK_ONLY_LANGS`.
+`swift` gained a real wrapper in Phase 0.4 (`wrappers/swift`, a SwiftPM package that loads
+the core with `dlopen`), so it is now token-mapped (`swift`), in `PUBLISH_LANGS`, and no
+longer check-only. Its `build` step is a pure source copy (no compiler), so `publish`
+works on any host; `ci.yml`'s `swift-native` job still gates on
+`build.py test --lang swift` (the Apple system-backend typecheck + self-test seam), which
+is macOS-only and therefore skipped elsewhere by the toolchain probe.
 
 #### `publish` release note (ScriptContract §2.5 / §6.4)
 
@@ -335,12 +332,12 @@ zero business logic) and redirects every output into `build/<p>/<c>/{gen,obj,lib
 | `rust` | `cargo build --profile <c> --target <triple>` (CARGO_TARGET_DIR → `obj`) | `cargo fmt --all -- --check` + `cargo clippy` (WARN level — see below) + `cargo test` (+ the real-model gates when `KYLINAUDIO_WHISPER_MODEL` is set) |
 | `python` | `pip wheel --no-deps --wheel-dir obj/wheel wrappers/python` → `pkg/` as `kylinaudio-<v>-python-any.whl` | pytest + `test/run_test.py` + the Python E2E |
 | `cpp` | `cc` build of `examples/c_example` against the C ABI **+** the thin `cplusplus-any` bundle (the C ABI example is a CHECK — it stages nothing on its own, so `cpp` would otherwise never appear in `build/dist`) | runs the built example |
-| `swift` | typecheck (`xcrun swiftc`) of the Apple backend (macOS-only). **Check-only** — stages no asset | the fake-recognizer self-test seam (macOS-only) |
+| `swift` | stages `swift-any` (SwiftPM source package, **no compiler**); `test` typechecks the Apple backend with `xcrun swiftc` (macOS-only) | the fake-recognizer self-test seam (macOS-only) |
 | `dart` | `flutter pub get` + `flutter analyze` (needs `flutter` on PATH) | `flutter test` |
 | `go` `node` `js-lite` `java` `kotlin` `arkts` | thin `<token>-any.tar.gz` — a pure source copy (wrapper glue + the C ABI header + in-package `kylinaudio.json`), **no compiler**, so it is NOT gated by a toolchain probe on `build` | — (the toolchain probe still applies on `test`) |
 
 `SOURCE_COPY_ONLY_LANGS` is the exact set exempted from the `build`-phase toolchain probe —
-`go`, `node`, `js-lite`, `java`, `kotlin`, `arkts`. The exemption exists because probing a pure
+`swift`, `go`, `node`, `js-lite`, `java`, `kotlin`, `arkts`. The exemption exists because probing a pure
 source copy silently **dropped** `arkts` (probe `hvigorw`/`ohpm`, neither installed on the
 macOS agent) from an otherwise complete staging, so a declared language produced no asset.
 
