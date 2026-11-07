@@ -490,13 +490,14 @@ class CompletenessGateTest(unittest.TestCase):
 
     def test_a_complete_language_set_passes(self):
         args = self._Args()
-        args.lang = "cpp,dart,go,node,js-lite,kotlin,arkts"
+        args.lang = "cpp,dart,go,node,js-lite,java,kotlin,arkts"
         build.assert_complete(self._staged([
             "kylinaudio-v0.1.0-rc1-cplusplus-any.tar.gz",
             "kylinaudio-v0.1.0-rc1-dart-any.tar.gz",
             "kylinaudio-v0.1.0-rc1-go-any.tar.gz",
             "kylinaudio-v0.1.0-rc1-ts-any.tar.gz",
             "kylinaudio-v0.1.0-rc1-wasm-any.tar.gz",
+            "kylinaudio-v0.1.0-rc1-java-any.tar.gz",
             "kylinaudio-v0.1.0-rc1-kotlin-any.tar.gz",
             "kylinaudio-v0.1.0-rc1-arkts-any.tar.gz",
         ]), args)
@@ -973,7 +974,7 @@ class ThinPackagingProbeTest(unittest.TestCase):
     """
 
     def test_pure_source_copy_wrappers_are_exempt_on_build(self):
-        for lang in ("go", "node", "js-lite", "kotlin", "arkts"):
+        for lang in ("go", "node", "js-lite", "java", "kotlin", "arkts"):
             with self.subTest(lang=lang):
                 self.assertIn(lang, build.SOURCE_COPY_ONLY_LANGS)
                 self.assertIn(lang, build.BINDING_TOKENS)

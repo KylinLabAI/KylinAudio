@@ -90,7 +90,7 @@ unfilled publish must never report green).
 build + package → artifact CLI). When `build/dist/` is already populated — the CI case, where
 the builders hand the staged assets over — it publishes them as-is and never rebuilds.
 Otherwise its `--lang` default is the repo's **producible set** (`PUBLISH_LANGS` =
-`rust,python,cpp,dart,go,node,js-lite,kotlin,arkts`) rather than `all`, because a language
+`rust,python,cpp,dart,go,node,js-lite,java,kotlin,arkts`) rather than `all`, because a language
 whose toolchain is registered but not installed on a given host is fatal under `--strict`.
 `PUBLISH_LANGS` is the whole declared set minus **`swift`** — the one language that stages
 nothing at all. `CHECK_ONLY_LANGS` is `rust` + `swift`, and it is a DIFFERENT axis: it only
@@ -182,6 +182,7 @@ with a loud WARNING instead of being silently re-spelled.
 | `go` | `go` | |
 | `node` | `ts` | |
 | `js-lite` | `wasm` | browser-only standalone package |
+| `java` | `java` | standalone JNA module (`wrappers/java`) |
 | `kotlin` | `kotlin` | |
 | `arkts` | `arkts` | |
 
@@ -336,10 +337,10 @@ zero business logic) and redirects every output into `build/<p>/<c>/{gen,obj,lib
 | `cpp` | `cc` build of `examples/c_example` against the C ABI **+** the thin `cplusplus-any` bundle (the C ABI example is a CHECK — it stages nothing on its own, so `cpp` would otherwise never appear in `build/dist`) | runs the built example |
 | `swift` | typecheck (`xcrun swiftc`) of the Apple backend (macOS-only). **Check-only** — stages no asset | the fake-recognizer self-test seam (macOS-only) |
 | `dart` | `flutter pub get` + `flutter analyze` (needs `flutter` on PATH) | `flutter test` |
-| `go` `node` `js-lite` `kotlin` `arkts` | thin `<token>-any.tar.gz` — a pure source copy (wrapper glue + the C ABI header + in-package `kylinaudio.json`), **no compiler**, so it is NOT gated by a toolchain probe on `build` | — (the toolchain probe still applies on `test`) |
+| `go` `node` `js-lite` `java` `kotlin` `arkts` | thin `<token>-any.tar.gz` — a pure source copy (wrapper glue + the C ABI header + in-package `kylinaudio.json`), **no compiler**, so it is NOT gated by a toolchain probe on `build` | — (the toolchain probe still applies on `test`) |
 
 `SOURCE_COPY_ONLY_LANGS` is the exact set exempted from the `build`-phase toolchain probe —
-`go`, `node`, `js-lite`, `kotlin`, `arkts`. The exemption exists because probing a pure
+`go`, `node`, `js-lite`, `java`, `kotlin`, `arkts`. The exemption exists because probing a pure
 source copy silently **dropped** `arkts` (probe `hvigorw`/`ohpm`, neither installed on the
 macOS agent) from an otherwise complete staging, so a declared language produced no asset.
 
@@ -355,8 +356,8 @@ applies on `test`, where every toolchain is genuinely required.
 thin-wrapper + completeness gates, and `publish` drives the KylinArtifacts CLI and attaches the
 release note.
 
-Every `BINDING_TOKENS` wrapper's staging tree (go / node / js-lite / kotlin / arkts / cpp /
-dart) also gets an in-package **`kylinaudio.json`** (`write_product_metadata`, PackageConfig
+Every `BINDING_TOKENS` wrapper's staging tree (go / node / js-lite / java / kotlin / arkts /
+cpp / dart) also gets an in-package **`kylinaudio.json`** (`write_product_metadata`, PackageConfig
 §6.6): the asset's version, platform, a per-file
 sha256 list, and this package's own `dependencies` read from the repo's `kylinartifacts.json`
 (reduced to the `{product, version}` REQUIREMENT shape — consumer placement keys never travel

@@ -1,9 +1,24 @@
-# Java wrapper (skeleton — thin binding)
+# Java wrapper
 
-**Contract:** a Java package that delegates to `libkylin_audio` via JNI. It must
-**only** call the C ABI (`kylin_audio_vad_*` / `kylin_audio_*`); no recognition logic is
-reimplemented here. On Android, compile the JNI bridge with Gradle's
-`externalNativeBuild` and link the cdylib into a single `.so`.
+Thin Java/JVM binding over `libkylin_audio` via JNA
+(`src/main/java/com/kylin/audio/KylinAudio.java`). No recognition logic is
+reimplemented (kylin-sdk-architecture §4). The package is a standalone Gradle
+module; the Kotlin facade shares the same C ABI, not this module's internals.
 
-Expose `KylinVad` / `KylinAudio` classes mirroring `wrappers/python`. Tracked as a
-follow-up to the v0.1.0 initial release.
+## Build & test
+
+```sh
+export KYLINAUDIO_LIB=<path/to/libkylin_audio>   # or its directory
+./gradlew build
+./gradlew test
+```
+
+The published binary is pulled into `vendor/` via KylinArtifacts (§8). A smoke
+test skips (JUnit assumption) when `KYLINAUDIO_LIB` is not set, so plain
+`./gradlew build` never reports a green pass without a native core.
+
+## Status
+
+Registered in `scripts/build.py` `LANGS` / `BINDING_TOKENS` / `BINDING_DIRS`
+as `java` (asset token `java`). The build step stages a pure source bundle
+(`java-any`): wrapper sources + the C ABI header + in-package `kylinaudio.json`.
