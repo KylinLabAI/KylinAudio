@@ -1875,8 +1875,10 @@ def assert_complete(staged, args):
         lang = lang.strip()
         if lang in CHECK_ONLY_LANGS:
             # A CHECK-ONLY language stages no asset carrying a `<language>` segment
-            # (swift has no wrappers/swift; rust's asset is the bare <platform> core
-            # slice). Its absence from the staged set is correct, not a missing asset.
+            # (rust's asset is the bare <platform> core slice, and every other
+            # language — swift included — stages a language-owned bundle such as a
+            # wheel or SwiftPM source tarball). Its absence from the staged set is
+            # correct, not a missing asset.
             continue
         if lang == "all":
             # `all` is not a language and cannot be expanded into one reliably here: a

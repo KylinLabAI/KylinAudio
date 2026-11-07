@@ -246,6 +246,234 @@ napi_value AsrRecognizeV2(napi_env env, napi_callback_info info) {
     return result;
 }
 
+std::string CurrentError() {
+    char buffer[1024] = {0};
+    kylin_audio_last_error(buffer, sizeof(buffer));
+    return std::string(buffer);
+}
+
+/** Copy a `KylinAudioResult` into a JS object, then release the core buffers. */
+napi_value ResultToObject(napi_env env, KylinAudioResult* result) {
+    napi_value object;
+    napi_create_object(env, &object);
+
+    void* copied = nullptr;
+    napi_value array_buffer = nullptr;
+    if (napi_create_arraybuffer(env, result->bytes, &copied, &array_buffer) == napi_ok) {
+        if (result->bytes > 0 && copied != nullptr && result->data != nullptr) {
+            std::memcpy(copied, result->data, result->bytes);
+        }
+        napi_value data;
+        napi_create_typedarray(env, napi_uint8_array, result->bytes, array_buffer, 0, &data);
+        napi_set_named_property(env, object, "data", data);
+    }
+
+    napi_value text;
+    if (result->text != nullptr) {
+        napi_create_string_utf8(env, result->text, NAPI_AUTO_LENGTH, &text);
+    } else {
+        napi_get_null(env, &text);
+    }
+    napi_set_named_property(env, object, "text", text);
+
+    napi_value meta;
+    if (result->meta_json != nullptr) {
+        napi_create_string_utf8(env, result->meta_json, NAPI_AUTO_LENGTH, &meta);
+    } else {
+        napi_get_null(env, &meta);
+    }
+    napi_set_named_property(env, object, "metaJson", meta);
+
+    napi_value sample_rate;
+    napi_create_uint32(env, result->sample_rate, &sample_rate);
+    napi_set_named_property(env, object, "sampleRate", sample_rate);
+
+    napi_value channels;
+    napi_create_uint32(env, result->channels, &channels);
+    napi_set_named_property(env, object, "channels", channels);
+
+    napi_value encoding;
+    napi_create_uint32(env, result->encoding, &encoding);
+    napi_set_named_property(env, object, "encoding", encoding);
+
+    kylin_audio_result_free(result);
+    return object;
+}
+
+napi_value Capabilities(napi_env env, napi_callback_info info) {
+    napi_value result;
+    napi_create_string_utf8(env, kylin_audio_capabilities(), NAPI_AUTO_LENGTH, &result);
+    return result;
+}
+
+napi_value Probe(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    if (argc < 1) {
+        return Throw(env, "kylin_audio_probe(capability) requires 1 argument");
+    }
+    std::string capability;
+    StringArg(env, argv[0], &capability);
+    napi_value result;
+    napi_create_int32(env, kylin_audio_probe(capability.c_str()), &result);
+    return result;
+}
+
+napi_value UnifiedCreate(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value argv[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    std::string capability;
+    std::string config_json;
+    if (argc > 0) {
+        StringArg(env, argv[0], &capability);
+    }
+    if (argc > 1) {
+        StringArg(env, argv[1], &config_json);
+    }
+    KylinAudioHandle* handle = kylin_audio_create(
+        capability.empty() ? nullptr : capability.c_str(),
+        config_json.empty() ? nullptr : config_json.c_str());
+
+    napi_value result;
+    napi_create_bigint_uint64(env, reinterpret_cast<uint64_t>(handle), &result);
+    return result;
+}
+
+napi_value UnifiedDestroy(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    void* handle = nullptr;
+    if (argc < 1 || !HandleArg(env, argv[0], &handle)) {
+        return Throw(env, "kylin_audio_destroy(handle) requires a bigint handle");
+    }
+    kylin_audio_destroy(reinterpret_cast<KylinAudioHandle*>(handle));
+    napi_value undefined;
+    napi_get_undefined(env, &undefined);
+    return undefined;
+}
+
+napi_value ProcessText(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value argv[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    void* handle = nullptr;
+    if (argc < 2 || !HandleArg(env, argv[0], &handle)) {
+        return Throw(env, "kylin_audio_process_text(handle, text) requires a bigint handle");
+    }
+    std::string text;
+    StringArg(env, argv[1], &text);
+    KylinAudioResult out;
+    std::memset(&out, 0, sizeof(out));
+    if (kylin_audio_process_text(reinterpret_cast<KylinAudioHandle*>(handle), text.c_str(), &out) < 0) {
+        return Throw(env, ("kylin_audio_process_text: " + CurrentError()).c_str());
+    }
+    return ResultToObject(env, &out);
+}
+
+napi_value TtsCreate(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    std::string config_json;
+    if (argc > 0) {
+        StringArg(env, argv[0], &config_json);
+    }
+    KylinAudioHandle* handle =
+        kylin_audio_tts_create(config_json.empty() ? nullptr : config_json.c_str());
+    napi_value result;
+    napi_create_bigint_uint64(env, reinterpret_cast<uint64_t>(handle), &result);
+    return result;
+}
+
+napi_value TtsSynthesize(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value argv[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    void* handle = nullptr;
+    if (argc < 2 || !HandleArg(env, argv[0], &handle)) {
+        return Throw(env, "kylin_audio_tts_synthesize(handle, text) requires a bigint handle");
+    }
+    std::string text;
+    StringArg(env, argv[1], &text);
+    KylinAudioResult out;
+    std::memset(&out, 0, sizeof(out));
+    if (kylin_audio_tts_synthesize(reinterpret_cast<KylinAudioHandle*>(handle), text.c_str(), &out) < 0) {
+        return Throw(env, ("kylin_audio_tts_synthesize: " + CurrentError()).c_str());
+    }
+    return ResultToObject(env, &out);
+}
+
+napi_value StreamCreate(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value argv[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    std::string capability;
+    std::string config_json;
+    if (argc > 0) {
+        StringArg(env, argv[0], &capability);
+    }
+    if (argc > 1) {
+        StringArg(env, argv[1], &config_json);
+    }
+    KylinAudioStream* stream = kylin_audio_stream_create(
+        capability.empty() ? nullptr : capability.c_str(),
+        config_json.empty() ? nullptr : config_json.c_str());
+    napi_value result;
+    napi_create_bigint_uint64(env, reinterpret_cast<uint64_t>(stream), &result);
+    return result;
+}
+
+napi_value StreamDestroy(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    void* stream = nullptr;
+    if (argc < 1 || !HandleArg(env, argv[0], &stream)) {
+        return Throw(env, "kylin_audio_stream_destroy(handle) requires a bigint handle");
+    }
+    kylin_audio_stream_destroy(reinterpret_cast<KylinAudioStream*>(stream));
+    napi_value undefined;
+    napi_get_undefined(env, &undefined);
+    return undefined;
+}
+
+napi_value StreamFeedText(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value argv[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    void* stream = nullptr;
+    if (argc < 2 || !HandleArg(env, argv[0], &stream)) {
+        return Throw(env, "kylin_audio_stream_feed_text(handle, text) requires a bigint handle");
+    }
+    std::string text;
+    StringArg(env, argv[1], &text);
+    KylinAudioResult out;
+    std::memset(&out, 0, sizeof(out));
+    if (kylin_audio_stream_feed_text(reinterpret_cast<KylinAudioStream*>(stream), text.c_str(), &out) < 0) {
+        return Throw(env, ("kylin_audio_stream_feed_text: " + CurrentError()).c_str());
+    }
+    return ResultToObject(env, &out);
+}
+
+napi_value StreamFinalize(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+    void* stream = nullptr;
+    if (argc < 1 || !HandleArg(env, argv[0], &stream)) {
+        return Throw(env, "kylin_audio_stream_finalize(handle) requires a bigint handle");
+    }
+    KylinAudioResult out;
+    std::memset(&out, 0, sizeof(out));
+    if (kylin_audio_stream_finalize(reinterpret_cast<KylinAudioStream*>(stream), &out) < 0) {
+        return Throw(env, ("kylin_audio_stream_finalize: " + CurrentError()).c_str());
+    }
+    return ResultToObject(env, &out);
+}
+
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor descriptors[] = {
         {"kylin_audio_asr_create", nullptr, AsrCreate, nullptr, nullptr,
@@ -255,6 +483,28 @@ napi_value Init(napi_env env, napi_value exports) {
         {"kylin_audio_asr_recognize_v2", nullptr, AsrRecognizeV2, nullptr, nullptr,
          nullptr, napi_default, nullptr},
         {"kylin_audio_last_error", nullptr, LastError, nullptr, nullptr,
+         nullptr, napi_default, nullptr},
+        {"kylin_audio_capabilities", nullptr, Capabilities, nullptr, nullptr,
+         nullptr, napi_default, nullptr},
+        {"kylin_audio_probe", nullptr, Probe, nullptr, nullptr,
+         nullptr, napi_default, nullptr},
+        {"kylin_audio_create", nullptr, UnifiedCreate, nullptr, nullptr,
+         nullptr, napi_default, nullptr},
+        {"kylin_audio_destroy", nullptr, UnifiedDestroy, nullptr, nullptr,
+         nullptr, napi_default, nullptr},
+        {"kylin_audio_process_text", nullptr, ProcessText, nullptr, nullptr,
+         nullptr, napi_default, nullptr},
+        {"kylin_audio_tts_create", nullptr, TtsCreate, nullptr, nullptr,
+         nullptr, napi_default, nullptr},
+        {"kylin_audio_tts_synthesize", nullptr, TtsSynthesize, nullptr, nullptr,
+         nullptr, napi_default, nullptr},
+        {"kylin_audio_stream_create", nullptr, StreamCreate, nullptr, nullptr,
+         nullptr, napi_default, nullptr},
+        {"kylin_audio_stream_destroy", nullptr, StreamDestroy, nullptr, nullptr,
+         nullptr, napi_default, nullptr},
+        {"kylin_audio_stream_feed_text", nullptr, StreamFeedText, nullptr, nullptr,
+         nullptr, napi_default, nullptr},
+        {"kylin_audio_stream_finalize", nullptr, StreamFinalize, nullptr, nullptr,
          nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports,
