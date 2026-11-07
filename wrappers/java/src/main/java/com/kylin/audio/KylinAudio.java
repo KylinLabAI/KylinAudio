@@ -1,7 +1,6 @@
 package com.kylin.audio;
 
 import com.sun.jna.Memory;
-import com.sun.jna.NativeLong;
 import com.sun.jna.Pointer;
 
 import java.nio.charset.StandardCharsets;
@@ -56,10 +55,10 @@ public final class KylinAudio {
         }
 
         public byte[] data() {
-            if (struct.data == null || struct.bytes.longValue() <= 0) {
+            if (struct.data == null || struct.bytes <= 0) {
                 return new byte[0];
             }
-            return struct.data.getByteArray(0, (int) struct.bytes.longValue());
+            return struct.data.getByteArray(0, (int) struct.bytes);
         }
 
         public String text() {
@@ -396,7 +395,7 @@ public final class KylinAudio {
             memory.write(0, data, 0, data.length);
             keepAlive[0] = memory;
             input.data = memory;
-            input.bytes = new NativeLong(data.length);
+            input.bytes = data.length;
         }
         input.sample_rate = sampleRate;
         input.channels = (short) channels;
