@@ -1,5 +1,9 @@
 //! Integration tests: full VAD → ASR pipeline via the public Rust API.
 
+// These tests exercise every capability at once, so a pruned
+// (`--feature vad,tts`) test build compiles this target empty instead of failing.
+#![cfg(all(feature = "vad", feature = "asr", feature = "tts"))]
+
 use kylin_audio::*;
 
 fn sine_pcm(sr: u32, seconds: f32, freq: f32, amp: f32) -> Vec<i16> {

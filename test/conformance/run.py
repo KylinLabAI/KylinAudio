@@ -20,7 +20,7 @@ Usage:
     python test/conformance/run.py --lang python --suite real --model <ggml>
 
 Gate: needs a built `libkylin_audio` (KYLINAUDIO_LIB) and, for the real suite, a
-downloaded ggml model (KYLIN_ASR_MODEL / KYLINAUDIO_WHISPER_MODEL); otherwise the
+downloaded ggml model (KYLINAUDIO_WHISPER_MODEL); otherwise the
 run is skipped.
 """
 import argparse
@@ -127,7 +127,7 @@ def main():
     ap.add_argument("--suite", default="real", help="fixture suite (real)")
     ap.add_argument("--model", default="",
                     help="ggml model path (real suite); also read from "
-                         "KYLIN_ASR_MODEL / KYLINAUDIO_WHISPER_MODEL")
+                         "KYLINAUDIO_WHISPER_MODEL")
     args = ap.parse_args()
 
     RUNNERS = _discover_runners()
@@ -146,15 +146,14 @@ def main():
     # Resolve the model once: explicit --model wins, else the standard env vars
     # the SDK uses for default model resolution.
     model = (args.model
-             or os.environ.get("KYLIN_ASR_MODEL")
              or os.environ.get("KYLINAUDIO_WHISPER_MODEL") or "")
 
     # The "real" suite needs a whisper ggml model to exercise the real backend.
     # Without it the run would silently fall back to the hermetic Demo backend and
     # report a false green, so skip explicitly (kylin-sdk-architecture.md §6).
     if args.suite == "real" and not model:
-        print("SKIP: no real-speech model (set --model / KYLIN_ASR_MODEL / "
-              "KYLINAUDIO_WHISPER_MODEL); Demo backend is not a conformance target")
+        print("SKIP: no real-speech model (set --model / KYLINAUDIO_WHISPER_MODEL); "
+              "the Demo backend is not a conformance target")
         return 0
 
     langs = RUNNERS.keys() if args.lang == "all" else [args.lang]

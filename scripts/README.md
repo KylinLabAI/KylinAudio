@@ -37,7 +37,7 @@ per-subcommand extras below.
 #### Extra options of a subcommand (ScriptContract §2.1)
 
 A genuinely needed extra belongs to the **right subcommand**, never to the five-parameter
-top-level set. This repo has exactly two:
+top-level set. This repo has exactly three:
 
 1. `build --features <f[,f]>` forwards extra cargo
 features to the rust core. Its only real user is the CUDA / whisper.cpp GPU backend
@@ -45,7 +45,14 @@ features to the rust core. Its only real user is the CUDA / whisper.cpp GPU back
 fails with a one-line reason instead of a linker error. The default build (no
 `--features`) is byte-identical to what CI runs.
 
-2. **`publish --notes-file <path>`**, the explicit override for the release-note source
+2. `build --feature <vad,asr,tts>` compiles only the named
+capabilities (capability-roadmap §3 Feature flag). It passes `--no-default-features`
+plus the matching cargo features to the rust core, so a pruned capability is neither
+compiled nor advertised by `kylin_audio_capabilities()`. Omit it to build every
+capability, as CI does. `asr` implies `vad` (the recognizer segments on the VAD
+boundary).
+
+3. **`publish --notes-file <path>`**, the explicit override for the release-note source
    (see *`publish` release note* below). It is deliberately a *file* rather than an
    inline note argument: the body is routinely bilingual and multi-KB, so accepting it
    inline would leak it into `ps` on the caller's side and into the CI log. (The script
@@ -62,7 +69,7 @@ takes the first compliant, `v`-normalized hit — `kylinartifacts.json`, `packag
 A repo whose version source of truth is a **one-line version file** rather than a language manifest
 (a Cargo workspace root that carries no `version` key, for example) is covered by the second probe
 tier: `VERSION`, `version.txt`, `<product>.version`, `<product_with_underscores>.version`
-(`kylinaudio` → `kylinaudio.version` / `kylin_audio.version`). The last resort is the repo's own latest
+(`kylinaudio` → `kylinaudio.version`, then the actual `kylin_audio.version`). The last resort is the repo's own latest
 `v*` git tag (the source tag IS the version, Engine quick-reference), reported with a warning so the
 ambiguity stays visible. Nothing available → **hard failure** (never a silent `dev`).
 

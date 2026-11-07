@@ -14,7 +14,7 @@ small RAII class.
 cc example.c -lkylin_audio -o kylin_audio_example        # requires libkylin_audio on the linker path
 # or point at the staged binary:
 cc example.c "$(KYLINAUDIO_LIB)" -o kylin_audio_example
-g++ example.cpp "$(KYLIN_ASR_LIB)" -o kylin_audio_example_cpp
+g++ example.cpp "$(KYLINAUDIO_LIB)" -o kylin_audio_example_cpp
 ```
 
 Set `KYLINAUDIO_LIB` to the staged `build/<platform>/<config>/bin/libkylin_audio.*`

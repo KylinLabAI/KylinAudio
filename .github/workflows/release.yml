@@ -61,7 +61,7 @@ jobs:
           version="$(cat kylin_audio.version 2>/dev/null | tr -d '[:space:]')"
           version="${version#v}"
           if [ -z "$version" ]; then
-            echo "::error::version not found in kylinaudio.version"
+            echo "::error::version not found in kylin_audio.version"
             exit 1
           fi
           if [ "$TAG_VERSION" != "$version" ]; then

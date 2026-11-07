@@ -181,7 +181,7 @@ Per `README.md`, `kylinaudio` is not yet present in KylinArtifacts (`kyart insta
 - **No `dev` subcommand.** There is no app and no detectable hot-reload loop; the cheapest daily check is `python3 scripts/build.py test --dry-run`.
 - **`build/` is the only artifact root.** `build/<platform>/<config>/{gen,obj,lib,bin,stage,test,pkg}` plus `build/dist/`; never `target/`, never a second `dist/`. Do not `git add` build output.
 - **Version source** is `kylin_audio.version` (`v0.1.0`), with `Cargo.toml` as the manifest fallback.
-- **Environment variables**: `KYLINAUDIO_LIB` (library file), `KYLINAUDIO_DIR` (pulled package root), `KYLINAUDIO_WHISPER_MODEL` / `KYLIN_ASR_MODEL` (real-model test gates). There are no ports, daemons, config files or credentials involved.
+- **Environment variables**: `KYLINAUDIO_LIB` (library file), `KYLINAUDIO_DIR` (pulled package root), `KYLINAUDIO_WHISPER_MODEL` (real-model test gate). There are no ports, daemons, config files or credentials involved.
 - **Runtime files** must go to the system temp directory, never into the repository tree.
 - **Caveats found while writing this doc**:
   - `README.md` tells you to run `cd wrappers/python && python3 examples/python_example/main.py`, but that file lives under `examples/python_example/`; use the `PYTHONPATH` invocation in §3.

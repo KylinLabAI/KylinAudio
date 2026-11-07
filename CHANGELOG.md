@@ -56,8 +56,8 @@ offline **VAD + ASR + TTS** audio SDK.
 ### Changed — breaking
 
 - Package / product rename: `KylinASR` → `KylinAudio`, `kylin_asr` →
-  `kylin_audio`, `kylinasr` → `kylinaudio`, env `KYLINASR_*` →
-  `KYLINAUDIO_*`.
+  `kylin_audio`, `kylinasr` → `kylinaudio`, env `KYLINASR_*` /
+  `KYLIN_ASR_*` → `KYLINAUDIO_*`.
 - C symbols renamed: `kylin_asr_*` → `kylin_audio_asr_*`, `kylin_vad_*` →
   `kylin_audio_vad_*`, `kylin_last_error` → `kylin_audio_last_error`.
   The unified `kylin_audio_create` now takes `(capability, config_json)`.

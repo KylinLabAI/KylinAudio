@@ -15,11 +15,11 @@ Pipeline:
         → verbose_json-shaped response
 
 Engine selection (D2 / D3):
-    * `KYLIN_ASR_MODEL`  — path to a ggml model. Set → whisper.cpp backend on that
+    * `KYLINAUDIO_WHISPER_MODEL`  — path to a ggml model. Set → whisper.cpp backend on that
                           model (for CUDA on Linux/Windows build the lib with
                           `python3 scripts/build.py build --lang rust --features cuda`).
                           Unset → deterministic Demo transcripts (hermetic, no weights).
-    * `KYLIN_ASR_LANGUAGE` — server-wide default language (default "zh").
+    * `KYLINAUDIO_LANGUAGE` — server-wide default language (default "zh").
     * One engine facade per distinct request language is cached and reused.
 
 Run:
@@ -65,8 +65,8 @@ logger = logging.getLogger("kylin_audio.server")
 # re-encoded defensively via ffmpeg (installed in the Docker image).
 _FFMPEG = os.environ.get("FFMPEG_BIN", "ffmpeg")
 
-_MODEL_PATH = os.environ.get("KYLIN_ASR_MODEL", "").strip()
-_DEFAULT_LANG = os.environ.get("KYLIN_ASR_LANGUAGE", "zh") or "zh"
+_MODEL_PATH = os.environ.get("KYLINAUDIO_WHISPER_MODEL", "").strip()
+_DEFAULT_LANG = os.environ.get("KYLINAUDIO_LANGUAGE", "zh") or "zh"
 
 # One `WhisperASR` facade per request language; inference is serialized (the
 # whisper.cpp full pass is not reentrant). Engine construction (a model load) is
@@ -77,7 +77,7 @@ _CACHE_LOCK = threading.Lock()
 _INFER_LOCK = threading.Lock()
 
 # Reject multi-hundred-MB uploads up front (413) to bound memory/disk usage.
-_MAX_UPLOAD_BYTES = int(os.environ.get("KYLIN_ASR_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024)))
+_MAX_UPLOAD_BYTES = int(os.environ.get("KYLINAUDIO_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024)))
 
 # Language-hint allowlist (the documented /inference contract). Bounding the
 # input also bounds the per-language engine cache — an unvalidated string would
@@ -94,18 +94,18 @@ class _UnsupportedFormat(ValueError):
 def _build_engine(language: str) -> WhisperASR:
     """Build a `WhisperASR` facade with a `WhisperCppEngine` (D3 injection).
 
-    `KYLIN_ASR_MODEL` set -> real whisper.cpp model; unset -> deterministic
+    `KYLINAUDIO_WHISPER_MODEL` set -> real whisper.cpp model; unset -> deterministic
     Demo engine (hermetic transcripts).
     """
     if _MODEL_PATH and not os.path.exists(_MODEL_PATH):
-        raise FileNotFoundError("KYLIN_ASR_MODEL not found: %s" % _MODEL_PATH)
+        raise FileNotFoundError("KYLINAUDIO_WHISPER_MODEL not found: %s" % _MODEL_PATH)
     if _MODEL_PATH:
         engine = WhisperCppEngine(model_path=_MODEL_PATH, language=language, vad_filter=True)
         logger.info("serving with whisper.cpp model %s (lang=%s)", _MODEL_PATH, language)
     else:
         engine = WhisperCppEngine(language=language, vad_filter=True)  # deterministic Demo
         logger.warning(
-            "KYLIN_ASR_MODEL is unset — serving deterministic Demo transcripts "
+            "KYLINAUDIO_WHISPER_MODEL is unset — serving deterministic Demo transcripts "
             "(set it to a ggml model path for real recognition)"
         )
     return WhisperASR(engine=engine)
@@ -140,7 +140,7 @@ def inference(
 
     Multipart form fields (mirrors whisper.cpp whisper-server):
       file            — the audio file (any ffmpeg-decodable format)
-      language        — "zh" / "en" / "auto" (default `KYLIN_ASR_LANGUAGE`)
+      language        — "zh" / "en" / "auto" (default `KYLINAUDIO_LANGUAGE`)
       response_format — "verbose_json" (only this shape is returned)
     """
     if file is None:
@@ -244,8 +244,8 @@ def _verbose_json(result, language: str) -> dict:
 
 
 def main() -> None:
-    host = os.environ.get("KYLIN_ASR_HOST", "0.0.0.0")
-    port = int(os.environ.get("KYLIN_ASR_PORT", "8081"))
+    host = os.environ.get("KYLINAUDIO_HOST", "0.0.0.0")
+    port = int(os.environ.get("KYLINAUDIO_PORT", "8081"))
     logger.info("KylinAudio ASR server listening on %s:%d", host, port)
     uvicorn.run(app, host=host, port=port, log_level="info")
 

@@ -51,8 +51,8 @@ present, so a green run still means "no wrapper diverged". The job calls the
 harness directly (not via `build.py test --lang all`) so it does not pull in
 uninstalled `cpp`/`dart`/`swift` toolchains under `--strict`.
 
-The harness reads the model from `--model`, then `KYLIN_ASR_MODEL`, then
-`KYLINAUDIO_WHISPER_MODEL` (the SDK's default-model env var), in that order.
+The harness reads the model from `--model`, then `KYLINAUDIO_WHISPER_MODEL` (the
+SDK's default-model env var).
 
 ## Status
 

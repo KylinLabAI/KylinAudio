@@ -1,6 +1,6 @@
 """Tests for the KylinAudio whisper-compatible HTTP server (P5).
 
-Hermetic: the server runs with no `KYLIN_ASR_MODEL` -> the deterministic Demo
+Hermetic: the server runs with no `KYLINAUDIO_WHISPER_MODEL` -> the deterministic Demo
 engine (no weights), so the suite needs no model download. The test WAVs are
 already 16 kHz mono 16-bit PCM, so no ffmpeg is required either.
 """

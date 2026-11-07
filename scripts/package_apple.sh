@@ -64,6 +64,15 @@ require_rustup_target() {
 # Remember the caller's value once; each slice then picks its own default.
 KYLIN_CALLER_CMAKE_OSX_DEPLOYMENT_TARGET="${CMAKE_OSX_DEPLOYMENT_TARGET:-}"
 
+# `scripts/build.py build --feature` narrows the compiled capability set; forward
+# the same cargo features to every slice so the xcframework advertises exactly the
+# capabilities of the per-platform library instead of silently building them all
+# (capability-roadmap §3 Feature flag). Empty = default capability set.
+CARGO_FEATURE_ARGS=""
+if [ -n "${KYLINAUDIO_CAPABILITY_FEATURES:-}" ]; then
+  CARGO_FEATURE_ARGS="--no-default-features --features ${KYLINAUDIO_CAPABILITY_FEATURES}"
+fi
+
 build_target() {
   local triple="$1"
   # Align deployment targets across rustc and CMake. The aarch64-apple-ios
@@ -81,8 +90,8 @@ build_target() {
       export CMAKE_OSX_DEPLOYMENT_TARGET="${KYLIN_CALLER_CMAKE_OSX_DEPLOYMENT_TARGET:-11.0}"
       ;;
   esac
-  log "cargo build --release --target $triple"
-  cargo build --release --target "$triple" -p "$CRATE"
+  log "cargo build --release --target $triple $CARGO_FEATURE_ARGS"
+  cargo build --release --target "$triple" -p "$CRATE" $CARGO_FEATURE_ARGS
 }
 
 # --- macOS slices (always built; this is the part CI exercises) -----------

@@ -7,7 +7,17 @@
 use std::sync::OnceLock;
 
 /// Capability identifiers advertised by the core, in display order.
-pub const CAPABILITIES: &[&str] = &["vad", "asr", "tts"];
+///
+/// Only capabilities compiled into this build appear here (capability-roadmap
+/// §3 Feature flag): a `--feature vad,tts` build must not advertise `asr`.
+pub const CAPABILITIES: &[&str] = &[
+    #[cfg(feature = "vad")]
+    "vad",
+    #[cfg(feature = "asr")]
+    "asr",
+    #[cfg(feature = "tts")]
+    "tts",
+];
 
 /// A backend a capability can select through `config_json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,10 +35,12 @@ pub struct CapabilitySpec {
     pub backends: &'static [BackendSpec],
 }
 
+#[cfg(feature = "vad")]
 const VAD_BACKENDS: &[BackendSpec] = &[BackendSpec {
     id: "energy",
     offline: true,
 }];
+#[cfg(feature = "asr")]
 const ASR_BACKENDS: &[BackendSpec] = &[
     BackendSpec {
         id: "local",
@@ -47,6 +59,7 @@ const ASR_BACKENDS: &[BackendSpec] = &[
         offline: false,
     },
 ];
+#[cfg(feature = "tts")]
 const TTS_BACKENDS: &[BackendSpec] = &[
     BackendSpec {
         id: "system",
@@ -64,14 +77,17 @@ const TTS_BACKENDS: &[BackendSpec] = &[
 
 /// Every advertised capability with its backend list.
 pub const CAPABILITY_SPECS: &[CapabilitySpec] = &[
+    #[cfg(feature = "vad")]
     CapabilitySpec {
         id: "vad",
         backends: VAD_BACKENDS,
     },
+    #[cfg(feature = "asr")]
     CapabilitySpec {
         id: "asr",
         backends: ASR_BACKENDS,
     },
+    #[cfg(feature = "tts")]
     CapabilitySpec {
         id: "tts",
         backends: TTS_BACKENDS,
@@ -128,7 +144,7 @@ fn json_array(items: &[&str]) -> String {
     format!("[{}]", quoted.join(","))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "vad", feature = "asr", feature = "tts"))]
 mod tests {
     use super::*;
 

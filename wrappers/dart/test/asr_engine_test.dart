@@ -436,14 +436,14 @@ void main() {
 
   group('FFI integration (local backend)', () {
     test('recognize via real libkylin_audio + ggml model', () async {
-      final lib = Platform.environment['KYLIN_ASR_LIB'];
-      final model = Platform.environment['KYLIN_ASR_MODEL'];
-      final wavPath = Platform.environment['KYLIN_ASR_WAV'];
+      final lib = Platform.environment['KYLINAUDIO_LIB'];
+      final model = Platform.environment['KYLINAUDIO_WHISPER_MODEL'];
+      final wavPath = Platform.environment['KYLINAUDIO_WAV'];
       if (lib == null || model == null) {
         // Not an environment failure — the heavy smoke test needs a built
         // library + model; run it explicitly:
-        //   KYLIN_ASR_LIB=.../libkylin_audio.dylib \
-        //   KYLIN_ASR_MODEL=.../ggml-base.bin \
+        //   KYLINAUDIO_LIB=.../libkylin_audio.dylib \
+        //   KYLINAUDIO_WHISPER_MODEL=.../ggml-base.bin \
         //   flutter test test/asr_engine_test.dart --plain-name "FFI integration"
         return;
       }

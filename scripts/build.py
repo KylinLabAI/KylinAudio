@@ -211,6 +211,10 @@ PLAIN_VERSION_FILES = (
     "VERSION", "version.txt",
     PRODUCT + ".version",
     PRODUCT.replace("-", "_") + ".version",
+    # This repo's actual one-line version file is named after the CRATE
+    # (`kylin_audio.version`), so it cannot be derived from the product slug
+    # (`kylinaudio` has no `-` to replace) and must be listed explicitly.
+    "kylin_audio.version",
 )
 
 # OutputFolder §0 / §2: which subdirectories of build/<p>/<c>/ hold DELIVERY-READY
@@ -249,6 +253,9 @@ LANG_TOOL_PROBES = {
 }
 
 ENVVAR = PRODUCT.upper().replace("-", "_") + "_LIB"
+# The package-root form of the same consumption variable (`KYLINAUDIO_DIR`): the
+# pull script and the Python facade both resolve it, so build.py must too.
+DIR_ENVVAR = PRODUCT.upper().replace("-", "_") + "_DIR"
 
 
 def log(msg):
@@ -585,6 +592,14 @@ CARGO_TARGETS = {
 # backend, which is a Linux/Windows-only cargo feature (`cuda` in
 # core/local/Cargo.toml) and has no CI track — the default build is unaffected.
 CARGO_FEATURES = ()
+
+# capability-roadmap §3 Feature flag: `build --feature <names>` compiles only the
+# named capabilities and `kylin_audio_capabilities()` then advertises exactly that
+# set (a pruned capability is neither compiled nor declared). The cargo features of
+# the same name live in core/local/Cargo.toml; `asr` pulls `vad` in because the
+# recognizer segments on the VAD boundary.
+CAPABILITIES = ("vad", "asr", "tts")
+CAPABILITY_FEATURES = ()
 
 # OutputFolder §0 three-way split: loaded at run time → bin/, link time → lib/.
 CDYLIB_EXTS = (".so", ".dylib", ".dll")
@@ -943,7 +958,13 @@ def cargo_out_dir(base, triple, config):
 
 
 def native_lib(root):
-    """The run-time native library the wrappers ctypes-load (None when absent)."""
+    """The run-time native library the wrappers ctypes-load (None when absent).
+
+    The local build tree wins, so `build` reports the artifact it just produced;
+    `KYLINAUDIO_LIB` / `KYLINAUDIO_DIR` is the FALLBACK for a consumer tree that
+    has no build output, mirroring the resolution order the Python facade and
+    README document instead of silently reporting "no native library" forever.
+    """
     base = artifact_root(root)
     for sub in ("bin", "stage/lib", "lib"):
         directory = base / sub
@@ -952,7 +973,36 @@ def native_lib(root):
         for item in sorted(directory.iterdir()):
             if item.is_file() and item.suffix in CDYLIB_EXTS:
                 return item
-    return None
+    return env_native_lib()
+
+
+def env_native_lib():
+    """Resolve the native library from `KYLINAUDIO_LIB` then `KYLINAUDIO_DIR`.
+
+    `KYLINAUDIO_LIB` is the library FILE or its containing directory (the Java
+    README documents both); `KYLINAUDIO_DIR` is the package ROOT printed by the
+    pull script, whose library sits in `lib/`, `bin/` or the root. Returns None
+    when neither variable is set, and fails loudly when one is set but does not
+    point at a loadable library (a silent fallback would hide a typo).
+    """
+    for var in (ENVVAR, DIR_ENVVAR):
+        value = os.environ.get(var, "").strip()
+        if not value:
+            continue
+        base = Path(value)
+        if base.is_file():
+            return base
+        if not base.is_dir():
+            fail("%s is set but is neither a file nor a directory: %s" % (var, base))
+        for sub in ("lib", "bin", ""):
+            directory = base / sub if sub else base
+            if not directory.is_dir():
+                continue
+            for item in sorted(directory.iterdir()):
+                if item.is_file() and item.suffix in CDYLIB_EXTS:
+                    return item
+        fail("no native library (*%s) found under %s=%s"
+             % ("/".join(CDYLIB_EXTS), var, base))
 
 
 def stage_tree(root):
@@ -987,8 +1037,18 @@ def rust_build(root, platform_slug, config, version):
     base = artifact_root(root)
     profile = {"relwithdebinfo": "release", "minsizerel": "release"}.get(config, config)
     cargo_cmd = ["cargo", "build", "--profile", profile, "--target", triple]
-    if CARGO_FEATURES:
-        cargo_cmd += ["--features", ",".join(CARGO_FEATURES)]
+    # `--feature vad,tts` narrows the capability set; `--features cuda` adds a real
+    # extra. Both end up in one `--features` list, and narrowing also turns the
+    # default capability set off (core/local/Cargo.toml `default = [...]`).
+    #
+    # Pruning selects the CORE package: `--no-default-features` alone is not enough,
+    # because the workspace member `examples/core_only` depends on the core and
+    # feature unification would re-enable the default capability set through it.
+    features = list(CAPABILITY_FEATURES) + list(CARGO_FEATURES)
+    if CAPABILITY_FEATURES:
+        cargo_cmd += ["-p", "kylin-audio-core", "--no-default-features"]
+    if features:
+        cargo_cmd += ["--features", ",".join(features)]
     run(cargo_cmd, cwd=REPO_ROOT, env=cargo_env(base, triple))
     if DRY_RUN:
         log("  [dry-run] would stage bin/ + lib/ and zip the asset")
@@ -1027,8 +1087,11 @@ def rust_build(root, platform_slug, config, version):
     # Apple: the xcframework (macOS + iOS slices) IS the iOS deliverable.
     if platform_slug == "ios-arm64" and host_key() == "darwin":
         out_dir = base / "obj" / "apple"
+        # The packager runs its own cargo build per slice; forward the capability
+        # narrowing or the xcframework would re-enable every capability.
+        apple_env = {"KYLINAUDIO_CAPABILITY_FEATURES": ",".join(CAPABILITY_FEATURES)}
         run(["bash", str(REPO_ROOT / APPLE_PACKAGER), "--out", str(out_dir)],
-            cwd=REPO_ROOT)
+            cwd=REPO_ROOT, env=apple_env)
         xcf = out_dir / "KylinAudio.xcframework"
         if not xcf.exists():
             fail("package_apple.sh produced no KylinAudio.xcframework in %s" % out_dir)
@@ -1468,11 +1531,22 @@ def asset_name(version, platform_slug, ext, language=None):
     return "-".join(parts) + ext
 
 
+def parse_capabilities(spec):
+    """Validate `build --feature` names against CAPABILITIES (capability-roadmap §3)."""
+    names = [n.strip() for n in (spec or "").split(",") if n.strip()]
+    unknown = [n for n in names if n not in CAPABILITIES]
+    if unknown:
+        fail("--feature: unknown capability '%s' (choose from %s)"
+             % (", ".join(unknown), ", ".join(CAPABILITIES)))
+    return tuple(dict.fromkeys(names))
+
+
 def cmd_build(args):
     """ScriptContract §2.1: by default build only the host platform; artifacts land in build/<p>/<c>/."""
-    global CARGO_FEATURES
+    global CARGO_FEATURES, CAPABILITY_FEATURES
     CARGO_FEATURES = tuple(f.strip() for f in (getattr(args, "features", "") or "").split(",")
                            if f.strip())
+    CAPABILITY_FEATURES = parse_capabilities(getattr(args, "feature", ""))
     if "cuda" in CARGO_FEATURES and host_key() == "darwin":
         fail("--features cuda is Linux/Windows only: there is no CUDA backend on macOS")
     langs = ordered_langs(select_langs(args.lang, args.strict, "build"))
@@ -2256,6 +2330,10 @@ def main():
     p_build.add_argument("--features", default="",
                          help="extra cargo features for the rust core, comma-separated "
                               "(only real user: `cuda`, Linux/Windows only)")
+    p_build.add_argument("--feature", default="",
+                         help="capability subset to compile, comma-separated (%s); "
+                              "omitted compiles every capability"
+                              % ",".join(CAPABILITIES))
     p_test = subparsers.add_parser("test", help="smoke + conformance (ScriptContract §2.2)")
     add_common(p_test)
     p_test.add_argument("--no-conformance", action="store_true",
