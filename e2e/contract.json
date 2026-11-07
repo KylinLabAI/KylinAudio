@@ -1,0 +1,61 @@
+{
+  "_comment": "Machine-readable E2E output contract (sdk-wrapper-e2e-plan.md §4.4) and shared fixture description (§5.1). Consume this file instead of duplicating the rules in a sample.",
+  "schema_version": 1,
+  "layout": {
+    "pattern": "e2e/<Platform>/<Lang>/sample<Platform><Lang>Test/",
+    "platforms": ["Win", "Mac", "Linux", "IOS", "Android", "Ohos"],
+    "langs": ["Cpp", "Rust", "Python", "Go", "Node", "Java", "Kotlin", "Dart", "Swift", "ArkTs", "JsLite"]
+  },
+  "stream": {
+    "encoding": "utf-8",
+    "format": "JSON Lines: one JSON object per line, no banners or prose",
+    "stdout": "case records followed by exactly one terminal summary record as the last line",
+    "stderr": "human-readable diagnostics only; no JSON records on stderr",
+    "mobile": "apps write the same JSON Lines to a log file that CI pulls via simctl / adb / hdc"
+  },
+  "case_record": {
+    "required": ["case", "status"],
+    "case": "stable id from sample_cases (or parity_cases for the conformance harness)",
+    "status": ["pass", "fail", "skip"],
+    "detail": "JSON object; required for fail, recommended for every status",
+    "fail": "must carry detail.error with the surfaced message",
+    "skip": "must carry a non-empty reason; a skip never counts as a pass"
+  },
+  "summary_record": {
+    "required": ["ok", "cases", "failed", "skipped"],
+    "ok": "true only when every sample_cases id was emitted in order with status pass",
+    "cases": "number of case records emitted (including skips)",
+    "failed": "number of status=fail records",
+    "skipped": "number of status=skip records",
+    "position": "last stdout line"
+  },
+  "exit_code": {
+    "ok_true": 0,
+    "ok_false": "non-zero (1)"
+  },
+  "sample_cases": [
+    "ABI-01", "ABI-02", "ABI-03", "ABI-04", "ABI-05",
+    "FUNC-01", "FUNC-02", "FUNC-03", "FUNC-04", "FUNC-05", "FUNC-06",
+    "FUNC-07", "FUNC-08", "FUNC-09", "FUNC-10", "FUNC-11",
+    "ERR-01", "ERR-02", "ERR-03",
+    "LIFE-01"
+  ],
+  "parity_cases": ["PARITY-01", "PARITY-02", "PARITY-03", "PARITY-04"],
+  "fixture": {
+    "description": "Synthetic PCM built in-process, never read from a file: 0.5 s silence + 0.8 s 440 Hz tone + 0.5 s silence",
+    "sample_rate": 16000,
+    "channels": 1,
+    "encoding": "pcm_s16le",
+    "encoding_tag": 0,
+    "amplitude": 0.5,
+    "silence_seconds": 0.5,
+    "tone_hz": 440.0,
+    "tone_seconds": 0.8,
+    "samples": 28800,
+    "bytes": 57600,
+    "duration_ms": 1800,
+    "sha256": "d64c4099c356ce9572031229748f2785bd5d814ccef2aff267de52a3beabdd8f",
+    "wav_header_bytes": 44,
+    "wav_sha256": "04ab2230c62fafcadd800bba290c54ed5dece6720b28e813d9b9d8499ce41241"
+  }
+}
