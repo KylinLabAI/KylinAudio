@@ -65,21 +65,38 @@ desktop binaries: the core ships inside the app package (`jniLibs` / `.framework
 | Language | Cell | Driver |
 | --- | --- | --- |
 | Kotlin | `e2e/Android/Kotlin/sampleAndroidKotlinTest` | `python e2e/Android/Kotlin/run_android_kotlin_e2e.py [--abi x86_64\|arm64-v8a]` |
+| Dart (Flutter) | `e2e/Android/Dart/sampleAndroidDartTest` | `python e2e/Android/Dart/run_android_dart_e2e.py [--abi x86_64\|arm64-v8a]` |
 
-The Android driver builds the Rust core through `scripts/build.py` with
-`--platform android-<abi>` (cross-compiling with the NDK), stages the `.so`
+The Android drivers build the Rust core through `scripts/build.py` with
+`--platform android-<abi>` (cross-compiling with the NDK), stage the `.so`
 and the NDK's `libc++_shared.so` into a `$TEMP` `jniLibs/<abi>/` tree,
-assembles the debug APK with Gradle
-(AGP 8.9.1 / Gradle 8.11.1 / Kotlin 2.1.10, JNA 5.14.0 `@aar`), installs it on
-the selected `adb` device, launches `MainActivity`, waits for
-`filesDir/e2e.jsonl`, and validates the stream with `e2e/e2e_contract.py`.
-Nothing generated is written into the repo tree.
+assemble the app, install it on the selected `adb` device, launch the
+launcher activity, wait for the JSON-lines log, and validate the stream with
+`e2e/e2e_contract.py`. Nothing generated is written into the repo tree.
+
+- Kotlin assembles with Gradle directly (AGP 8.9.1 / Gradle 8.11.1 / Kotlin
+  2.1.10, JNA 5.14.0 `@aar`) and writes `filesDir/e2e.jsonl`, which the driver
+  reads with `adb exec-out run-as`.
+- Dart copies the Flutter project into `$TEMP` and runs `flutter build apk
+  --release`, pointing `jniLibs.srcDir` at the staged tree through
+  `KYLINAUDIO_JNILIBS`, then installs and launches it. Release is the default
+  because it is the shape the SDK ships (AOT) and because the engine's debug
+  jars are not part of a normal Flutter cache; `--debug` switches the driver
+  back to a debug APK.
+  A release APK is **not debuggable**, so `run-as` refuses it and the app's
+  private `files/`/`cache/` copies are unreachable from `adb shell`. The app
+  therefore mirrors every record to logcat as `KYLIN_E2E <json>`, and the
+  driver falls back to `adb logcat -d -v raw` after the file candidates
+  (`files/e2e.jsonl`, `cache/e2e.jsonl`) come up empty. The driver only
+  accepts a payload whose last line is the terminal summary, so a partially
+  flushed stream cannot be validated as complete.
 
 **Windows host note.** Android builds on Windows must run from a short root
 (e.g. `C:\kw`), the same rule the core build already states: the whisper.cpp
 CMake scratch path adds ~185 characters, so a deep checkout makes ninja fail
 with `mkdir(CMakeFiles/...): No such file or directory` even with
-`LongPathsEnabled=1`.
+`LongPathsEnabled=1`. `scripts/build.py` now detects that failure and replaces
+the raw CMake/ninja output with the short-root remedy.
 
 ## Desktop samples (Mac, Win, Linux)
 

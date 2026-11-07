@@ -296,7 +296,7 @@ def copy2(src, dst):
     shutil.copy2(str(src), str(dst))
 
 
-def run(cmd, cwd=None, check=True, env=None, display=None):
+def run(cmd, cwd=None, check=True, env=None, display=None, capture=False):
     """Execute a command and stream its output. Command strings are written only in this script; YAML never inlines them.
 
     `env` is MERGED onto `os.environ` (never replaces it). Every OutputFolder §5
@@ -311,6 +311,11 @@ def run(cmd, cwd=None, check=True, env=None, display=None):
     executed argv stays exactly as built. Defaults to the RESOLVED argv (post-`which`),
     which is what this function has always printed — so the Windows `.cmd` resolution
     stays visible in the log for every existing caller.
+
+    `capture` buffers stdout+stderr, replays it verbatim and returns the
+    `CompletedProcess` so a caller can classify a failure (see `rust_build`'s
+    MAX_PATH diagnosis). Without it the child inherits our streams and the
+    caller only gets the exit code.
     """
     argv = list(cmd)
     # Resolve the executable (Windows: npm/npx are .cmd wrappers; subprocess
@@ -331,12 +336,20 @@ def run(cmd, cwd=None, check=True, env=None, display=None):
     log("  $ " + " ".join(shown))
     if DRY_RUN:
         return 0
-    result = subprocess.run(argv, cwd=str(cwd) if cwd else None,
-                            env=child_env, check=False)
+    if capture:
+        result = subprocess.run(argv, cwd=str(cwd) if cwd else None,
+                                env=child_env, check=False, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, errors="replace")
+        if result.stdout:
+            sys.stdout.write(result.stdout)
+            sys.stdout.flush()
+    else:
+        result = subprocess.run(argv, cwd=str(cwd) if cwd else None,
+                                env=child_env, check=False)
     if check and result.returncode != 0:
         fail("command failed with exit code %d: %s"
              % (result.returncode, " ".join(shown)))
-    return result.returncode
+    return result if capture else result.returncode
 
 
 def toolchain_present(lang):
@@ -1042,6 +1055,20 @@ def zip_asset(root, version, platform_slug, members):
     return target
 
 
+def _is_windows_path_failure(output):
+    """True when a failed Windows build shows the MAX_PATH signature.
+
+    whisper.cpp is configured through CMake (whisper-rs-sys), and on Windows the
+    failure surfaces as ninja unable to create its own build directory, or as
+    MSVC's FileTracker (FTK1011) unable to write a tlog — never as an explicit
+    "path too long" message.
+    """
+    lowered = output.lower()
+    return (("mkdir(" in lowered and "no such file or directory" in lowered)
+            or ("ftk1011" in lowered)
+            or ("cmakefiles" in lowered and "the system cannot find the path specified" in lowered))
+
+
 def rust_build(root, platform_slug, config, version):
     """cargo build --release --target <triple> → bin/ (cdylib) + lib/ (staticlib)."""
     triple = cargo_triple(platform_slug)
@@ -1050,7 +1077,31 @@ def rust_build(root, platform_slug, config, version):
     cargo_cmd = ["cargo", "build", "--profile", profile, "--target", triple]
     if CARGO_FEATURES:
         cargo_cmd += ["--features", ",".join(CARGO_FEATURES)]
-    run(cargo_cmd, cwd=REPO_ROOT, env=cargo_env(base, triple))
+    result = run(cargo_cmd, cwd=REPO_ROOT, env=cargo_env(base, triple),
+                 check=False, capture=True)
+    if not DRY_RUN and result.returncode != 0:
+        # A deep checkout cannot host whisper.cpp's CMake scratch tree inside
+        # MAX_PATH; ninja reports only `mkdir(CMakeFiles/…): No such file or
+        # directory`, which reads like a bug in this repo. Name the real cause.
+        if host_key() == "windows" and _is_windows_path_failure(result.stdout or ""):
+            fail(
+                "the whisper.cpp CMake build tree does not fit Windows' "
+                "260-character path limit at this checkout depth.\n"
+                "  Path: %s\\%s\\%s\\build\\whisper-rs-sys-<hash>\\out\\build\\CMakeFiles\\...\n"
+                "  LongPathsEnabled does not help: ninja creates those directories "
+                "with a relative path.\n"
+                "  Build from a short root instead (identical artifact):\n"
+                "    git worktree add --detach C:\\kw HEAD\n"
+                "    cd C:\\kw\n"
+                "    python scripts/build.py --config %s build --platform %s "
+                "--allow-cross --strict\n"
+                "  then take build/%s/%s/bin/ from C:\\kw."
+                % (cargo_target_dir(base), triple,
+                   {"relwithdebinfo": "release", "minsizerel": "release"}.get(config, config),
+                   config, platform_slug, platform_slug, config)
+            )
+        fail("cargo build failed for %s (exit code %d)"
+             % (platform_slug, result.returncode))
     if DRY_RUN:
         log("  [dry-run] would stage bin/ + lib/ and zip the asset")
         return
