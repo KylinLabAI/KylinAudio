@@ -1342,7 +1342,7 @@ def python_test(root, platform_slug, config, version):
     # guard so they are actually EXERCISED by CI instead of only being runnable by hand.
     run([sys.executable, "-m", "pytest", "test/test_infra.py",
          "test/test_build_targets.py", "test/test_symbol_contract.py",
-         "test/test_e2e_contract.py", "-q"],
+         "test/test_e2e_contract.py", "test/test_tts_fixture.py", "-q"],
         cwd=REPO_ROOT, env=env)
     run([sys.executable, "test/run_test.py", "regression"], cwd=REPO_ROOT, env=env)
     run([sys.executable, "test/run_test.py", "benchmark",

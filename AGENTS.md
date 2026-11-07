@@ -109,9 +109,11 @@ gitignored and never commit them.
   not a fix, OutputFolder §0 / §9), and `scripts/build.py` redirects cargo with
   `CARGO_TARGET_DIR` into `build/<p>/<c>/obj`.
 - **test/ is centralized** (core + wrappers layered) — not scattered per wrapper.
-- **docs/ is a pointer only** — `docs/references.md` points at the centralized draft;
-  `docs/architecture.md` / `docs/api.md` are the local copies. Do NOT add standalone
-  design docs that duplicate the draft.
+- **docs/ is a pointer only** — `docs/references.md` points at the centralized draft and
+  `docs/engineering` / `docs/production` are machine-local symlinks into it, so the
+  draft (`kylin_app/draft/KylinAudio/docs/`) is the single source of truth. There are no
+  local `docs/architecture.md` / `docs/api.md` copies. Do NOT add standalone design docs
+  that duplicate the draft.
 - Do **NOT** reorganize/rename/flatten this generated tree.
 
 
