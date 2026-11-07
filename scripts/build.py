@@ -1109,10 +1109,14 @@ BINDING_TOKENS = {
     "cpp": "cplusplus",
     "dart": "dart",
 }
-# `--lang` -> wrapper directory (where the token differs, e.g. node ships from ts/)
+# `--lang` -> wrapper directory. The token and the directory are INDEPENDENT
+# namespaces: `node` publishes under the `ts` token (architecture §4 merged
+# `ts-any` publish form) but its sources live in `wrappers/node`
+# (`wrappers/ts` is an empty placeholder). Mapping the directory to the token
+# staged an empty Node asset.
 BINDING_DIRS = {
     "go": "go",
-    "node": "ts",
+    "node": "node",
     "js-lite": "js-lite",
     "kotlin": "kotlin",
     "arkts": "arkts",

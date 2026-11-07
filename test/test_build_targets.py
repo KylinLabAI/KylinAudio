@@ -389,6 +389,20 @@ class AssetSlotTest(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertEqual(m.group("language"), "cplusplus")
 
+    def test_every_binding_dir_contains_real_wrapper_sources(self):
+        # G-02: `node` was mapped to wrappers/ts (only .gitkeep), so packaging staged an
+        # empty Node asset while the real binding lived in wrappers/node. Guard every
+        # declared directory so a token/directory mix-up cannot ship an empty asset.
+        self.assertEqual(build.BINDING_DIRS["node"], "node")
+        for lang, dirname in build.BINDING_DIRS.items():
+            with self.subTest(lang=lang, dir=dirname):
+                root = build.REPO_ROOT / "wrappers" / dirname
+                files = [p for p in root.rglob("*")
+                         if p.is_file() and p.name != ".gitkeep"]
+                self.assertTrue(
+                    files,
+                    "--lang %s stages the empty wrapper dir wrappers/%s" % (lang, dirname))
+
     def test_every_declared_binding_token_is_a_legal_store_slot(self):
         # A registered token that the slot grammar cannot express is a LOUD warning at
         # publish time (never a silent fallback, never a re-spelled synonym). Assert it
