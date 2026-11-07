@@ -42,3 +42,12 @@ gain an app target without changing the case code.
 macOS on Apple Silicon with Xcode (or the command-line tools) and an installed
 iOS simulator runtime. On any other host `run_ios_e2e.py` prints a CAVEAT and
 exits 2 — it never reports a pass it did not observe.
+
+## Compile status: never type-checked
+
+This cell was authored on a Windows host with no Swift toolchain and no Xcode,
+so `Sources/main.swift` has **never been compiled or type-checked**. It is not
+green anywhere: the `NOT TYPE-CHECKED` banner at the top of the source, the CI
+job name (`E2E iOS simulator (Swift UNVERIFIED-unless-green-here + C)`) and a
+`::warning` annotation all say so. Only a passing `e2e-ios-sim` stream may
+remove that marking.

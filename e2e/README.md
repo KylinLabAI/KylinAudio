@@ -19,7 +19,9 @@ e2e/
 `<Platform>` is one of `Win`, `Mac`, `Linux`, `IOS`, `Android`, `Ohos`; `<Lang>`
 is one of `Cpp`, `Rust`, `Python`, `Go`, `Node`, `Java`, `Kotlin`, `Dart`,
 `Swift`, `ArkTs`, `JsLite`. The directory name is exactly
-`sample<Platform><Lang>Test`.
+`sample<Platform><Lang>Test`. (`JsLite` has no directory: no wasm32 core module
+exists yet — plan §9 G-15. The gate records that cell as a documented skip,
+never as a pass.)
 
 ## Output contract
 
@@ -94,6 +96,12 @@ launcher activity, wait for the JSON-lines log, and validate the stream with
   accepts a payload whose last line is the terminal summary, so a partially
   flushed stream cannot be validated as complete.
 
+**ABI coverage caveat.** Both drivers accept `--abi x86_64|arm64-v8a`, but the
+20 cases have only been **executed on the x86_64 emulator**. The `arm64-v8a`
+core slice builds (and the apps accept it), yet no arm64 device or emulator was
+available on the development host, and the CI jobs pin `--abi x86_64`. An
+arm64 APK that has never run is not arm64 evidence.
+
 **OHOS (ArkTS).** ArkTS cannot call a C ABI directly, so the sample carries its
 own thin NAPI module (`entry/src/main/cpp/kylin_e2e_napi.cpp`) that forwards to
 the packaged core — the same kind of glue a consumer writes, and the reason the
@@ -136,6 +144,13 @@ failure, which is what the `e2e-ios-sim` CI job uses. On such a host
 `--host-smoke` still compiles the unchanged `main.c` against the host-native
 core and runs the 20 cases, which proves the case logic but not the iOS link
 path.
+
+The **C cell has host-produced evidence** (that `--host-smoke` run); the
+**Swift cell has never been type-checked** — this host has no `swiftc`, and it
+cannot be installed offline. It is marked in three places that cannot be missed
+(a `NOT TYPE-CHECKED` banner at the top of `Sources/main.swift`, the CI job name
+itself, and a `::warning` step that runs on every invocation), and only a green
+`e2e-ios-sim` stream may flip it. Do not read this cell as green.
 
 **Windows host note.** Android and OHOS core builds on Windows must run from a
 short root (e.g. `C:\kw`), the same rule the core build already states: the whisper.cpp
