@@ -40,6 +40,7 @@ KylinAudio/
 ├── wrappers/        # thin per-language packages, delegate to core
 ├── examples/        # integration demos (core_only, c_example, python_example)
 ├── test/            # centralized tests (core + wrappers layered)
+├── e2e/             # cross-language E2E samples + shared contract/fixture
 ├── docs/            # architecture + API docs (pointer to draft)
 ├── scripts/         # build / package / publish -> build/ (single artifact root)
 └── build/           # single artifact root (gitignored): build/<platform>/<config>/{bin,lib,stage,pkg} + build/dist

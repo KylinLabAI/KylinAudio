@@ -1275,10 +1275,11 @@ def python_test(root, platform_slug, config, version):
         run([sys.executable, "-m", "pip", "install", "--quiet", "pytest"])
     env = {ENVVAR: str(lib)}
     # test/ is the centralized test tree (AGENTS.md); include the build-contract guard
-    # (platform selection + publish slot derivation) so it is actually EXERCISED by CI
-    # instead of only being runnable by hand.
+    # (platform selection + publish slot derivation) and the E2E output-contract/fixture
+    # guard so they are actually EXERCISED by CI instead of only being runnable by hand.
     run([sys.executable, "-m", "pytest", "test/test_infra.py",
-         "test/test_build_targets.py", "test/test_symbol_contract.py", "-q"],
+         "test/test_build_targets.py", "test/test_symbol_contract.py",
+         "test/test_e2e_contract.py", "-q"],
         cwd=REPO_ROOT, env=env)
     run([sys.executable, "test/run_test.py", "regression"], cwd=REPO_ROOT, env=env)
     run([sys.executable, "test/run_test.py", "benchmark",
