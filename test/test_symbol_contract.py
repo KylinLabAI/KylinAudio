@@ -31,8 +31,8 @@ SKIP_DIRS = {"node_modules", "vendor", ".dart_tool", "__pycache__", "build", "te
 
 # Identifiers that appear in wrapper sources but are module/package names or
 # wrapper-level helpers, not C symbols (e.g. the Python package `kylin_audio`,
-# the Dart logger `kylin_log`).
-NON_SYMBOLS = {"kylin_audio", "kylin_log"}
+# the Dart logger `kylin_log`, the ArkTS NAPI shim module `kylin_native_asr`).
+NON_SYMBOLS = {"kylin_audio", "kylin_log", "kylin_native_asr"}
 
 
 def exported_symbols() -> set[str]:

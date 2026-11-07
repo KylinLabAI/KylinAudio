@@ -5,6 +5,8 @@
   "main": "src/main/ets/kylinaudio/KylinAudio.ets",
   "kylin": {
     "abi": "kylin_audio",
-    "runtime": "ohos (NAPI)"
+    "runtime": "ohos (NAPI)",
+    "nativeModule": "@kylin/native-asr",
+    "nativeShim": "native/"
   }
 }

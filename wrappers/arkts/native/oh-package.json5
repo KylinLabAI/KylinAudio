@@ -1,0 +1,8 @@
+{
+  "name": "@kylin/native-asr",
+  "version": "0.1.0",
+  "description": "OHOS NAPI shim forwarding to libkylin_audio (KylinAudio C ABI)",
+  "main": "libkylin_native_asr.so",
+  "types": "types/kylin_native_asr/index.d.ts",
+  "license": "SEE LICENSE IN ../../LICENSE"
+}
