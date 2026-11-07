@@ -160,6 +160,16 @@ LANG_DIRS = {
 }
 SAMPLE_LANGS = ("cpp", "rust", "python", "go", "node", "java", "kotlin")
 SAMPLE_TIMEOUT = 900
+# Languages the plan requires but that cannot be exercised in this suite yet.
+# Kept as an explicit, always-printed table instead of a silent omission: the
+# plan's Phase 4 acceptance allows a *documented* skip, never an invisible one.
+DOCUMENTED_SKIPS = {
+    "js-lite": "no wasm32 core module exists to bind: scripts/build.py has no "
+               "wasm32 build row (CARGO_TARGETS), emcc is not installed and the "
+               "emscripten toolchain is not obtainable on this host (no network). "
+               "A harness written now would assume an export/marshalling contract "
+               "that has never been produced - see plan section 9 G-15",
+}
 PARITY_MS_TOLERANCE = 1
 PARITY_CONF_TOLERANCE = 0.01
 ENVVAR_LIB = "KYLINAUDIO_LIB"
@@ -458,7 +468,7 @@ def compute_parity(runs):
         if not summary or not summary.get("ok") or run.get("problems"):
             continue
         candidates = {}
-        for case in ("FUNC-05", "FUNC-08"):
+        for case in ("FUNC-05", "FUNC-08", "ERR-01"):
             detail = _case_detail(run["records"], case)
             if detail is not None:
                 candidates[case] = detail
@@ -566,12 +576,38 @@ def compute_parity(runs):
             "segment_fields": sorted(reference[2]),
         })
 
-    # PARITY-04 (error-string parity) is registered with the Phase 4 full matrix.
-    # It is `pending`, not `skip`: nothing has been skipped here — the case does
-    # not exist yet — so a strict run must not fail on it the way it fails on a
-    # missing toolchain.
-    p04 = {"case": "PARITY-04", "status": "pending",
-           "reason": "error-string parity is registered in Phase 4 (full runnable matrix)"}
+    # PARITY-04 — error-string parity. Every language triggers the SAME invalid
+    # input (ERR-01: create() with an unknown capability) and must surface the
+    # SAME core error text: a wrapper that rewrites, localizes or truncates the
+    # message is a real divergence, because `last_error` is core-owned.
+    errors = []
+    for lang, entry in eligible.items():
+        detail = entry.get("ERR-01")
+        if detail is None:
+            continue
+        message = detail.get("error")
+        errors.append((lang, _norm_text(message) if isinstance(message, str) else ""))
+    if len(errors) < 2:
+        p04 = _parity_record("PARITY-04", [], {}, reason=(
+            "needs >= 2 languages with a passed ERR-01 (have %d)" % len(errors)))
+    else:
+        # An empty message is a divergence wherever it appears, including the
+        # reference slot, so it is checked before picking a reference.
+        problems = ["%s surfaced an empty error string" % lang
+                    for lang, message in errors if not message]
+        nonempty = [(lang, message) for lang, message in errors if message]
+        if not nonempty:
+            # Every language returned an empty last_error: a fail, not a skip.
+            p04 = _parity_record("PARITY-04", problems, {})
+        else:
+            ref_lang, ref = nonempty[0]
+            for lang, message in nonempty[1:]:
+                if message != ref:
+                    problems.append("%s error %r != %r (%s)" % (lang, message, ref, ref_lang))
+            p04 = _parity_record("PARITY-04", problems, {
+                "languages": [lang for lang, _message in nonempty],
+                "error": ref,
+            })
 
     return [p01, p02, p03, p04]
 
@@ -662,7 +698,11 @@ def _sample_main(args):
 
     if not runs:
         print("SKIP: no sample language is runnable on this host (%d skipped)" % skipped)
+        for lang, reason in sorted(DOCUMENTED_SKIPS.items()):
+            print("[%s] skip (documented: %s)" % (lang, reason))
         return 1 if failures else 0
+    for lang, reason in sorted(DOCUMENTED_SKIPS.items()):
+        print("[%s] skip (documented: %s)" % (lang, reason))
     if failures:
         print("SAMPLE SUITE FAILED: %d problem(s)" % failures)
         return 1

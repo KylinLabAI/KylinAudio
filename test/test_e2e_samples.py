@@ -158,12 +158,19 @@ def _detail_wav(sha="4b033be42b262848aae792e6eb94d32b86349c0bdad2d29a15ece5527dc
             "channels": 1, "encoding": 1}
 
 
-def _passed_run(v2=None, wav=None, case_ids=("FUNC-05", "FUNC-08")):
+def _detail_error(message="kylin_audio_create: unknown capability 'bogus'"):
+    return {"handle": False, "error": message}
+
+
+def _passed_run(v2=None, wav=None, case_ids=("FUNC-05", "FUNC-08"), error=None):
     records = []
     if "FUNC-05" in case_ids:
         records.append({"case": "FUNC-05", "status": "pass", "detail": v2 or _detail_v2()})
     if "FUNC-08" in case_ids:
         records.append({"case": "FUNC-08", "status": "pass", "detail": wav or _detail_wav()})
+    if "ERR-01" in case_ids:
+        records.append({"case": "ERR-01", "status": "pass",
+                        "detail": error or _detail_error()})
     return {"records": records, "summary": {"ok": True}, "problems": []}
 
 
@@ -179,7 +186,43 @@ def test_parity_passes_for_identical_languages():
     for case in ("PARITY-01", "PARITY-02", "PARITY-03"):
         assert parity[case]["status"] == "pass", parity[case]
         assert parity[case]["detail"]["languages"] == ["java", "python", "rust"]
-    assert parity["PARITY-04"]["status"] == "pending"
+    # PARITY-04 needs an ERR-01 record in at least two languages; these runs
+    # carry only FUNC-05/FUNC-08, so it is a visible skip, never a pass.
+    assert parity["PARITY-04"]["status"] == "skip"
+    assert "ERR-01" in parity["PARITY-04"]["reason"]
+
+
+def test_parity_04_passes_when_error_strings_match():
+    harness = _load_harness()
+    parity = _parity_by_case(harness.compute_parity({
+        "python": _passed_run(case_ids=("FUNC-05", "FUNC-08", "ERR-01")),
+        "node": _passed_run(case_ids=("FUNC-05", "FUNC-08", "ERR-01")),
+    }))
+    assert parity["PARITY-04"]["status"] == "pass", parity["PARITY-04"]
+    assert parity["PARITY-04"]["detail"]["languages"] == ["node", "python"]
+    assert "unknown capability" in parity["PARITY-04"]["detail"]["error"]
+
+
+def test_parity_04_fails_when_a_wrapper_rewords_the_error():
+    harness = _load_harness()
+    parity = _parity_by_case(harness.compute_parity({
+        "python": _passed_run(case_ids=("FUNC-05", "FUNC-08", "ERR-01")),
+        "node": _passed_run(case_ids=("FUNC-05", "FUNC-08", "ERR-01"),
+                            error=_detail_error("kaput: bogus")),
+    }))
+    assert parity["PARITY-04"]["status"] == "fail"
+    assert "kaput: bogus" in parity["PARITY-04"]["detail"]["error"]
+
+
+def test_parity_04_fails_on_an_empty_error_string():
+    harness = _load_harness()
+    parity = _parity_by_case(harness.compute_parity({
+        "python": _passed_run(case_ids=("FUNC-05", "FUNC-08", "ERR-01")),
+        "node": _passed_run(case_ids=("FUNC-05", "FUNC-08", "ERR-01"),
+                            error=_detail_error("   ")),
+    }))
+    assert parity["PARITY-04"]["status"] == "fail"
+    assert "empty error string" in parity["PARITY-04"]["detail"]["error"]
 
 
 def test_parity_skips_below_two_languages():

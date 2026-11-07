@@ -251,8 +251,16 @@ also takes precedence over both modes, which is what makes the negative test
   (±1 ms) and `confidence` (±0.01). `PARITY-02` compares WAV bytes/sha256 and
   sample rate/channels/encoding. `PARITY-03` compares the `recognize_v2`
   field names against the contract and across languages.
-- `PARITY-04` (error-string parity) is reported as an explicit `skip` until the
-  Phase 4 full runnable matrix registers it.
+- `PARITY-04` compares the core-owned error text surfaced by every language's
+  `ERR-01` (`create("bogus")` -> `kylin_audio_last_error`). A reworded, localized
+  or empty message is a failure: `last_error` belongs to the core, not the
+  wrapper. It is `skip` (with the reason) when fewer than two languages passed
+  `ERR-01`.
+
+`js-lite` is listed in `DOCUMENTED_SKIPS` and printed on every suite run: there
+is no wasm32 build row in `scripts/build.py`, so no module exists to bind and a
+harness would have to invent the export/marshalling contract. It stays a visible
+skip, never a silent omission (plan §9 G-15).
 
 `test/test_e2e_samples.py` guards the static layout/case ids and executes the
 Python sample through the contract validator in CI (`build.py test` passes

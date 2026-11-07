@@ -567,7 +567,11 @@ jobs:
   # streams. --require-device turns "no simulator runtime" into a failure.
   # ------------------------------------------------------------------
   e2e-ios-sim:
-    name: E2E iOS simulator (Swift + C)
+    # The Swift cell has NEVER been type-checked: the authoring host is Windows
+    # (no swiftc, no Xcode) and no Swift toolchain could be obtained for it. This
+    # job is therefore the FIRST compiler that sees e2e/Ios/Swift/.../main.swift,
+    # and a green run here is the only evidence that may mark it verified.
+    name: E2E iOS simulator (Swift UNVERIFIED-unless-green-here + C)
     runs-on: macos-14
     if: contains(github.event.inputs.RELEASE_TAG, '-rc')
     steps:
@@ -580,6 +584,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+      - name: State the Swift evidence gap (never a silent green)
+        run: |
+          echo "::warning title=Swift cell is not type-checked outside this job::The iOS Swift cell was authored on Windows with no Swift toolchain; this job is its first and only compiler. A C-only pass does not verify Swift."
       - name: Run both iOS cells on a simulator (script-owned)
         run: python3 e2e/Ios/run_ios_e2e.py --require-device
       - name: Upload E2E streams

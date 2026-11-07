@@ -1,6 +1,14 @@
 //
 //  main.swift — sampleIosSwiftTest
 //
+//  ██ NOT TYPE-CHECKED ███████████████████████████████████████████████████████
+//  This file has NEVER been compiled. The authoring host is Windows, which has
+//  no Swift toolchain and cannot obtain one, so `swiftc` has never seen this
+//  source. It is executed only by the `e2e-ios-sim` CI job on macos-14 (arm64).
+//  Until that job has produced a green 20/20 stream, treat every line here as
+//  unverified; do not mark the Swift cell verified on the strength of review.
+//  ███████████████████████████████████████████████████████████████████████████
+//
 //  The 20-case cross-language E2E set (projects/plan/sdk-wrapper-e2e-plan.md
 //  §5.2) for iOS, linked **statically** against the KylinAudio.xcframework
 //  simulator slice. `kylin_audio.h` is injected with `-import-objc-header`, so
