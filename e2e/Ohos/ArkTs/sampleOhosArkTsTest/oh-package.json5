@@ -1,0 +1,11 @@
+{
+  "modelVersion": "6.0.0",
+  "name": "sampleohosarktstest",
+  "version": "1.0.0",
+  "description": "KylinAudio OHOS ArkTS cross-language E2E sample",
+  "main": "",
+  "author": "kylin",
+  "license": "Apache-2.0",
+  "dependencies": {},
+  "devDependencies": {}
+}

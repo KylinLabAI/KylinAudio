@@ -520,6 +520,46 @@ jobs:
           if-no-files-found: warn
 
   # ------------------------------------------------------------------
+  # Phase 3 — OHOS ArkTS cell (sdk-wrapper-e2e-plan.md §7).
+  # HarmonyOS device/emulator capacity is not available on GitHub-hosted
+  # runners, so this job requires a self-hosted runner labelled `ohos` with
+  # DevEco Studio installed and an `hdc` target attached (see e2e/README.md).
+  # The driver builds the core, assembles the HAP with hvigor, signs it with
+  # the OpenHarmony default debug material, installs, launches, pulls the
+  # JSON-lines stream and validates it against contract.json.
+  # ------------------------------------------------------------------
+  e2e-ohos-arkts:
+    name: E2E OHOS ArkTS (device)
+    runs-on: [self-hosted, ohos]
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-ohos
+      - name: Build core for the device ABI (script-owned)
+        run: |
+          python scripts/build.py --config release build --lang rust \
+            --platform ohos-arm64 --version "$TAG" --allow-cross --strict
+      - name: Run the sample on the attached device
+        run: |
+          python e2e/Ohos/ArkTs/run_ohos_arkts_e2e.py \
+            --skip-build --require-device --timeout 600
+      - name: Upload E2E log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-ohos-arkts
+          path: ${{ runner.temp }}/kylinaudio/ohos-arkts/e2e.jsonl
+          retention-days: 7
+          if-no-files-found: warn
+
+  # ------------------------------------------------------------------
   # P3 mobile deployment — the Apple xcframework (macOS + iOS slices) via
   # build.py, which drives scripts/package_apple.sh inside the single
   # artifact root (never the legacy dist/apple).

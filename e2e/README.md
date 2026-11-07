@@ -66,6 +66,7 @@ desktop binaries: the core ships inside the app package (`jniLibs` / `.framework
 | --- | --- | --- |
 | Kotlin | `e2e/Android/Kotlin/sampleAndroidKotlinTest` | `python e2e/Android/Kotlin/run_android_kotlin_e2e.py [--abi x86_64\|arm64-v8a]` |
 | Dart (Flutter) | `e2e/Android/Dart/sampleAndroidDartTest` | `python e2e/Android/Dart/run_android_dart_e2e.py [--abi x86_64\|arm64-v8a]` |
+| ArkTS (OHOS) | `e2e/Ohos/ArkTs/sampleOhosArkTsTest` | `python e2e/Ohos/ArkTs/run_ohos_arkts_e2e.py [--require-device]` |
 
 The Android drivers build the Rust core through `scripts/build.py` with
 `--platform android-<abi>` (cross-compiling with the NDK), stage the `.so`
@@ -91,12 +92,34 @@ launcher activity, wait for the JSON-lines log, and validate the stream with
   accepts a payload whose last line is the terminal summary, so a partially
   flushed stream cannot be validated as complete.
 
-**Windows host note.** Android builds on Windows must run from a short root
-(e.g. `C:\kw`), the same rule the core build already states: the whisper.cpp
+**OHOS (ArkTS).** ArkTS cannot call a C ABI directly, so the sample carries its
+own thin NAPI module (`entry/src/main/cpp/kylin_e2e_napi.cpp`) that forwards to
+the packaged core — the same kind of glue a consumer writes, and the reason the
+shipped `wrappers/arkts` NAPI shim (ASR-only) is not the cell's entry point.
+The driver builds the core with `--platform ohos-arm64`, stages it plus
+`kylin_audio.h` into a `$TEMP` copy of the project, runs `hvigorw assembleHap`
+(DevEco Studio's bundled SDK), then signs a **debug** HAP with the
+OpenHarmony default material (`OpenHarmony.p12` +
+`UnsgnedDebugProfileTemplate.json` from the SDK) after rewriting the profile's
+`bundle-name` and the attached device's UDID. The signature is checked with
+`hap-sign-tool verify-app` before anything is installed. On device the app
+writes `files/e2e.jsonl` and mirrors every line to hilog as `KYLIN_E2E <json>`;
+the driver pulls the file, falls back to `hdc hilog -x`, and validates the last
+line as the terminal summary.
+
+Without an attached `hdc` target (and with no emulator image installed) the
+driver still builds, signs and verifies the HAP, prints the core/HAP hashes, and
+exits **2** with an explicit caveat — it never reports a device pass it did not
+observe. `--require-device` turns that caveat into a failure.
+
+**Windows host note.** Android and OHOS core builds on Windows must run from a
+short root (e.g. `C:\kw`), the same rule the core build already states: the whisper.cpp
 CMake scratch path adds ~185 characters, so a deep checkout makes ninja fail
 with `mkdir(CMakeFiles/...): No such file or directory` even with
 `LongPathsEnabled=1`. `scripts/build.py` now detects that failure and replaces
-the raw CMake/ninja output with the short-root remedy.
+the raw CMake/ninja output with the short-root remedy. The OHOS driver also
+needs a host `libclang` for bindgen (`LIBCLANG_PATH`); it discovers
+`~/dev-tools/llvm-*` and `C:\Program Files\LLVM` automatically.
 
 ## Desktop samples (Mac, Win, Linux)
 
