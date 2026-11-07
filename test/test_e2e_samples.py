@@ -50,7 +50,11 @@ SAMPLES = {
                                  "Sample{platform}JavaTest.java")),
     "kotlin": ("Kotlin", os.path.join("src", "main", "kotlin", "com", "kylin", "e2e",
                                      "Sample{platform}KotlinTest.kt")),
+    "dart": ("Dart", os.path.join("bin", "main.dart")),
+    "swift": ("Swift", os.path.join("Sources", "sampleMacSwiftTest", "main.swift")),
 }
+# Languages that only exist on one desktop platform (plan §3: Swift is macOS).
+PLATFORM_APPLICABILITY = {"swift": {"mac"}}
 # Build manifests required per language (Python needs none).
 MANIFESTS = {
     "cpp": "CMakeLists.txt",
@@ -60,8 +64,15 @@ MANIFESTS = {
     "node": "package.json",
     "java": "build.gradle.kts",
     "kotlin": "build.gradle.kts",
+    "dart": "pubspec.yaml",
+    "swift": "Package.swift",
 }
-CODE_SUFFIXES = {".py", ".rs", ".go", ".js", ".java", ".kt", ".cpp", ".kts", ".txt", ".mod", ".json"}
+CODE_SUFFIXES = {".py", ".rs", ".go", ".js", ".java", ".kt", ".cpp", ".kts", ".txt",
+                 ".mod", ".json", ".dart", ".swift", ".yaml", ".modulemap", ".h"}
+
+
+def _applies(platform, lang):
+    return platform in PLATFORM_APPLICABILITY.get(lang, set(PLATFORMS))
 
 
 def _sample_dir(platform, lang):
@@ -88,6 +99,8 @@ def _load_harness():
 @pytest.mark.parametrize("platform", sorted(PLATFORMS))
 @pytest.mark.parametrize("lang", sorted(SAMPLES))
 def test_sample_directory_name_and_entry(platform, lang):
+    if not _applies(platform, lang):
+        pytest.skip("%s is not a %s cell" % (lang, platform))
     sample = _sample_dir(platform, lang)
     assert sample.is_dir(), "missing sample directory: %s" % sample
     assert sample.name == "sample%s%sTest" % (PLATFORMS[platform], SAMPLES[lang][0])
@@ -98,6 +111,8 @@ def test_sample_directory_name_and_entry(platform, lang):
 @pytest.mark.parametrize("platform", sorted(PLATFORMS))
 @pytest.mark.parametrize("lang", sorted(SAMPLES))
 def test_sample_declares_every_case(platform, lang):
+    if not _applies(platform, lang):
+        pytest.skip("%s is not a %s cell" % (lang, platform))
     source = (_sample_dir(platform, lang) / _entry(platform, lang)).read_text(encoding="utf-8")
     missing = [case for case in CASES if case not in source]
     assert missing == [], "sample does not declare %s" % missing
@@ -106,6 +121,8 @@ def test_sample_declares_every_case(platform, lang):
 @pytest.mark.parametrize("platform", sorted(PLATFORMS))
 @pytest.mark.parametrize("lang", sorted(MANIFESTS))
 def test_sample_build_manifest(platform, lang):
+    if not _applies(platform, lang):
+        pytest.skip("%s is not a %s cell" % (lang, platform))
     manifest = MANIFESTS[lang]
     if manifest is None:
         return
@@ -130,11 +147,25 @@ def test_samples_do_not_hard_code_repository_paths():
     assert offenders == []
 
 
-def test_harness_registers_seven_desktop_runners_per_platform():
+def test_macos_swift_header_copy_matches_the_core():
+    """The Swift cell vendors the public header; the copy must not drift."""
+    copied = (E2E_DIR / "Mac" / "Swift" / "sampleMacSwiftTest" / "Sources"
+              / "CKylinAudio" / "include" / "kylin_audio.h")
+    core = REPO_ROOT / "core" / "local" / "include" / "kylin_audio.h"
+    assert copied.is_file(), "missing vendored header: %s" % copied
+    assert copied.read_bytes() == core.read_bytes(), (
+        "e2e/Mac/Swift/.../kylin_audio.h drifted from core/local/include/kylin_audio.h")
+
+
+def test_harness_registers_desktop_runners_per_platform():
     harness = _load_harness()
-    assert harness.SAMPLE_LANGS == ("cpp", "rust", "python", "go", "node", "java", "kotlin")
+    assert harness.SAMPLE_LANGS == (
+        "cpp", "rust", "python", "go", "node", "java", "kotlin", "dart")
+    assert harness.PLATFORM_SAMPLE_LANGS["win"] == harness.SAMPLE_LANGS
+    assert harness.PLATFORM_SAMPLE_LANGS["linux"] == harness.SAMPLE_LANGS
+    assert harness.PLATFORM_SAMPLE_LANGS["mac"] == harness.SAMPLE_LANGS + ("swift",)
     for platform, platform_component in PLATFORMS.items():
-        for lang in harness.SAMPLE_LANGS:
+        for lang in harness.PLATFORM_SAMPLE_LANGS[platform]:
             assert harness._sample_path(platform, lang).endswith(
                 "sample%s%sTest" % (platform_component, harness.LANG_DIRS[lang]))
 
@@ -398,7 +429,7 @@ def test_wrong_library_path_fails_loudly():
 
 
 @pytest.mark.parametrize("platform", sorted(PLATFORMS))
-@pytest.mark.parametrize("lang", ["cpp", "rust", "go", "node"])
+@pytest.mark.parametrize("lang", ["cpp", "rust", "go", "node", "dart"])
 def test_native_samples_treat_explicit_library_as_exclusive(platform, lang):
     """A wrong KYLINAUDIO_LIB must never fall through to the build tree.
 

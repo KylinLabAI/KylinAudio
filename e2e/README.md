@@ -163,9 +163,11 @@ needs a host `libclang` for bindgen (`LIBCLANG_PATH`); it discovers
 
 ## Desktop samples (Mac, Win, Linux)
 
-Seven desktop language cells implement the same 20 cases against one core, on
-every shipped desktop platform. The directory name is the cell identity:
-`e2e/<Platform>/<Lang>/sample<Platform><Lang>Test`.
+Eight desktop languages implement the same 20 cases against one core: seven on
+every shipped desktop platform plus Dart (desktop `dart:ffi`) and a macOS-only
+Swift cell (SwiftPM), so a platform runs eight cells on Win/Linux and nine on
+macOS. `--lang all` resolves to that per-platform set. The directory name is the
+cell identity: `e2e/<Platform>/<Lang>/sample<Platform><Lang>Test`.
 
 | Language | Entry | Build / run |
 | --- | --- | --- |
@@ -176,6 +178,15 @@ every shipped desktop platform. The directory name is the cell identity:
 | Node | `index.js` | `node index.js` (koffi ≥ 2.9 on `NODE_PATH` or installed locally) |
 | Java | `Sample<Platform>JavaTest.java` | `gradle run` (or `javac` + `java` with JNA 5.14.0) |
 | Kotlin | `Sample<Platform>KotlinTest.kt` | `gradle run` (Kotlin JVM, JNA 5.14.0) |
+| Dart | `bin/main.dart` | `dart run bin/main.dart` (no package dependencies) |
+| Swift (macOS) | `Sources/sampleMacSwiftTest/main.swift` | `swift run -c release` (SwiftPM; links `libkylin_audio.dylib`) |
+
+The Dart and Swift runners stage the cell into `$TEMP` before resolving/building,
+because `pub` and SwiftPM would otherwise write `.dart_tool/` and `.build/` into
+the repo tree. The Swift package is built with `swift build` and the executable
+is run directly, so SwiftPM's build output can never be mistaken for a contract
+line. The Swift cell has **never been compiled** (see its README and the banner
+in `main.swift`); only the macOS matrix row may flip it.
 
 Cells are intentionally independent consumer apps: each platform gets the same
 case logic against its own artifact, so a cell can be built/run on its own and a
@@ -220,9 +231,10 @@ The harness compares the `detail` objects, so these keys are contractual:
 
 ## Conformance harness
 
-`test/conformance/run.py --suite sample` builds and runs the seven runners,
-validates each stdout stream against `contract.json`, and computes
-`PARITY-01…PARITY-03` from the samples' own details:
+`test/conformance/run.py --suite sample` builds and runs the platform's runners
+(eight on Win/Linux, nine on macOS), validates each stdout stream against
+`contract.json`, and computes `PARITY-01…PARITY-03` from the samples' own
+details:
 
 ```bash
 export KYLINAUDIO_LIB=/path/to/libkylin_audio        # concrete file

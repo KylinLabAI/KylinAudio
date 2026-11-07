@@ -158,7 +158,15 @@ LANG_DIRS = {
     "java": "Java", "kotlin": "Kotlin", "dart": "Dart", "swift": "Swift",
     "arkts": "ArkTs", "js-lite": "JsLite",
 }
-SAMPLE_LANGS = ("cpp", "rust", "python", "go", "node", "java", "kotlin")
+# Desktop languages with a CLI sample. `dart` (desktop, dart:ffi) and `swift`
+# (SwiftPM, macOS) are the plan §3 rows that were missing until G-18: Swift is
+# macOS-only, so which languages `--lang all` means is per platform.
+SAMPLE_LANGS = ("cpp", "rust", "python", "go", "node", "java", "kotlin", "dart")
+PLATFORM_SAMPLE_LANGS = {
+    "win": SAMPLE_LANGS,
+    "linux": SAMPLE_LANGS,
+    "mac": SAMPLE_LANGS + ("swift",),
+}
 SAMPLE_TIMEOUT = 900
 # Languages the plan requires but that cannot be exercised in this suite yet.
 # Kept as an explicit, always-printed table instead of a silent omission: the
@@ -183,10 +191,12 @@ DEFAULT_REPORT_DIR = os.path.join(REPO_ROOT, "build", "e2e")
 DESKTOP_LANGS = ("cpp", "rust", "python", "go", "node", "java", "kotlin")
 # The architecture-required matrix (plan §6.1 + §7). The gate refuses to pass
 # when any of these cells has no report for the version+commit being published.
+# Desktop Dart is named in §3/§6.1 for every desktop platform; Swift is a macOS
+# row only (G-18).
 REQUIRED_CELLS = {
-    "win": DESKTOP_LANGS,
-    "mac": DESKTOP_LANGS + ("js-lite",),
-    "linux": DESKTOP_LANGS,
+    "win": DESKTOP_LANGS + ("dart",),
+    "mac": DESKTOP_LANGS + ("dart", "swift", "js-lite"),
+    "linux": DESKTOP_LANGS + ("dart",),
     "ios": ("swift", "cpp"),
     "android": ("kotlin", "dart"),
     "ohos": ("arkts",),
@@ -322,10 +332,16 @@ def _node_env(env):
     return node_env
 
 
-def _skip_reason(lang, sample_path):
+def _skip_reason(lang, sample_path, platform=""):
     """Return a human reason when this host cannot run `lang`, else ''."""
     if lang == "python":
         return ""
+    if lang == "dart":
+        return "" if shutil.which("dart") else "dart not installed"
+    if lang == "swift":
+        if platform and platform != "mac":
+            return "the Swift desktop cell is macOS-only (plan section 3)"
+        return "" if shutil.which("swift") else "swift toolchain not installed"
     if lang == "cpp":
         if not shutil.which("cmake"):
             return "cmake not installed"
@@ -389,6 +405,49 @@ def _gradle_run(lang, sample_path, env):
                         sample_path, gradle_env)
 
 
+def _stage_sample(sample_path, tag):
+    """Copy a sample to $TEMP so pub/SwiftPM never write into the repo tree."""
+    dest = os.path.join(tempfile.gettempdir(), "kylin-e2e", tag)
+    if os.path.isdir(dest):
+        shutil.rmtree(dest)
+    shutil.copytree(sample_path, dest)
+    return dest
+
+
+def _dart_run(platform, sample_path, env):
+    """Resolve the package and run the CLI from a staged copy (no repo writes)."""
+    staged = _stage_sample(sample_path, "dart-%s" % platform)
+    resolve = _run_process([shutil.which("dart"), "pub", "get", "--offline"],
+                           staged, env)
+    if resolve["returncode"] != 0:
+        return resolve
+    return _run_process([shutil.which("dart"), "run", "bin/main.dart"], staged, env)
+
+
+def _swift_run(platform, sample_path, env):
+    """Build with SwiftPM in a staged copy, then run the executable directly.
+
+    `swift run` is avoided on purpose: its build progress can reach stdout and
+    would be parsed as a non-JSON contract line. The manifest reads
+    KYLINAUDIO_LIB_DIR for `-L`/rpath, so the shipped dylib is what is loaded.
+    """
+    staged = _stage_sample(sample_path, "swift-%s" % platform)
+    swift_env = dict(env)
+    library = env.get(ENVVAR_LIB, "")
+    swift_env["KYLINAUDIO_LIB_DIR"] = os.path.dirname(library) if library else ""
+    build = _run_process([shutil.which("swift"), "build", "--package-path", staged,
+                          "-c", "release", "--quiet"], staged, swift_env)
+    if build["returncode"] != 0:
+        return build
+    executable = os.path.join(staged, ".build", "release",
+                              _sample_name(PLATFORM_DIRS[platform], "Swift"))
+    if not os.path.isfile(executable):
+        return {"returncode": 127, "stdout": "",
+                "stderr": "built executable %s not found under %s"
+                          % (os.path.basename(executable), staged)}
+    return _run_process([executable], staged, swift_env)
+
+
 def _execute_sample(lang, platform, sample_path, env):
     """Build/start one sample. Returns {'skip': reason} or a process result."""
     platform_dir = PLATFORM_DIRS[platform]
@@ -397,6 +456,10 @@ def _execute_sample(lang, platform, sample_path, env):
     if lang == "python":
         return _run_process([sys.executable, os.path.join(sample_path, "sample.py")],
                             sample_path, env)
+    if lang == "dart":
+        return _dart_run(platform, sample_path, env)
+    if lang == "swift":
+        return _swift_run(platform, sample_path, env)
     if lang == "rust":
         target = os.path.join(tempfile.gettempdir(), "kylin-e2e",
                               "rust-%s" % platform)
@@ -834,7 +897,7 @@ def _sample_main(args):
         return 1 if args.strict else 0
     langs = [entry.strip() for entry in args.lang.split(",") if entry.strip()]
     if args.lang == "all":
-        langs = list(SAMPLE_LANGS)
+        langs = list(PLATFORM_SAMPLE_LANGS.get(args.platform, SAMPLE_LANGS))
     env = dict(os.environ)
     env[ENVVAR_LIB] = library
     report_dir = args.report_dir or DEFAULT_REPORT_DIR
@@ -861,7 +924,7 @@ def _sample_main(args):
                                "sample directory missing", None, None, library,
                                version, commit)
             continue
-        reason = _skip_reason(lang, sample_path)
+        reason = _skip_reason(lang, sample_path, args.platform)
         if reason:
             print("[%s] skip (%s)" % (lang, reason))
             skipped += 1

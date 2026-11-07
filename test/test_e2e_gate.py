@@ -152,9 +152,11 @@ def test_cli_gate_check_writes_report_and_exits_nonzero_on_missing(tmp_path):
 
 def test_gate_cells_cover_the_plan_matrix():
     # The required matrix is the plan's §6.1/§7 contract, not an ad-hoc subset.
-    assert set(HARNESS.REQUIRED_CELLS["win"]) == set(HARNESS.DESKTOP_LANGS)
-    assert set(HARNESS.REQUIRED_CELLS["mac"]) == set(HARNESS.DESKTOP_LANGS) | {"js-lite"}
-    assert set(HARNESS.REQUIRED_CELLS["linux"]) == set(HARNESS.DESKTOP_LANGS)
+    # Dart is a desktop row on all three platforms; Swift is macOS-only (G-18).
+    assert set(HARNESS.REQUIRED_CELLS["win"]) == set(HARNESS.DESKTOP_LANGS) | {"dart"}
+    assert set(HARNESS.REQUIRED_CELLS["mac"]) == (
+        set(HARNESS.DESKTOP_LANGS) | {"dart", "swift", "js-lite"})
+    assert set(HARNESS.REQUIRED_CELLS["linux"]) == set(HARNESS.DESKTOP_LANGS) | {"dart"}
     assert set(HARNESS.REQUIRED_CELLS["ios"]) == {"swift", "cpp"}
     assert set(HARNESS.REQUIRED_CELLS["android"]) == {"kotlin", "dart"}
     assert set(HARNESS.REQUIRED_CELLS["ohos"]) == {"arkts"}

@@ -1,0 +1,5 @@
+module CKylinAudio {
+    header "include/kylin_audio.h"
+    link "kylin_audio"
+    export *
+}

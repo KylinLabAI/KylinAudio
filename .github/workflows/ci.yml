@@ -347,6 +347,11 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+      # Desktop Dart cell (plan §3/§6.1). Swift needs no action: macos-latest
+      # ships Xcode, and `--lang all` only includes the Swift cell on macOS.
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 'stable'
       - name: Install Node sample dependency (koffi)
         shell: bash
         run: |
