@@ -1,9 +1,9 @@
 # Cross-language E2E samples
 
-Implements the sample-app layer of
-[`sdk-wrapper-e2e-plan.md`](../../projects/plan/sdk-wrapper-e2e-plan.md) §4–§5: one
+Implements the sample-app layer defined by [`contract.json`](contract.json): one
 consumer-shaped program per (language, platform) cell, all emitting the same
-machine-parseable result stream.
+machine-parseable result stream and covering the same 20 ids
+(`contract.json` → `sample_cases`).
 
 ## Layout
 
