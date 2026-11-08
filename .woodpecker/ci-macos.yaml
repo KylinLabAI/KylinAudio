@@ -242,6 +242,10 @@ steps:
       # directory as the gate for `publish`. A cell that cannot execute here is
       # recorded not-executable with a reason (never a pass); a cell that FAILS makes
       # this step non-zero, so the pipeline never reaches the hub with a red cell.
+      # koffi is the Node cell's FFI runtime; the harness resolves it from a shared
+      # node_modules outside the checkout (never written into the tree), i.e.
+      # <tempdir>/kylin-e2e/node_modules.
+      - npm install --no-save --prefix "$(python3 -c 'import tempfile,os;print(os.path.join(tempfile.gettempdir(),"kylin-e2e"))')" koffi
       - python3 test/conformance/run.py --suite sample --platform mac --lang all --version "$TAG" --report-dir build/e2e
       - ls -l build/dist/
       # push delivery staging to the zero-credential Samba bridge (guest mount).

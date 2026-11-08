@@ -157,6 +157,27 @@ def test_gate_scope_still_blocks_a_missing_in_scope_cell():
     assert cells["mac/python"]["status"] == "out-of-scope"
 
 
+def test_publish_steps_never_disable_the_e2e_gate():
+    repo = Path(HARNESS.__file__).resolve().parents[2]
+    pipelines = (sorted((repo / ".woodpecker").glob("*.yaml"))
+                 + sorted((repo / ".github" / "workflows").glob("*.yml")))
+    assert pipelines, "no CI pipeline files found"
+    for pipeline in pipelines:
+        text = pipeline.read_text(encoding="utf-8")
+        assert "--e2e-gate none" not in text, (
+            "%s publishes with the E2E gate disabled (G-16)" % pipeline.name)
+
+
+def test_woodpecker_hub_gates_publish_on_the_builder_reports():
+    repo = Path(HARNESS.__file__).resolve().parents[2]
+    hub = (repo / ".woodpecker" / "ci-hub.yaml").read_text(encoding="utf-8")
+    assert "--e2e-gate build/e2e" in hub
+    assert "--e2e-gate-scope mac,win,linux" in hub
+    # The reports must arrive from both builders, not be regenerated on the hub.
+    assert "$BRIDGE/macos/e2e" in hub
+    assert "$BRIDGE/windows/e2e" in hub
+
+
 def test_cli_gate_check_writes_report_and_exits_nonzero_on_missing(tmp_path):
     (tmp_path / "cells").mkdir()
     for entry in _all_reports():
