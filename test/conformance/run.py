@@ -494,6 +494,8 @@ def _check_shape(result):
 PLATFORM_DIRS = {
     "mac": "Mac", "win": "Win", "linux": "Linux",
     "ios": "IOS", "android": "Android", "ohos": "Ohos",
+    # Host-independent cell: the emscripten module runs wherever Node runs.
+    "any": "Any",
 }
 LANG_DIRS = {
     "cpp": "Cpp", "rust": "Rust", "python": "Python", "go": "Go", "node": "Node",
@@ -503,23 +505,20 @@ LANG_DIRS = {
 # Desktop languages with a CLI sample. `dart` (desktop, dart:ffi) and `swift`
 # (SwiftPM, macOS) are the plan §3 rows that were missing until G-18: Swift is
 # macOS-only, so which languages `--lang all` means is per platform.
-SAMPLE_LANGS = ("cpp", "rust", "python", "go", "node", "java", "kotlin", "dart")
+DESKTOP_SAMPLE_LANGS = ("cpp", "rust", "python", "go", "node", "java", "kotlin", "dart")
+SAMPLE_LANGS = DESKTOP_SAMPLE_LANGS + ("js-lite",)
 PLATFORM_SAMPLE_LANGS = {
-    "win": SAMPLE_LANGS,
-    "linux": SAMPLE_LANGS,
-    "mac": SAMPLE_LANGS + ("swift",),
+    "win": DESKTOP_SAMPLE_LANGS,
+    "linux": DESKTOP_SAMPLE_LANGS,
+    "mac": DESKTOP_SAMPLE_LANGS + ("swift",),
+    "any": ("js-lite",),
 }
 SAMPLE_TIMEOUT = 900
 # Languages the plan requires but that cannot be exercised in this suite yet.
 # Kept as an explicit, always-printed table instead of a silent omission: the
 # plan's Phase 4 acceptance allows a *documented* skip, never an invisible one.
-DOCUMENTED_SKIPS = {
-    "js-lite": "no wasm32 core module exists to bind: scripts/build.py has no "
-               "wasm32 build row (CARGO_TARGETS), emcc is not installed and the "
-               "emscripten toolchain is not obtainable on this host (no network). "
-               "A harness written now would assume an export/marshalling contract "
-               "that has never been produced - see plan section 9 G-15",
-}
+# Empty since G-15 closed: js-lite now runs against a real wasm32 artifact.
+DOCUMENTED_SKIPS = {}
 # ------------------------- release gate (§7 Phase 5) -------------------------
 #
 # Every executed cell writes one JSON report under `build/e2e/cells/`. The report
@@ -537,23 +536,27 @@ DESKTOP_LANGS = ("cpp", "rust", "python", "go", "node", "java", "kotlin")
 # row only (G-18).
 REQUIRED_CELLS = {
     "win": DESKTOP_LANGS + ("dart",),
-    "mac": DESKTOP_LANGS + ("dart", "swift", "js-lite"),
+    "mac": DESKTOP_LANGS + ("dart", "swift"),
     "linux": DESKTOP_LANGS + ("dart",),
     "ios": ("swift", "cpp"),
     "android": ("kotlin", "dart"),
     "ohos": ("arkts",),
+    # js-lite is host-independent (emscripten wasm + Node), so it is one `any`
+    # cell rather than a per-desktop-platform row.
+    "any": ("js-lite",),
 }
-# Cells with no executable path at all yet (plan §9 G-15). They are printed on
-# EVERY gate run and are never counted as green; they do not make the gate fail
-# because that is the accepted, documented deviation from Phase 4.
-DOCUMENTED_SKIP_CELLS = {
-    ("mac", "js-lite"): "plan §9 G-15 — no wasm32 core module exists (no emcc/emsdk, "
-                        "no build row); a harness would invent the export contract",
-}
+# Cells with no executable path at all yet. They are printed on EVERY gate run
+# and are never counted as green; they do not make the gate fail because that is
+# the accepted, documented deviation from Phase 4.
+# Empty since G-15 closed: js-lite runs against the real wasm32 artifact.
+DOCUMENTED_SKIP_CELLS = {}
 
 PARITY_MS_TOLERANCE = 1
 PARITY_CONF_TOLERANCE = 0.01
 ENVVAR_LIB = "KYLINAUDIO_LIB"
+# The wasm32 (js-lite) module is resolved independently of the native library
+# a platform run uses, because the cell is host-independent (see _execute_sample).
+ENVVAR_WASM = "KYLINAUDIO_WASM"
 EXPECTED_V2_KEYS = {"fullText", "language", "durationMs", "segments", "count"}
 EXPECTED_SEGMENT_KEYS = {"text", "start_ms", "end_ms", "confidence"}
 
@@ -563,6 +566,10 @@ def _sample_name(platform_dir, lang_dir):
 
 
 def _sample_path(platform, lang):
+    # js-lite is host-independent, so it always lives under `e2e/Any/` — never
+    # under the platform directory the surrounding run happens to use.
+    if lang == "js-lite":
+        platform = "any"
     platform_dir = PLATFORM_DIRS.get(platform)
     lang_dir = LANG_DIRS.get(lang)
     if not platform_dir or not lang_dir:
@@ -571,11 +578,16 @@ def _sample_path(platform, lang):
                         _sample_name(platform_dir, lang_dir))
 
 
-def _lib_name(platform):
+def _lib_name(platform=None):
+    if platform is None:
+        platform = _platform_slug()
     return {
         "mac": "libkylin_audio.dylib",
         "win": "kylin_audio.dll",
-        "linux": "libkylin_audio.so",
+        # The js-lite payload is the wasm binary; the sibling `kylin_audio.js`
+        # is only the glue the runner derives. Hashing/reporting the wasm binds
+        # a cell report to the actual module, not to a renamed script.
+        "any": "kylin_audio.wasm",
     }.get(platform, "libkylin_audio.so")
 
 
@@ -706,6 +718,9 @@ def _skip_reason(lang, sample_path, platform=""):
                                cwd=sample_path, capture_output=True, text=True, check=False,
                                env=_node_env(dict(os.environ)))
         return "" if probe.returncode == 0 else "koffi not installed (npm install koffi)"
+    if lang == "js-lite":
+        # No native dependency: the sample binds the emscripten module directly.
+        return "" if shutil.which("node") else "node not installed"
     if lang == "java":
         if shutil.which("gradle"):
             return ""
@@ -814,6 +829,21 @@ def _execute_sample(lang, platform, sample_path, env):
     if lang == "node":
         return _run_process([shutil.which("node"), os.path.join(sample_path, "index.js")],
                             sample_path, _node_env(env))
+    if lang == "js-lite":
+        runner = os.path.join(sample_path, "runner.mjs")
+        if not os.path.isfile(runner):
+            return {"returncode": 127, "stdout": "",
+                    "stderr": "missing sample runner: %s" % runner}
+        # The js-lite cell binds the wasm32 module, whose payload lives under a
+        # build-stage-only directory (`build/wasm32/…`), not wherever the native
+        # library of the platform under test was built. `--library` points at the
+        # wasm payload; the runner loads its sibling `kylin_audio.js` glue, so
+        # both stay tied to the artifact the report hashes.
+        module = env.get(ENVVAR_WASM) or ""
+        if not module:
+            return {"skip": "no wasm32 module (build with --platform wasm32)"}
+        return _run_process([shutil.which("node"), runner,
+                             "--library", module], sample_path, env)
     if lang == "cpp":
         build_dir = os.path.join(tempfile.gettempdir(), "kylin-e2e",
                                  "cpp-%s" % platform)
@@ -1276,6 +1306,14 @@ def _sample_main(args):
         langs = list(PLATFORM_SAMPLE_LANGS.get(args.platform, SAMPLE_LANGS))
     env = dict(os.environ)
     env[ENVVAR_LIB] = library
+    # js-lite is host-independent: its artifact is the wasm32 module, resolved
+    # from the build-stage-only directory regardless of the platform under test.
+    wasm_library = ""
+    if "js-lite" in langs:
+        wasm_library = _resolve_library(
+            "any", artifact=args.artifact, library=os.environ.get(ENVVAR_WASM, ""))
+        if wasm_library:
+            env[ENVVAR_WASM] = wasm_library
     report_dir = args.report_dir or DEFAULT_REPORT_DIR
     version = args.version
     commit = args.commit or _git_commit()
@@ -1286,7 +1324,19 @@ def _sample_main(args):
     failures = 0
     skipped = 0
     for lang in langs:
-        sample_path = _sample_path(args.platform, lang)
+        # A js-lite cell is keyed `any/js-lite` even inside a platform run: the
+        # required matrix owns it under `any`, and its artifact is platform-free.
+        cell_platform = "any" if lang == "js-lite" else args.platform
+        sample_path = _sample_path(cell_platform, lang)
+        cell_library = wasm_library if lang == "js-lite" else library
+        if lang == "js-lite" and not wasm_library:
+            print("[js-lite] skip (no wasm32 module: build with --platform wasm32)")
+            skipped += 1
+            failures += 1 if args.strict else 0
+            _write_cell_report(report_dir, cell_platform, lang, "not-executable",
+                               "no wasm32 module (build with --platform wasm32)",
+                               None, None, library, version, commit)
+            continue
         if lang not in SAMPLE_LANGS:
             print("[%s] skip (no sample registered for this language)" % lang)
             skipped += 1
@@ -1296,8 +1346,8 @@ def _sample_main(args):
             print("[%s] skip (sample directory missing)" % lang)
             skipped += 1
             failures += 1 if args.strict else 0
-            _write_cell_report(report_dir, args.platform, lang, "not-executable",
-                               "sample directory missing", None, None, library,
+            _write_cell_report(report_dir, cell_platform, lang, "not-executable",
+                               "sample directory missing", None, None, cell_library,
                                version, commit)
             continue
         reason = _skip_reason(lang, sample_path, args.platform)
@@ -1305,16 +1355,16 @@ def _sample_main(args):
             print("[%s] skip (%s)" % (lang, reason))
             skipped += 1
             failures += 1 if args.strict else 0
-            _write_cell_report(report_dir, args.platform, lang, "not-executable",
-                               reason, None, None, library, version, commit)
+            _write_cell_report(report_dir, cell_platform, lang, "not-executable",
+                               reason, None, None, cell_library, version, commit)
             continue
         outcome = _execute_sample(lang, args.platform, sample_path, env)
         if "skip" in outcome:
             print("[%s] skip (%s)" % (lang, outcome["skip"]))
             skipped += 1
             failures += 1 if args.strict else 0
-            _write_cell_report(report_dir, args.platform, lang, "not-executable",
-                               outcome["skip"], None, None, library, version, commit)
+            _write_cell_report(report_dir, cell_platform, lang, "not-executable",
+                               outcome["skip"], None, None, cell_library, version, commit)
             continue
         records, summary, problems = e2e_contract.validate_stream(outcome["stdout"])
         if summary is None:
@@ -1331,10 +1381,10 @@ def _sample_main(args):
         # One report per cell: baseline (case records) + gate fragment (status,
         # version/commit, artifact sha256). Written even on failure so the gate
         # can distinguish "ran and broke" from "never ran".
-        _write_cell_report(report_dir, args.platform, lang,
+        _write_cell_report(report_dir, cell_platform, lang,
                            "fail" if problems else "pass",
                            "; ".join(problems[:4]), records, summary,
-                           library, version, commit)
+                           cell_library, version, commit)
         if problems:
             failures += 1
             print("[%s] FAIL — stream does not match e2e/contract.json" % lang)

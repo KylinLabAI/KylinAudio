@@ -119,7 +119,16 @@ fn main() {
         });
     }
 
-    if env::var("WHISPER_DONT_GENERATE_BINDINGS").is_ok() {
+    // CROSS-COMPILE FIX (KylinAudio): bindgen drops every FunctionDecl when the
+    // clang target is wasm32 (it still emits the type definitions), so the
+    // generated file cannot be used for the wasm32 core. `bindings_wasm32.rs`
+    // holds wasm32-layout types plus the target-width-independent extern
+    // declarations (pointer widths are 32-bit on both the wasm32 target and the
+    // 32-bit non-wasm target the declarations were read from).
+    if env::var("TARGET").unwrap_or_default().starts_with("wasm32") {
+        let _: u64 = std::fs::copy("src/bindings_wasm32.rs", out.join("bindings.rs"))
+            .expect("Failed to copy bindings_wasm32.rs");
+    } else if env::var("WHISPER_DONT_GENERATE_BINDINGS").is_ok() {
         let _: u64 = std::fs::copy("src/bindings.rs", out.join("bindings.rs"))
             .expect("Failed to copy bindings.rs");
     } else {

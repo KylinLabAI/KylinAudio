@@ -72,7 +72,11 @@ def test_complete_matrix_passes_and_documented_skip_is_never_green():
     result = HARNESS.evaluate_gate(_all_reports(), VERSION, COMMIT)
     assert result["exit_code"] == 0
     cells = _by_cell(result)
-    assert cells["mac/js-lite"]["status"] == "documented-skip"
+    # js-lite is a real, host-independent cell (emscripten wasm + Node) since
+    # G-15 closed; it is no longer a documented skip anywhere.
+    assert cells["any/js-lite"]["status"] == "pass"
+    assert all(status != "documented-skip" for status in
+               [row["status"] for row in result["rows"]])
     assert cells["win/python"]["status"] == "pass"
     assert cells["ios/swift"]["status"] == "pass"
 
@@ -203,11 +207,13 @@ def test_gate_cells_cover_the_plan_matrix():
     # Dart is a desktop row on all three platforms; Swift is macOS-only (G-18).
     assert set(HARNESS.REQUIRED_CELLS["win"]) == set(HARNESS.DESKTOP_LANGS) | {"dart"}
     assert set(HARNESS.REQUIRED_CELLS["mac"]) == (
-        set(HARNESS.DESKTOP_LANGS) | {"dart", "swift", "js-lite"})
+        set(HARNESS.DESKTOP_LANGS) | {"dart", "swift"})
     assert set(HARNESS.REQUIRED_CELLS["linux"]) == set(HARNESS.DESKTOP_LANGS) | {"dart"}
     assert set(HARNESS.REQUIRED_CELLS["ios"]) == {"swift", "cpp"}
     assert set(HARNESS.REQUIRED_CELLS["android"]) == {"kotlin", "dart"}
     assert set(HARNESS.REQUIRED_CELLS["ohos"]) == {"arkts"}
+    # js-lite is host-independent (wasm), so it is one `any` row, not per-desktop.
+    assert set(HARNESS.REQUIRED_CELLS["any"]) == {"js-lite"}
 
 
 def test_wrong_struct_field_order_is_caught_by_the_contract():

@@ -36,8 +36,10 @@ CASES = [
     "ERR-01", "ERR-02", "ERR-03",
     "LIFE-01",
 ]
-# plan §6.1 desktop runners: (platform flag, directory component)
-PLATFORMS = {"mac": "Mac", "win": "Win", "linux": "Linux"}
+# plan §6.1 desktop runners: (platform flag, directory component). `any` is the
+# host-independent js-lite (emscripten wasm) cell.
+PLATFORMS = {"mac": "Mac", "win": "Win", "linux": "Linux", "any": "Any"}
+DESKTOP_PLATFORMS = {"mac", "win", "linux"}
 # lang -> (directory lang component, entry source relative to the sample dir).
 # `{platform}` is the capitalised directory component.
 SAMPLES = {
@@ -52,10 +54,12 @@ SAMPLES = {
                                      "Sample{platform}KotlinTest.kt")),
     "dart": ("Dart", os.path.join("bin", "main.dart")),
     "swift": ("Swift", os.path.join("Sources", "sampleMacSwiftTest", "main.swift")),
+    "js-lite": ("JsLite", "runner.mjs"),
 }
-# Languages that only exist on one desktop platform (plan §3: Swift is macOS).
-PLATFORM_APPLICABILITY = {"swift": {"mac"}}
-# Build manifests required per language (Python needs none).
+# Languages that only exist on one kind of cell (plan §3: Swift is macOS-only;
+# js-lite is a WASM cell, so it belongs to `any` and no desktop platform).
+PLATFORM_APPLICABILITY = {"swift": {"mac"}, "js-lite": {"any"}}
+# Build manifests required per language (Python and js-lite need none).
 MANIFESTS = {
     "cpp": "CMakeLists.txt",
     "rust": "Cargo.toml",
@@ -66,13 +70,14 @@ MANIFESTS = {
     "kotlin": "build.gradle.kts",
     "dart": "pubspec.yaml",
     "swift": "Package.swift",
+    "js-lite": None,
 }
-CODE_SUFFIXES = {".py", ".rs", ".go", ".js", ".java", ".kt", ".cpp", ".kts", ".txt",
+CODE_SUFFIXES = {".py", ".rs", ".go", ".js", ".mjs", ".java", ".kt", ".cpp", ".kts", ".txt",
                  ".mod", ".json", ".dart", ".swift", ".yaml", ".modulemap", ".h"}
 
 
 def _applies(platform, lang):
-    return platform in PLATFORM_APPLICABILITY.get(lang, set(PLATFORMS))
+    return platform in PLATFORM_APPLICABILITY.get(lang, DESKTOP_PLATFORMS)
 
 
 def _sample_dir(platform, lang):
@@ -159,11 +164,14 @@ def test_macos_swift_header_copy_matches_the_core():
 
 def test_harness_registers_desktop_runners_per_platform():
     harness = _load_harness()
-    assert harness.SAMPLE_LANGS == (
+    assert harness.DESKTOP_SAMPLE_LANGS == (
         "cpp", "rust", "python", "go", "node", "java", "kotlin", "dart")
-    assert harness.PLATFORM_SAMPLE_LANGS["win"] == harness.SAMPLE_LANGS
-    assert harness.PLATFORM_SAMPLE_LANGS["linux"] == harness.SAMPLE_LANGS
-    assert harness.PLATFORM_SAMPLE_LANGS["mac"] == harness.SAMPLE_LANGS + ("swift",)
+    assert harness.PLATFORM_SAMPLE_LANGS["win"] == harness.DESKTOP_SAMPLE_LANGS
+    assert harness.PLATFORM_SAMPLE_LANGS["linux"] == harness.DESKTOP_SAMPLE_LANGS
+    assert harness.PLATFORM_SAMPLE_LANGS["mac"] == (
+        harness.DESKTOP_SAMPLE_LANGS + ("swift",))
+    # js-lite is the host-independent WASM cell: `any` only, never a desktop row.
+    assert harness.PLATFORM_SAMPLE_LANGS["any"] == ("js-lite",)
     for platform, platform_component in PLATFORMS.items():
         for lang in harness.PLATFORM_SAMPLE_LANGS[platform]:
             assert harness._sample_path(platform, lang).endswith(
@@ -438,6 +446,8 @@ def test_native_samples_treat_explicit_library_as_exclusive(platform, lang):
     after an explicit path could load a stale library and report a green run
     for the wrong artifact. The exclusive branch is the invariant this guards.
     """
+    if not _applies(platform, lang):
+        pytest.skip("%s is not a %s cell" % (lang, platform))
     source = (_sample_dir(platform, lang) / _entry(platform, lang)).read_text(encoding="utf-8")
     marker = "explicit library is exclusive"
     assert marker in source, "%s/%s lost the exclusive KYLINAUDIO_LIB branch" % (platform, lang)

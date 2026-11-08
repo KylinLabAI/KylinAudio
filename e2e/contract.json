@@ -3,7 +3,7 @@
   "schema_version": 1,
   "layout": {
     "pattern": "e2e/<Platform>/<Lang>/sample<Platform><Lang>Test/",
-    "platforms": ["Win", "Mac", "Linux", "IOS", "Android", "Ohos"],
+    "platforms": ["Win", "Mac", "Linux", "IOS", "Android", "Ohos", "Any"],
     "langs": ["Cpp", "Rust", "Python", "Go", "Node", "Java", "Kotlin", "Dart", "Swift", "ArkTs", "JsLite"]
   },
   "stream": {

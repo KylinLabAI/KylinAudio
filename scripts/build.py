@@ -108,7 +108,11 @@ HOST_MATRIX = {
         "android-arm64", "android-x64", "linux-arm64", "linux-x64", "ohos-arm64",
         "wasm32",
     ),
-    "windows": ("windows-x64", "android-arm64", "android-x64", "ohos-arm64"),
+    # `wasm32` is here because Emscripten is a HOST-INDEPENDENT cross compiler:
+    # emsdk ships for Windows/macOS/Linux and emits the same wasm+glue pair on
+    # each, so a Windows host can produce the js-lite cell's artifact exactly as
+    # a macOS/Linux host can (proven by the G-15 sample run).
+    "windows": ("windows-x64", "android-arm64", "android-x64", "ohos-arm64", "wasm32"),
     "linux": (
         "linux-x64", "linux-arm64", "android-arm64", "android-x64", "ohos-arm64",
         "wasm32",
@@ -597,6 +601,10 @@ CARGO_TARGETS = {
     # cargo_triple(), which is the whole point of the Engine §3 capability envelope
     # being intersected with this repo's PRODUCIBLE set at argument time.
     "ohos-arm64": "aarch64-unknown-linux-ohos",
+    # js-lite (plan Phase 4 / G-15): the core compiled to WebAssembly. The linker
+    # is `emcc`, so the produced artifact is a modularized `kylin_audio.js` +
+    # `kylin_audio.wasm` pair rather than a cdylib (see _wasm_link_args).
+    "wasm32": "wasm32-unknown-emscripten",
 }
 
 # Optional extra cargo features for the rust core, set by `build --features …`
@@ -617,6 +625,30 @@ CAPABILITY_FEATURES = ()
 # OutputFolder §0 three-way split: loaded at run time → bin/, link time → lib/.
 CDYLIB_EXTS = (".so", ".dylib", ".dll")
 STATICLIB_EXTS = (".a", ".lib")
+# wasm32 (js-lite) ships an emscripten module pair instead of a native library.
+WASM_BUNDLE = ("kylin_audio.js", "kylin_audio.wasm")
+# Every C-ABI symbol the js-lite sample binds, plus the allocator its JS glue
+# needs. `rust_build` verifies each of these against the EXPORT section of the
+# linked `.wasm` (see _wasm_missing_exports), so a symbol can never be claimed
+# that the artifact does not carry.
+WASM_EXPORTS = (
+    "kylin_audio_capabilities", "kylin_audio_probe", "kylin_audio_create",
+    "kylin_audio_destroy", "kylin_audio_process", "kylin_audio_process_text",
+    "kylin_audio_result_free", "kylin_audio_stream_create",
+    "kylin_audio_stream_destroy", "kylin_audio_stream_feed",
+    "kylin_audio_stream_feed_text", "kylin_audio_stream_finalize",
+    "kylin_audio_tts_create", "kylin_audio_tts_synthesize",
+    "kylin_audio_vad_create", "kylin_audio_vad_destroy", "kylin_audio_vad_detect",
+    "kylin_audio_vad_stream_create", "kylin_audio_vad_stream_destroy",
+    "kylin_audio_vad_stream_feed", "kylin_audio_asr_create",
+    "kylin_audio_asr_destroy", "kylin_audio_asr_recognize",
+    "kylin_audio_asr_recognize_stream", "kylin_audio_asr_probe",
+    "kylin_audio_asr_recognize_v2", "kylin_audio_asr_stream_create",
+    "kylin_audio_asr_stream_destroy", "kylin_audio_asr_stream_feed",
+    "kylin_audio_asr_stream_partial", "kylin_audio_asr_stream_finalize",
+    "kylin_audio_last_error", "kylin_last_error",
+    "malloc", "free",
+)
 HEADER = "core/local/include/kylin_audio.h"
 
 # Apple slices: redirected into build/<p>/<c>/obj/apple (never the legacy dist/apple).
@@ -761,6 +793,80 @@ def _libclang_dir(ndk_bin):
     return None
 
 
+def _wasm_link_args(output_js):
+    """`-C link-arg=…` flags that turn rustc's side-module link into a JS module.
+
+    rustc's `wasm32-unknown-emscripten` cdylib spec links with `-sSIDE_MODULE=2`
+    (a bare `.wasm` with no JS glue) and an export list derived from the cdylib
+    symbols. emcc applies the LAST occurrence of a duplicated `-s`/`-o` flag, so
+    these appended link args switch it to a modularized ES6 module and widen the
+    export list by exactly the allocator the JS glue needs.
+    """
+    exports = ["_" + name for name in WASM_EXPORTS]
+    args = [
+        # emcc 4.0.9 hands its bundled binaryen `--enable-bulk-memory-opt` and
+        # `--no-stack-ir`, which only binaryen >= 123 accepts (conda-forge's
+        # win-64 channel tops out at 121). A trailing `-O0` — the last `-O` wins —
+        # drops emcc's binaryen post-pass entirely; rustc still optimizes the
+        # module at `-O3`, only the linker's wasm-opt shrink/legalize pass is
+        # skipped. On an emsdk whose binaryen matches emcc this can be dropped.
+        "-O0",
+        "-sSIDE_MODULE=0",
+        "-sMODULARIZE=1",
+        "-sEXPORT_ES6=1",
+        "-sEXPORT_NAME=createKylinAudio",
+        "-sALLOW_MEMORY_GROWTH=1",
+        "-sEXPORTED_RUNTIME_METHODS=UTF8ToString,stringToUTF8,HEAPU8",
+        "--no-entry",
+        "-sEXPORTED_FUNCTIONS=[%s]" % ",".join(exports),
+        # Override rustc's `-o …/kylin_audio.wasm` so emcc emits the JS glue next
+        # to it; without a `.js` output emcc only writes the wasm binary.
+        "-o",
+        str(output_js),
+    ]
+    if " " in str(output_js):
+        fail("the wasm output path must not contain spaces (CARGO_*_RUSTFLAGS is "
+             "split on whitespace): %s" % output_js)
+    return " ".join("-C link-arg=" + arg for arg in args)
+
+
+def _wasm_missing_exports(path, names):
+    """Names in `names` that the linked `.wasm` does not export.
+
+    Reads the EXPORT section (id 7) of the binary directly: the artifact is the
+    only authority for what the js-lite cell may bind, so a missing symbol fails
+    the build instead of surfacing as an unexplained cell failure later.
+    """
+    with open(path, "rb") as handle:
+        data = handle.read()
+
+    def u32(offset):
+        result = shift = 0
+        while True:
+            byte = data[offset]
+            offset += 1
+            result |= (byte & 0x7F) << shift
+            shift += 7
+            if not byte & 0x80:
+                return result, offset
+
+    offset = 8  # magic + version
+    exported = set()
+    while offset < len(data):
+        section_id = data[offset]
+        size, offset = u32(offset + 1)
+        end = offset + size
+        if section_id == 7:
+            count, offset = u32(offset)
+            for _ in range(count):
+                length, offset = u32(offset)
+                exported.add(data[offset:offset + length].decode("utf-8"))
+                offset += length + 1  # kind byte
+                _index, offset = u32(offset)
+        offset = end
+    return [name for name in names if name not in exported]
+
+
 def _cross_c_toolchain(triple):
     """C/C++ cross toolchain for a non-host target (skill Rule 23).
 
@@ -778,6 +884,29 @@ def _cross_c_toolchain(triple):
     """
     env = {}
     slug = triple.replace("-", "_")
+    # WebAssembly (js-lite): the Emscripten toolchain IS the cross toolchain for
+    # this target — cc-rs/CMake compile whisper.cpp with emcc/em++ and rustc links
+    # the core with emcc. Discovered on PATH (emsdk's `emsdk_env` puts it there);
+    # EM_CONFIG is forwarded when set, because the emsdk `.emscripten` file is
+    # located through it rather than a hardcoded home path.
+    if triple == "wasm32-unknown-emscripten":
+        emcc = shutil.which("emcc")
+        emxx = shutil.which("em++")
+        emar = shutil.which("emar")
+        if not emcc or not emxx or not emar:
+            fail("wasm32 build needs emcc/em++/emar on PATH "
+                 "(install emsdk and run `emsdk activate latest && source emsdk_env.sh`)")
+        env["CC_" + slug] = emcc
+        env["CXX_" + slug] = emxx
+        env["AR_" + slug] = emar
+        env["CARGO_TARGET_%s_LINKER" % slug.upper()] = emcc
+        # The link args need the deps directory (where rustc's `-o` points), so
+        # they are attached in cargo_env(), which knows the build output root.
+        if os.environ.get("EM_CONFIG"):
+            env["EM_CONFIG"] = os.environ["EM_CONFIG"]
+        log("  wasm toolchain: CC=%s" % emcc)
+        return env
+
     # Android triples differ only by ABI/clang prefix; the rest of the NDK
     # wiring is identical, so one table drives all registered Android targets
     # instead of a per-arch copy (a missing entry is a fail-closed lookup).
@@ -1017,6 +1146,12 @@ def cargo_env(base, triple):
     # Cross C/C++ toolchain for non-host targets (whisper.cpp is C++): derived from
     # the SDK root, never pinned in YAML — see _cross_c_toolchain (Rule 23).
     env.update(_cross_c_toolchain(triple))
+    if triple == "wasm32-unknown-emscripten":
+        profile = {"relwithdebinfo": "release", "minsizerel": "release"}.get(
+            base.name, base.name)
+        deps = cargo_target_dir(base) / triple / profile / "deps"
+        env["CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS"] = _wasm_link_args(
+            deps / "kylin_audio.js")
     if triple.endswith("-apple-ios"):
         env["IPHONEOS_DEPLOYMENT_TARGET"] = "13.0"
         env["CMAKE_OSX_DEPLOYMENT_TARGET"] = "13.0"
@@ -1175,15 +1310,37 @@ def rust_build(root, platform_slug, config, version):
     # Ship real artifacts only — cargo's dep-info (*.d) and MSVC debug files
     # (*.pdb) share the *kylin_audio* glob and must not enter the asset.
     found = 0
-    for item in sorted(out.iterdir()):
-        if not item.is_file() or "kylin_audio" not in item.name:
-            continue
-        if item.suffix in CDYLIB_EXTS:
-            shutil.copy2(str(item), str(bin_dir / item.name))
+    wasm_pair = ()
+    if platform_slug == "wasm32":
+        # emcc writes the module pair where rustc's `-o` pointed (cargo's `deps/`);
+        # cargo lifts only the primary `.wasm` into the profile dir.
+        for bundle_name in WASM_BUNDLE:
+            item = out / bundle_name
+            if not item.is_file():
+                item = out / "deps" / bundle_name
+            if not item.is_file():
+                fail("the wasm32 link produced no %s under %s — check the "
+                     "emcc link args in _wasm_link_args()" % (bundle_name, out))
+            shutil.copy2(str(item), str(bin_dir / bundle_name))
+            if bundle_name.endswith(".wasm"):
+                wasm_path = item
+            wasm_pair += (bundle_name,)
             found += 1
-        elif item.suffix in STATICLIB_EXTS:
-            shutil.copy2(str(item), str(lib_dir / item.name))
-            found += 1
+        missing = _wasm_missing_exports(wasm_path, WASM_EXPORTS)
+        if missing:
+            fail("the wasm artifact does not export %s — the js-lite cell would "
+                 "bind symbols that do not exist (never widen the export list by "
+                 "assumption)" % ", ".join(missing))
+    else:
+        for item in sorted(out.iterdir()):
+            if not item.is_file() or "kylin_audio" not in item.name:
+                continue
+            if item.suffix in CDYLIB_EXTS:
+                shutil.copy2(str(item), str(bin_dir / item.name))
+                found += 1
+            elif item.suffix in STATICLIB_EXTS:
+                shutil.copy2(str(item), str(lib_dir / item.name))
+                found += 1
     if not found:
         fail("no native artifact matched *kylin_audio* in %s — refusing to ship a "
              "header-only asset (Engine §4.3)" % out)
@@ -1192,6 +1349,10 @@ def rust_build(root, platform_slug, config, version):
     for item in sorted(bin_dir.iterdir()):
         if item.is_file() and item.suffix in CDYLIB_EXTS:
             shutil.copy2(str(item), str(stage_lib / item.name))
+    # The emscripten module pair is the loadable artifact, so it occupies the
+    # same `lib/` slot a native cdylib would in the packaged asset.
+    for name in wasm_pair:
+        shutil.copy2(str(bin_dir / name), str(stage_lib / name))
     for item in sorted(lib_dir.iterdir()):
         if item.is_file() and item.suffix in STATICLIB_EXTS:
             shutil.copy2(str(item), str(stage_lib / item.name))
@@ -1214,7 +1375,7 @@ def rust_build(root, platform_slug, config, version):
         return zip_asset(root, version, platform_slug, members)
 
     return zip_asset(
-        root, version, platform_slug,
+        root, version, publish_platform(platform_slug),
         [("include/%s" % (REPO_ROOT / HEADER).name, inc_dir / (REPO_ROOT / HEADER).name)]
         + [("lib/%s" % item.name, item)
            for item in sorted(stage_lib.iterdir()) if item.is_file()])
@@ -1631,6 +1792,12 @@ def split_ext(filename):
     return (stem, dot + ext) if dot else (filename, "")
 
 
+def publish_platform(platform_slug):
+    """Engine §3 `build-time vs publish-time`: a build-stage-only slug publishes
+    under the host-independent `any` (the wasm32 module runs anywhere Node runs)."""
+    return "any" if platform_slug in BUILD_STAGE_ONLY else platform_slug
+
+
 def asset_name(version, platform_slug, ext, language=None):
     """Engine quick-reference / PackageConfig §2: App has no language segment; SDK language bindings carry <language>."""
     if platform_slug in BUILD_STAGE_ONLY:
@@ -1676,7 +1843,12 @@ def cmd_build(args):
     # after build, must print the local direct-connect environment variable hint
     # (ScriptContract §2.1 / Consumption §3). The wrapper ctypes-loads KYLINAUDIO_LIB
     # as a FILE, so point it at the built cdylib, not the containing directory.
-    lib = native_lib(root) or (root / "lib")
+    # wasm32's loadable artifact is the wasm payload (the `.js` is its glue), not
+    # a native cdylib, so `native_lib` would miss it and print an empty `lib/`.
+    if platform_slug == "wasm32":
+        lib = root / "bin" / "kylin_audio.wasm"
+    else:
+        lib = native_lib(root) or (root / "lib")
     log("%s=%s" % (ENVVAR, lib))
     return 0
 
