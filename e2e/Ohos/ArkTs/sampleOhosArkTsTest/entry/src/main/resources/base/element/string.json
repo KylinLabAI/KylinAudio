@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "KylinAudio cross-language E2E sample"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "KylinAudio E2E runner"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "KylinAudio E2E"
+    }
+  ]
+}

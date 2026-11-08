@@ -1,0 +1,7 @@
+name: sample_linux_dart_test
+description: KylinAudio E2E sample for the Dart (dart:ffi) surface on Linux.
+publish_to: none
+version: 0.1.0
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'

@@ -1,0 +1,14 @@
+# The Gradle wrapper is committed on purpose: this cell is built by CI from a
+# clean checkout, where Flutter does not materialise `gradlew`/the wrapper jar
+# for you. The rest of the template ignores stay.
+/.gradle
+/captures/
+/local.properties
+GeneratedPluginRegistrant.java
+.cxx/
+
+# Remember to never publicly share your keystore.
+# See https://flutter.dev/to/reference-keystore
+key.properties
+**/*.keystore
+**/*.jks

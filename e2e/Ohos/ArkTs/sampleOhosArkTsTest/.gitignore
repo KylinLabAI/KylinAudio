@@ -1,0 +1,11 @@
+# hvigor / DevEco build outputs — never committed (AGENTS.md temp rule).
+build/
+.hvigor/
+oh_modules/
+.idea/
+local.properties
+.clangd
+.cxx/
+entry/.preview/
+entry/libs/arm64-v8a/*.so
+entry/src/main/cpp/include/kylin_audio.h

@@ -1,0 +1,49 @@
+name: Nightly — real-model accuracy
+
+# sdk-wrapper-e2e-plan.md §7 Phase 5: the real-model accuracy pass runs nightly,
+# independent of release tags. It is the SAME script-owned gate as the tag-only
+# `accuracy-gate` job in ci.yml (GGML base model + test/run_test.py), so a model
+# or decoder regression shows up within a day instead of at the next RC.
+#
+# It is NOT part of the wrapper E2E release gate and produces no gate cell
+# report: the nightly run is the accuracy layer (test/run_test.py), while the
+# release gate is the contract layer (test/conformance/run.py --suite sample).
+# Everything here is CI-produced; no local host claims this evidence.
+on:
+  schedule:
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-accuracy
+  cancel-in-progress: true
+
+jobs:
+  real-model-accuracy:
+    name: Real-speech accuracy (ggml-base)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Fetch whisper.cpp base model
+        run: bash scripts/fetch_model.sh base
+      - name: Real-speech accuracy pass (script-owned)
+        env:
+          # build.py test runs test/run_test.py, which is the only owner of the
+          # per-fixture accuracy band (min_score).
+          KYLINAUDIO_WHISPER_MODEL: ${{ github.workspace }}/models/whisper/ggml-base.bin
+        run: python3 scripts/build.py test --lang rust --strict
+      - name: Upload accuracy baseline JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-accuracy-baseline
+          path: build/linux-x64/release/test/accuracy_baseline.json
+          retention-days: 30
+          if-no-files-found: ignore

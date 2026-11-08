@@ -690,6 +690,15 @@ pub extern "C" fn kylin_audio_last_error(out: *mut c_char, cap: c_int) -> c_int 
     }
 }
 
+/// Deprecated compatibility alias for [`kylin_audio_last_error`].
+///
+/// Published consumers bind `kylin_last_error`; the C ABI is the stable
+/// contract, so the old spelling keeps working.
+#[no_mangle]
+pub extern "C" fn kylin_last_error(out: *mut c_char, cap: c_int) -> c_int {
+    kylin_audio_last_error(out, cap)
+}
+
 // =========================================================================
 // Unified capability API (KylinAudio §2)
 // =========================================================================

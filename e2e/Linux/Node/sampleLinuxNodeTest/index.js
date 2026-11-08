@@ -315,7 +315,11 @@ function caseFunc02(pcm) {
   const feed = (slice) => {
     const starts = Buffer.alloc(128 * 8);
     const ends = Buffer.alloc(128 * 8);
-    const produced = fn.vadStreamFeed(stream, slice, slice.length, SAMPLE_RATE, starts, ends, 128);
+    // `slice` is a Buffer, so `.length` counts BYTES; the ABI's third argument
+    // is an int16 SAMPLE count. Passing bytes made the core read twice past the
+    // end of every chunk (intermittent 0xC0000005 in FUNC-02, G-17).
+    const produced = fn.vadStreamFeed(stream, slice, slice.length / 2, SAMPLE_RATE,
+      starts, ends, 128);
     ensure(produced >= 0, 'vad_stream_feed failed');
     for (let i = 0; i < produced; i += 1) {
       events.push([starts.readBigInt64LE(i * 8), ends.readBigInt64LE(i * 8)]);
