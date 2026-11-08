@@ -234,6 +234,19 @@ steps:
       # `--allow-cross` is needed or allowed as a reason to skip it.
       - python3 "$SCRIPT" build --platform any --lang python --version "$TAG" --strict
       - python3 "$SCRIPT" package --platform any --version "$TAG" --strict
+      # Phase 5 / G-16: the cross-language E2E release-gate input for this builder.
+      # `--lang all` on macOS is PLATFORM_SAMPLE_LANGS["mac"] = the eight desktop
+      # languages + Swift (js-lite is an explicit documented skip and has no cell
+      # directory, so it is deliberately not in that list). One report per cell lands
+      # in build/e2e/cells/ and is pushed to the bridge below; the hub consumes that
+      # directory as the gate for `publish`. A cell that cannot execute here is
+      # recorded not-executable with a reason (never a pass); a cell that FAILS makes
+      # this step non-zero, so the pipeline never reaches the hub with a red cell.
+      # koffi is the Node cell's FFI runtime; the harness resolves it from a shared
+      # node_modules outside the checkout (never written into the tree), i.e.
+      # <tempdir>/kylin-e2e/node_modules.
+      - npm install --no-save --prefix "$(python3 -c 'import tempfile,os;print(os.path.join(tempfile.gettempdir(),"kylin-e2e"))')" koffi
+      - python3 test/conformance/run.py --suite sample --platform mac --lang all --version "$TAG" --report-dir build/e2e
       - ls -l build/dist/
       # push delivery staging to the zero-credential Samba bridge (guest mount).
       # /tmp survives between workflows on the local backend, so drop a stale mount point
@@ -253,6 +266,11 @@ steps:
       # The hub reads macos/dist, so it MUST land there (not macos/build/dist).
       - mkdir -p "$DEST/dist" "/tmp/km-art/$SHARE_KEY/_meta"
       - rsync -a --prune-empty-dirs build/dist/ "$DEST/dist/"
+      # The per-cell E2E reports travel with the assets: the hub copies this level into
+      # build/e2e and evaluates it as the release gate (G-16). Missing here => the hub
+      # finds mac reports missing and refuses the -rc; it never publishes ungated.
+      - mkdir -p "$DEST/e2e"
+      - rsync -a --prune-empty-dirs build/e2e/ "$DEST/e2e/"
       # provenance stamp the hub verifies before it copies anything: this is what turns
       # "another repo's files under our number" into a loud failure instead of a wrong publish
       - |

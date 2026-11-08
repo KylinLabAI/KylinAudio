@@ -2293,15 +2293,17 @@ def release_type(version):
     return "non-official" if re.search(r"-rc\d+$", version) else "official"
 
 
-def _enforce_e2e_gate(version, gate_dir):
+def _enforce_e2e_gate(version, gate_dir, scope=""):
     """Phase 5: a pre-release publish is refused unless the E2E matrix ran.
 
     The gate is evaluated by `test/conformance/run.py --gate-check`, which binds
     every cell report to this exact version + commit. Its output separates cells
     that PASSED HERE from cells that were NOT EXECUTABLE HERE, so a green gate
-    never implies the CI-dependent cells ran. `--e2e-gate none` is the explicit,
-    loud escape hatch for a track that does not run the matrix yet (recorded as
-    an open gap in the plan), never a silent default.
+    never implies the CI-dependent cells ran. `--e2e-gate-scope` declares which
+    platforms THIS publishing track executes: every cell outside it is printed
+    out-of-scope (still NOT green) and does not gate this track — it is never a
+    silent pass. `--e2e-gate none` is the explicit, loud escape hatch for a track
+    that does not run the matrix at all; no CI track uses it any more.
     """
     if gate_dir == "none":
         log("  WARNING: E2E release gate DISABLED (--e2e-gate none). This -rc package")
@@ -2312,11 +2314,13 @@ def _enforce_e2e_gate(version, gate_dir):
     if not harness.is_file():
         fail("E2E release gate harness missing: %s" % harness)
     directory = Path(gate_dir) if gate_dir else (BUILD_ROOT / "e2e")
-    log("E2E release gate (required for -rc): %s" % directory)
-    completed = subprocess.run(
-        [sys.executable, str(harness), "--gate-check",
-         "--version", version, "--gate-dir", str(directory)],
-        cwd=str(REPO_ROOT))
+    log("E2E release gate (required for -rc): %s%s"
+        % (directory, " scope=%s" % scope if scope else ""))
+    command = [sys.executable, str(harness), "--gate-check",
+               "--version", version, "--gate-dir", str(directory)]
+    if scope:
+        command += ["--gate-scope", scope]
+    completed = subprocess.run(command, cwd=str(REPO_ROOT))
     if completed.returncode != 0:
         fail("E2E release gate FAILED for %s — publish refused. Every required cell "
              "needs a report for this version+commit, or an explicit not-executable "
@@ -2343,7 +2347,8 @@ def cmd_publish(args):
     # Phase 5: the E2E matrix is a REQUIRED gate for -rc publishing, checked
     # before the release note is read and before any build/publish work.
     if rel_type == "non-official":
-        _enforce_e2e_gate(version, getattr(args, "e2e_gate", ""))
+        _enforce_e2e_gate(version, getattr(args, "e2e_gate", ""),
+                          getattr(args, "e2e_gate_scope", ""))
 
     # The release note becomes the store release BODY. It is attached to EVERY asset
     # command, not just the first: the store keeps one release per product+version and
@@ -2517,6 +2522,11 @@ def main():
                            help="directory of per-cell E2E reports that gate -rc "
                                 "publishing (default build/e2e); 'none' disables the "
                                 "gate loudly")
+    p_publish.add_argument("--e2e-gate-scope", default="", metavar="PLATFORMS",
+                           help="comma-separated platforms this publishing track "
+                                "executes (e.g. 'mac,win,linux'); every other cell is "
+                                "printed out-of-scope / NOT GREEN instead of missing. "
+                                "Omit to require the full matrix")
 
     args = parser.parse_args()
     if not args.command:

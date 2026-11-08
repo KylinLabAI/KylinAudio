@@ -143,6 +143,24 @@ steps:
       - mkdir -p build/dist
       - cp -r "$BRIDGE/macos/dist/." build/dist/
       - cp -r "$BRIDGE/windows/dist/." build/dist/
+      # 2b) the per-cell E2E reports (G-16) under the SAME rule. A builder that shipped
+      # assets but no reports must fail HERE, with its name in the message, instead of
+      # surfacing later as a generic "missing cell" from the gate.
+      - |
+        for d in macos windows; do
+          if [ ! -d "$BRIDGE/$d/e2e" ]; then
+            echo "ERROR: missing $BRIDGE/$d/e2e - the $d builder pushed assets but no E2E reports"
+            exit 1
+          fi
+          if [ -z "$(ls -A "$BRIDGE/$d/e2e/cells" 2>/dev/null)" ]; then
+            echo "ERROR: EMPTY $BRIDGE/$d/e2e/cells - the $d builder produced no cell reports"
+            exit 1
+          fi
+        done
+      - mkdir -p build/e2e
+      - cp -r "$BRIDGE/macos/e2e/." build/e2e/
+      - cp -r "$BRIDGE/windows/e2e/." build/e2e/
+      - ls -l build/e2e/cells/
       # The merge is the LAST place with no collision tripwire: `cp -r` overwrites
       # silently, and cmd_package's `asset-name collision:` guard is per-invocation, so
       # it never sees these two trees combined. If both builders ever stage the same
@@ -202,10 +220,12 @@ steps:
           echo "         \"<product> <version> for <first platform>\" with no changelog."
           echo "         Annotate the tag or override with --notes-file <path>."
         fi
-      # Phase 5 release gate: GitHub's ci.yml enforces the E2E matrix for -rc
-      # publishing (publish-test-package needs every e2e job and passes
-      # --e2e-gate build/e2e). THIS track does not run the matrix yet, so the
-      # gate is disabled EXPLICITLY here — build.py prints a loud UNGATED warning
-      # on every such publish. Recorded as an open gap in the plan tracker
-      # (G-16); remove this flag the moment this track produces cell reports.
-      - python3 "$SCRIPT" publish --version "$TAG" --strict --e2e-gate none
+      # Phase 5 release gate (G-16): THIS track now runs the desktop cells it owns —
+      # ci-macos executes mac (+Swift), ci-windows executes win and its WSL2 linux — and
+      # both push their per-cell reports with the assets. The gate is therefore ENABLED:
+      # `--e2e-gate-scope` names exactly the platforms those builders execute. Every cell
+      # outside the scope is printed OUT OF SCOPE / NOT GREEN and never counted as
+      # executed; a FAILED or MISSING in-scope report refuses the -rc before any upload.
+      # (The GitHub track remains the one that also executes ios/android/ohos — this
+      # fleet has no emulator/device for those, and the gate says so loudly.)
+      - python3 "$SCRIPT" publish --version "$TAG" --strict --e2e-gate build/e2e --e2e-gate-scope mac,win,linux

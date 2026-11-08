@@ -1091,7 +1091,7 @@ def _load_reports(root):
     return reports
 
 
-def evaluate_gate(reports, version, commit):
+def evaluate_gate(reports, version, commit, scope=None):
     """Classify every required cell against the reports for `version`+`commit`.
 
     Pure (no printing, no I/O) so the release semantics are unit-testable.
@@ -1102,15 +1102,27 @@ def evaluate_gate(reports, version, commit):
       not-executable  — a runner was attempted but could not execute (reason)
       missing         — no report for this version+commit (the version-bump case)
       documented-skip — an accepted, architecture-level gap (never green)
+      out-of-scope    — a publishing track that cannot execute this platform
+                        declares it out of scope; never green, never counted as
+                        executed, and never allowed to hide a failure inside the
+                        declared scope
 
     Exit code is non-zero only for `fail`/`missing`: a runner that honestly says
     "not executable here" does not fake a pass, and the printed report keeps it
-    visually distinct from an executed cell.
+    visually distinct from an executed cell. `scope` narrows which platforms a
+    track is responsible for; it is explicit, printed, and cannot turn a cell
+    green — a cell outside the scope is reported as out-of-scope, not as pass.
     """
+    scope_set = set(scope) if scope else None
     rows = []
     for platform in sorted(REQUIRED_CELLS):
         for lang in REQUIRED_CELLS[platform]:
             cell = "%s/%s" % (platform, lang)
+            if scope_set is not None and platform not in scope_set:
+                rows.append({"cell": cell, "status": "out-of-scope",
+                             "reason": "this publishing track executes only %s cells"
+                                       % ", ".join(sorted(scope_set))})
+                continue
             skip_reason = DOCUMENTED_SKIP_CELLS.get((platform, lang))
             if skip_reason:
                 rows.append({"cell": cell, "status": "documented-skip",
@@ -1154,8 +1166,10 @@ def evaluate_gate(reports, version, commit):
                 row["stale"] = len(stale)
             rows.append(row)
     buckets = {name: [row for row in rows if row["status"] == name]
-               for name in ("pass", "fail", "not-executable", "missing", "documented-skip")}
+               for name in ("pass", "fail", "not-executable", "missing",
+                            "documented-skip", "out-of-scope")}
     return {"rows": rows, "buckets": buckets,
+            "scope": sorted(scope_set) if scope_set is not None else None,
             "exit_code": 1 if (buckets["fail"] or buckets["missing"]) else 0}
 
 
@@ -1163,6 +1177,10 @@ def _format_gate(result, version, commit, report_root, report_count):
     buckets = result["buckets"]
     lines = ["[gate] E2E release gate — version %s commit %s" % (version, commit or "<unknown>"),
              "[gate] %d cell report(s) under %s" % (report_count, report_root)]
+    if result.get("scope"):
+        lines.append("[gate] track scope: %s — every other platform is reported "
+                     "out-of-scope (NOT GREEN) and does not gate this track"
+                     % ", ".join(result["scope"]))
     lines.append("")
     lines.append("PASSED HERE (%d) — the 20-case stream executed against the "
                  "recorded artifact:" % len(buckets["pass"]))
@@ -1190,6 +1208,11 @@ def _format_gate(result, version, commit, report_root, report_count):
                      % (row["cell"], row["reason"],
                         " (%d stale report(s))" % row["stale"] if row.get("stale") else ""))
     lines.append("")
+    lines.append("OUT OF SCOPE FOR THIS TRACK (%d) — NOT GREEN; this track does "
+                 "not execute them:" % len(buckets["out-of-scope"]))
+    for row in buckets["out-of-scope"]:
+        lines.append("  %-14s out-of-scope  %s" % (row["cell"], row["reason"]))
+    lines.append("")
     lines.append("DOCUMENTED SKIP (%d) — NOT GREEN; accepted architecture gap:"
                  % len(buckets["documented-skip"]))
     for row in buckets["documented-skip"]:
@@ -1197,15 +1220,20 @@ def _format_gate(result, version, commit, report_root, report_count):
     lines.append("")
     executed = len(buckets["pass"])
     total = len(result["rows"])
+    in_scope = total - len(buckets["out-of-scope"])
     if result["exit_code"]:
         lines.append("E2E GATE: FAILED — %d executed here, %d failed, %d missing, "
-                     "%d not executable here, %d documented skip (of %d required cells)"
+                     "%d not executable here, %d documented skip, %d out of scope "
+                     "(of %d required cells; %d in scope)"
                      % (executed, len(buckets["fail"]), len(buckets["missing"]),
-                        len(buckets["not-executable"]), len(buckets["documented-skip"]), total))
-    elif buckets["not-executable"]:
-        lines.append("E2E GATE: PASSED WITH GAPS — %d of %d cells executed here; "
-                     "%d were NOT executable here and are NOT green (see the list above)"
-                     % (executed, total, len(buckets["not-executable"])))
+                        len(buckets["not-executable"]), len(buckets["documented-skip"]),
+                        len(buckets["out-of-scope"]), total, in_scope))
+    elif buckets["not-executable"] or buckets["out-of-scope"]:
+        lines.append("E2E GATE: PASSED WITH GAPS — %d of %d in-scope cells executed here; "
+                     "%d were NOT executable here and %d are out of scope for this "
+                     "track — none of them are green (see the lists above)"
+                     % (executed, in_scope, len(buckets["not-executable"]),
+                        len(buckets["out-of-scope"])))
     else:
         lines.append("E2E GATE: PASSED — %d of %d required cells executed here "
                      "(the remainder are documented skips, printed above as NOT GREEN)"
@@ -1218,10 +1246,16 @@ def _gate_main(args):
     if not version:
         print("ERROR: --gate-check needs --version (the exact version being published)")
         return 2
+    scope = [part.strip() for part in (args.gate_scope or "").split(",") if part.strip()]
+    unknown = [part for part in scope if part not in REQUIRED_CELLS]
+    if unknown:
+        print("ERROR: --gate-scope names unknown platform(s): %s (known: %s)"
+              % (", ".join(unknown), ", ".join(sorted(REQUIRED_CELLS))))
+        return 2
     report_root = args.gate_dir or DEFAULT_REPORT_DIR
     commit = args.commit or _git_commit()
     reports = _load_reports(report_root)
-    result = evaluate_gate(reports, version, commit)
+    result = evaluate_gate(reports, version, commit, scope=scope or None)
     print(_format_gate(result, version, commit, report_root, len(reports)))
     return result["exit_code"]
 
@@ -1371,6 +1405,11 @@ def main():
     ap.add_argument("--gate-dir", default="",
                     help="directory holding cell reports for --gate-check "
                          "(default build/e2e)")
+    ap.add_argument("--gate-scope", default="",
+                    help="comma-separated platforms this publishing track is "
+                         "responsible for (default: the full required matrix). "
+                         "Cells outside the scope are printed out-of-scope — NOT "
+                         "green — and do not gate this track")
     args = ap.parse_args()
 
     if args.gate_check:
