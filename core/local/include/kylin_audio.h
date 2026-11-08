@@ -27,6 +27,11 @@ typedef struct KylinVadStreamHandle KylinVadStreamHandle; /* typed VAD stream */
 typedef struct KylinAudioAsrHandle KylinAudioAsrHandle;             /* typed ASR    */
 typedef struct KylinAudioAsrStreamHandle KylinAudioAsrStreamHandle; /* typed ASR stream */
 
+/* Deprecated source-compatibility aliases for the original typed-ASR names.
+ * The C ABI is the stable contract, so published spellings stay valid. */
+typedef KylinAudioAsrHandle KylinAsrHandle;
+typedef KylinAudioAsrStreamHandle KylinAsrStreamHandle;
+
 /* Backend kinds (AsrConfig.preferred chain) */
 enum {
     KYLIN_BACKEND_SYSTEM = 0,
@@ -241,6 +246,9 @@ int kylin_audio_asr_stream_finalize(KylinAudioAsrStreamHandle* h,
  *  Returns 0 on success, -1 if truncated, -2 if `out` is null/zero-capacity,
  *  1 if no error is pending (writes an empty string). */
 int kylin_audio_last_error(char* out, int cap);
+
+/** Deprecated compatibility alias for `kylin_audio_last_error` (same signature). */
+int kylin_last_error(char* out, int cap);
 
 #ifdef __cplusplus
 }
