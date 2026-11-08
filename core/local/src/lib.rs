@@ -15,19 +15,34 @@
 // `cargo clippy` (see scripts/README.md, "Rust static checks").
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
+// A build with no capability cannot expose a usable ABI surface (the unified
+// handle would be uninhabited); fail with a clear message instead of the raw
+// non-exhaustive-match errors the empty enums produce.
+#[cfg(not(any(feature = "vad", feature = "asr", feature = "tts")))]
+compile_error!("enable at least one capability feature: vad, asr, tts");
+
+// Capability modules are compiled only when their cargo feature is on (see
+// `scripts/build.py build --feature` and `Cargo.toml`); `audio`/`json`/`ffi`
+// always compile because the unified ABI surface must stay present.
+#[cfg(feature = "asr")]
 pub mod asr;
 pub mod audio;
 pub mod ffi;
 pub mod json;
+#[cfg(feature = "tts")]
 pub mod tts;
+#[cfg(feature = "vad")]
 pub mod vad;
 
+#[cfg(feature = "asr")]
 pub use asr::{
     backend_status, AsrConfig, AsrEngine, AsrModel, BackendKind, BackendStatus, DemoAsrModel,
     StreamConfig, StreamResult, StreamSegment, Utterance, WhisperCppModel, WhisperStream,
 };
 pub use audio::{encode_wav, parse_wav, AudioBuffer, AudioEncoding, AudioError, AudioFrame};
+#[cfg(feature = "tts")]
 pub use tts::{Tts, TtsConfig, TtsEngineKind, TtsStream};
+#[cfg(feature = "vad")]
 pub use vad::{Segment, Vad, VadConfig, VadEvent, VadStream};
 
 /// SDK version (mirrors git tag `vX.Y.Z`).

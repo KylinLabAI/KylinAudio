@@ -92,8 +92,11 @@ def test_wrappers_bind_only_exported_symbols():
     )
 
 
-def test_legacy_last_error_alias_is_exported():
-    """Regression: wrappers still bind `kylin_last_error` (pre-rename symbol)."""
-    assert "kylin_audio_last_error" in exported_symbols()
-    assert "kylin_last_error" in exported_symbols()
-    assert "kylin_last_error" in header_symbols()
+def test_legacy_last_error_alias_is_removed():
+    """OQ-4: no deprecated compatibility layer — only `kylin_audio_last_error`."""
+    exports = exported_symbols()
+    header = header_symbols()
+    assert "kylin_audio_last_error" in exports
+    assert "kylin_audio_last_error" in header
+    assert "kylin_last_error" not in exports
+    assert "kylin_last_error" not in header

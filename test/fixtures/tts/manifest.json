@@ -1,0 +1,12 @@
+{
+  "tts_short": {
+    "text_file": "tts_short.txt",
+    "reference_wav": "tts_short.wav",
+    "engine": "tone",
+    "sample_rate": 16000,
+    "channels": 1,
+    "sample_width": 2,
+    "frames": 13600,
+    "duration_ms": 850
+  }
+}

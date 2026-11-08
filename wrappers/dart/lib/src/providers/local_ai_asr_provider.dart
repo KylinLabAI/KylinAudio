@@ -89,7 +89,7 @@ class _Native {
             lib.lookupFunction<_RecognizeV2Native, _RecognizeV2Dart>('kylin_audio_asr_recognize_v2'),
         probe = lib.lookupFunction<_ProbeNative, _ProbeDart>('kylin_audio_asr_probe'),
         lastError =
-            lib.lookupFunction<_LastErrorNative, _LastErrorDart>('kylin_last_error');
+            lib.lookupFunction<_LastErrorNative, _LastErrorDart>('kylin_audio_last_error');
 
   static final Map<String, _Native> _cache = {};
 

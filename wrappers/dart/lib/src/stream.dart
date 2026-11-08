@@ -32,7 +32,7 @@ import 'package:ffi/ffi.dart';
 
 import 'asr_segment.dart';
 
-/// Opaque incremental-recognizer handle (kylin_audio.h `KylinStreamHandle`).
+/// Opaque incremental-recognizer handle (kylin_audio.h `KylinAudioAsrStreamHandle`).
 final class KylinStreamHandle extends Opaque {}
 
 /// Opaque online-VAD handle (kylin_audio.h `KylinVadStreamHandle`).

@@ -109,7 +109,7 @@ Then point `KYLINAUDIO_WHISPER_MODEL` at the absolute path of that file.
 
 `WhisperASR` also resolves `<repo>/models/whisper/ggml-{size}.bin` by convention, or accepts `model_path=` explicitly.
 
-Library resolution order in the wrappers: `KYLINAUDIO_LIB` (a file) → `KYLINAUDIO_DIR` (package root) → `<repo>/vendor/kylinaudio/` → `wrappers/python/vendor/` → `build/<platform>/<config>/{bin,stage/lib,lib}` → system linker.
+Library resolution order in the wrappers: `KYLINAUDIO_LIB` (a file) → the assembled store slot `<version>/lib/<slug>/` next to the published wrapper → `KYLINAUDIO_DIR` (package root) → `<repo>/vendor/kylinaudio/` → `wrappers/python/vendor/` → `build/<platform>/<config>/{bin,stage/lib,lib}` → system linker.
 
 ### C example (direct C ABI, no wrapper)
 
@@ -172,7 +172,7 @@ python3 scripts/pull-kylinaudio.py
 
 Then point `KYLINAUDIO_DIR` at `vendor/kylinaudio`.
 
-Per `README.md`, `kylinaudio` is not yet present in KylinArtifacts (`kyart install` reports `product 'kylinaudio' not found`), so this pull currently fails best-effort and `kylinartifacts.lock` does not exist yet.
+`kylinaudio@v0.1.0` is published in KylinArtifacts with two assets (`python-any` and `windows-x64`). The pull therefore resolves on `windows-x64`; on other host slugs (e.g. `darwin-arm64`) it finds no matching asset and you build from source instead. `kylinartifacts.lock` is created by the pull and gitignored — never committed.
 
 ---
 
@@ -181,11 +181,11 @@ Per `README.md`, `kylinaudio` is not yet present in KylinArtifacts (`kyart insta
 - **No `dev` subcommand.** There is no app and no detectable hot-reload loop; the cheapest daily check is `python3 scripts/build.py test --dry-run`.
 - **`build/` is the only artifact root.** `build/<platform>/<config>/{gen,obj,lib,bin,stage,test,pkg}` plus `build/dist/`; never `target/`, never a second `dist/`. Do not `git add` build output.
 - **Version source** is `kylin_audio.version` (`v0.1.0`), with `Cargo.toml` as the manifest fallback.
-- **Environment variables**: `KYLINAUDIO_LIB` (library file), `KYLINAUDIO_DIR` (pulled package root), `KYLINAUDIO_WHISPER_MODEL` / `KYLIN_ASR_MODEL` (real-model test gates). There are no ports, daemons, config files or credentials involved.
+- **Environment variables**: `KYLINAUDIO_LIB` (library file), `KYLINAUDIO_DIR` (pulled package root), `KYLINAUDIO_WHISPER_MODEL` (real-model test gate). There are no ports, daemons, config files or credentials involved.
 - **Runtime files** must go to the system temp directory, never into the repository tree.
 - **Caveats found while writing this doc**:
   - `README.md` tells you to run `cd wrappers/python && python3 examples/python_example/main.py`, but that file lives under `examples/python_example/`; use the `PYTHONPATH` invocation in §3.
-  - `README.md` links `docs/api.md` and `docs/architecture.md`; only `docs/references.md` and `docs/mobile-deployment.md` exist locally (the rest is a pointer into the central draft).
+  - `README.md` links `docs/engineering/api.md` / `docs/engineering/architecture.md`; those resolve through the machine-local `docs/engineering` symlink into the central draft, so on CI / a fresh clone follow `docs/references.md` instead.
   - `wrappers/README.md` lists only python/c/go/java/cpp/ts, while `scripts/build.py` registers ten `--lang` values; the build script is authoritative.
   - `swift` is check-only (`wrappers/swift` does not exist) and stages no asset.
 

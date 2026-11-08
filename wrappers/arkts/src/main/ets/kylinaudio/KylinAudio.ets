@@ -21,7 +21,7 @@ export class Asr {
 
   static lastError(): string {
     const buf = new Uint8Array(4096);
-    native.kylin_last_error(buf, 4096);
+    native.kylin_audio_last_error(buf, 4096);
     let n = 0;
     while (n < buf.length && buf[n] !== 0) n++;
     return String.fromCharCode(...buf.subarray(0, n));
@@ -66,4 +66,107 @@ export interface AsrResult {
   language: string;
   durationMs: number;
   segments: AsrSegment[];
+}
+
+// ------------------------- Unified capability API -------------------------
+
+/** Decoded `KylinAudioResult` (native buffers already released by the shim). */
+export interface AudioResultData {
+  data: Uint8Array;
+  text: string | null;
+  metaJson: string | null;
+  sampleRate: number;
+  channels: number;
+  encoding: number;
+}
+
+/** `kylin_audio_capabilities()` JSON. */
+export interface Capabilities {
+  capabilities: string[];
+  available: string[];
+  engines: Record<string, string[]>;
+  encodings: string[];
+  version: string;
+}
+
+/** Capabilities + probe (0 available, 1 unavailable, -2 unknown). */
+export function capabilities(): Capabilities {
+  return JSON.parse(native.kylin_audio_capabilities()) as Capabilities;
+}
+
+export function probe(capability: string): number {
+  return native.kylin_audio_probe(capability) as number;
+}
+
+/** Unified capability handle: `vad` / `asr` / `tts`. */
+export class Audio {
+  private handle: bigint = 0n;
+
+  constructor(capability: string, configJson: string = '') {
+    this.handle = native.kylin_audio_create(capability, configJson) as bigint;
+    if (this.handle === 0n) {
+      throw new Error(`kylin_audio_create(${capability}) failed: ` + Asr.lastError());
+    }
+  }
+
+  processText(text: string): AudioResultData {
+    return native.kylin_audio_process_text(this.handle, text) as AudioResultData;
+  }
+
+  close(): void {
+    if (this.handle !== 0n) {
+      native.kylin_audio_destroy(this.handle);
+      this.handle = 0n;
+    }
+  }
+}
+
+/** Unified streaming handle: create -> feedText -> finalize. */
+export class AudioStream {
+  private stream: bigint = 0n;
+
+  constructor(capability: string, configJson: string = '') {
+    this.stream = native.kylin_audio_stream_create(capability, configJson) as bigint;
+    if (this.stream === 0n) {
+      throw new Error(`kylin_audio_stream_create(${capability}) failed: ` + Asr.lastError());
+    }
+  }
+
+  feedText(text: string): AudioResultData {
+    return native.kylin_audio_stream_feed_text(this.stream, text) as AudioResultData;
+  }
+
+  finalize(): AudioResultData {
+    return native.kylin_audio_stream_finalize(this.stream) as AudioResultData;
+  }
+
+  close(): void {
+    if (this.stream !== 0n) {
+      native.kylin_audio_stream_destroy(this.stream);
+      this.stream = 0n;
+    }
+  }
+}
+
+/** TTS convenience handle (text in, WAV out). */
+export class Tts {
+  private handle: bigint = 0n;
+
+  constructor(configJson: string = '') {
+    this.handle = native.kylin_audio_tts_create(configJson) as bigint;
+    if (this.handle === 0n) {
+      throw new Error('kylin_audio_tts_create failed: ' + Asr.lastError());
+    }
+  }
+
+  synthesize(text: string): AudioResultData {
+    return native.kylin_audio_tts_synthesize(this.handle, text) as AudioResultData;
+  }
+
+  close(): void {
+    if (this.handle !== 0n) {
+      native.kylin_audio_destroy(this.handle);
+      this.handle = 0n;
+    }
+  }
 }

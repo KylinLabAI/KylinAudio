@@ -38,7 +38,7 @@ KylinAudio/
 │   ├── native/      #   per-platform FFI glue (ios/macos/android/ohos/windows)
 │   └── cloud/       #   cloud ASR (placeholder, v0.1.0 not implemented)
 ├── wrappers/        # thin per-language packages, delegate to core
-├── examples/        # integration demos (core_only, c_example, python_example)
+├── examples/        # integration demos (core_only, c_example, e2e_app, python_example, tts_example)
 ├── test/            # centralized tests (core + wrappers layered)
 ├── e2e/             # cross-language E2E samples + shared contract/fixture
 ├── docs/            # architecture + API docs (pointer to draft)
@@ -98,7 +98,7 @@ One handle type drives every capability. `kylin_audio_capabilities()` returns
 
 ```c
 /* TTS: text in, WAV out. */
-KylinAudioHandle *tts = kylin_audio_create("tts", "{\"engine\":\"tone\"}");
+KylinAudioHandle *tts = kylin_audio_create("tts", "{\"engine\":\"auto\"}");
 KylinAudioResult out = {0};
 kylin_audio_process_text(tts, "hello", &out);   /* out.data = WAV bytes */
 kylin_audio_result_free(&out);
@@ -120,34 +120,42 @@ wav = ka.TTS(engine="auto").synthesize("你好，世界")
 text = ka.Asr().recognize_stream(pcm, 16000)[0]
 ```
 
-TTS engines are offline: `system` uses the OS synthesizer (Windows
-`System.Speech`, macOS `say`, Linux `espeak-ng`); `tone` is a deterministic
-pure-Rust engine used as the v0.1.0 fallback and test fixture.
+TTS engines are offline: `system` uses the OS synthesizer (Windows WinRT
+`SpeechSynthesizer`, macOS `NSSpeechSynthesizer`, Linux `espeak-ng`), `model` is
+the pure-Rust offline speech model (no external weights), and `tone` is a
+deterministic test fixture. `auto` picks `system` when the host probe succeeds
+and `model` otherwise; it never falls back to `tone`.
 
 ## Consuming the published SDK (KylinArtifacts)
 
-The `libkylin_audio` binary is a published Kylin SDK artifact (`kylinaudio`) — it is
-**never built from source by a consumer**. Obtain it from the KylinArtifacts
-central repo through `kyart` (the `artifact-cli`):
+The `libkylin_audio` binary is a published Kylin SDK artifact (`kylinaudio`). On a
+host with a published asset it is obtained prebuilt — never built from source by a
+consumer. Obtain it from the KylinArtifacts central repo through `kyart` (the
+`artifact-cli`):
 
 ```bash
-# 1) Declares + pulls + links + locks kylinaudio@v0.1.0-rc1 into vendor/kylinaudio/
+# 1) Declares + pulls + links + locks kylinaudio@v0.1.0 into vendor/kylinaudio/
 python3 scripts/pull-kylinaudio.py
 # 2) Point the loader at the pulled package (printed by the script):
 export KYLINAUDIO_DIR="$(pwd)/vendor/kylinaudio"
 ```
 
-`kylinartifacts.json` (intent) is committed. `kylinartifacts.lock` (the pinned
-closure, sha256-verified by `kyart`) is committed **as soon as the dependency first
-materializes in the store** — it does not exist yet because `kylinaudio` has never been
-published there (`kyart install` reports `product 'kylinaudio' not found`; the current
-known products are `kylinlogger`, `kylinmask`, `kylinocr`). Until then
-`scripts/pull-kylinaudio.py` fails best-effort and the build uses the tree it just built.
-`vendor/` is gitignored.
-The wrappers resolve the binary in this order: `KYLINAUDIO_LIB` (explicit lib) →
+`kylinaudio` is published: `KylinArtifacts/manifest.json` records the official
+`v0.1.0` release with two assets — `kylinaudio-v0.1.0-python-any.whl` and
+`kylinaudio-v0.1.0-windows-x64.zip` — which is what `kylinartifacts.json` pins.
+Only those two assets exist, so the pull resolves on `windows-x64` today; on other
+hosts (e.g. `darwin-arm64`) it finds no matching asset, and you build from source
+until a host asset is published. `kylinartifacts.lock` (the pinned closure,
+sha256-verified by `kyart`) is produced locally by the pull and is **gitignored** —
+it is never committed, so run `scripts/pull-kylinaudio.py` to create it (`vendor/`
+is gitignored too).
+
+The wrappers resolve the binary in this order: `KYLINAUDIO_LIB` (explicit lib file) →
+the assembled store slot `<version>/lib/<slug>/` next to the published wrapper →
 `KYLINAUDIO_DIR` (package root printed by the pull script) → `<repo>/vendor/kylinaudio/`
 (artifact-cli pull, `DEFAULT_LINK_DIR`) → `wrappers/python/vendor/` (legacy) →
-`build/` (contributor-only local build) → system linker.
+`build/` (contributor-only local build) → system linker. When no pulled package is
+present the build uses the tree it just built.
 
 > Contributors building the core from source: `python3 scripts/build.py build ...`
 > populates `build/` and is for *publishing* `kylinaudio`, not for consumers.

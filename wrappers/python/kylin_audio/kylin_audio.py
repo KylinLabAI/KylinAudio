@@ -671,7 +671,7 @@ class Audio:
 
 
 class TTS(Audio):
-    """Text-to-speech facade. ``engine`` is ``auto`` / ``system`` / ``tone``."""
+    """Text-to-speech facade. ``engine`` is ``auto`` / ``system`` / ``model`` / ``tone``."""
 
     def __init__(self, engine="auto", voice=None, sample_rate=16000):
         cfg = {"engine": engine, "sample_rate": sample_rate}

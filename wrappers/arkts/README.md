@@ -12,7 +12,7 @@ KylinArtifacts (§8) and linked as a native dependency in the OHOS module.
 
 | File | Purpose |
 |---|---|
-| `native/kylin_napi.cpp` | NAPI functions `kylin_audio_asr_create`, `kylin_audio_asr_destroy`, `kylin_audio_asr_recognize_v2`, `kylin_last_error` — thin forwarding only |
+| `native/kylin_napi.cpp` | NAPI functions `kylin_audio_asr_create`, `kylin_audio_asr_destroy`, `kylin_audio_asr_recognize_v2`, `kylin_audio_last_error` — thin forwarding only |
 | `native/CMakeLists.txt` | builds `libkylin_native_asr.so` for the device ABI and links `libkylin_audio.so` from `vendor/` |
 | `native/oh-package.json5` | package name resolves the `@kylin/native-asr` import |
 | `native/types/kylin_native_asr/index.d.ts` | TS declarations used by the .ets binding |

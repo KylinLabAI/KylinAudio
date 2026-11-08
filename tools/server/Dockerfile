@@ -1,13 +1,13 @@
 # KylinAudio whisper-compatible ASR server (P5) — Dockerfile.
 #
 # Multi-stage: build the Rust cdylib, then assemble a slim Python runtime with
-# ffmpeg + the FastAPI server. At runtime, set KYLIN_ASR_MODEL to the ggml model
+# ffmpeg + the FastAPI server. At runtime, set KYLINAUDIO_WHISPER_MODEL to the ggml model
 # path (mount it or bake it into the image); without it the server serves
 # deterministic Demo transcripts.
 #
 # Build (CPU, default):  docker build -t kylin-audio-server -f tools/server/Dockerfile .
 # Run (CPU):             docker run --rm -p 8081:8081 \
-#                          -v /models:/models -e KYLIN_ASR_MODEL=/models/ggml-base.bin \
+#                          -v /models:/models -e KYLINAUDIO_WHISPER_MODEL=/models/ggml-base.bin \
 #                          kylin-audio-server
 #
 # GPU (D2): the whisper.cpp CUDA backend needs nvcc + cuBLAS/cuDNN. Build the
@@ -18,7 +18,7 @@
 #                --build-arg BUILDER_BASE=nvidia/cuda:12.4.1-devel-ubuntu22.04 \
 #                -t kylin-audio-server-gpu -f tools/server/Dockerfile .
 #   docker run --gpus all --rm -p 8081:8081 \
-#     -v /models:/models -e KYLIN_ASR_MODEL=/models/ggml-base.bin \
+#     -v /models:/models -e KYLINAUDIO_WHISPER_MODEL=/models/ggml-base.bin \
 #     kylin-audio-server-gpu
 
 ARG GPU=0
@@ -55,8 +55,8 @@ COPY tools/server/requirements.txt /app/tools/server/requirements.txt
 RUN pip install --no-cache-dir -r /app/tools/server/requirements.txt
 COPY tools/server/ /app/tools/server/
 COPY wrappers/python/ /app/wrappers/python/
-ENV KYLIN_ASR_LANGUAGE=zh
-ENV KYLIN_ASR_HOST=0.0.0.0
-ENV KYLIN_ASR_PORT=8081
+ENV KYLINAUDIO_LANGUAGE=zh
+ENV KYLINAUDIO_HOST=0.0.0.0
+ENV KYLINAUDIO_PORT=8081
 EXPOSE 8081
 CMD ["python", "/app/tools/server/asr_server.py"]

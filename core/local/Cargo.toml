@@ -11,7 +11,16 @@ name = "kylin_audio"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [features]
-default = []
+# capability-roadmap §3 Feature flag: `scripts/build.py build --feature <names>`
+# compiles only the requested capabilities, and `kylin_audio_capabilities()`
+# advertises exactly the compiled set (a pruned capability is never declared).
+# The default build compiles every capability, so nothing changes for callers
+# that do not pass `--feature`. `asr` needs the VAD segmenter it splits on, so
+# the `asr` feature pulls `vad` in.
+default = ["vad", "asr", "tts"]
+vad = []
+asr = ["vad", "dep:whisper-rs"]
+tts = []
 # D2 (GPU): enable whisper.cpp's CUDA backend (whisper-rs-sys). Requires a CUDA
 # toolkit + nvcc; supported on Linux/Windows hosts only (not macOS). Build with
 # `cargo build --release --features cuda` or, through the
@@ -19,7 +28,9 @@ default = []
 # (on macOS the script refuses with a one-line reason; a bare `cargo build --features cuda`
 # writes to the default `target/` instead of the build/<platform>/<config>/obj/cargo root
 # the contract pins).
-cuda = ["whisper-rs/cuda"]
+cuda = ["asr", "whisper-rs/cuda"]
 
 [dependencies]
-whisper-rs = "0.16.0"
+# Offline ASR backend (whisper.cpp). Optional because the `asr` capability is
+# prunable: `--feature vad,tts` builds without the C++ recognizer at all.
+whisper-rs = { version = "0.16.0", optional = true }
