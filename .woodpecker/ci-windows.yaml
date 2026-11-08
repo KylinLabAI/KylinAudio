@@ -173,6 +173,17 @@ steps:
       - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; export LIBCLANG_PATH=/usr/lib/llvm-18/lib; export CMAKE=/home/kylin/dev-tools/wsl-toolchain/cmake/bin/cmake; python3 scripts/build.py test --lang rust --version '%TAG%' --strict"
       - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; export LIBCLANG_PATH=/usr/lib/llvm-18/lib; export CMAKE=/home/kylin/dev-tools/wsl-toolchain/cmake/bin/cmake; python3 scripts/build.py build --platform linux-x64 --lang rust --version '%TAG%' --allow-cross --strict"
       - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; export LIBCLANG_PATH=/usr/lib/llvm-18/lib; export CMAKE=/home/kylin/dev-tools/wsl-toolchain/cmake/bin/cmake; python3 scripts/build.py package --platform linux-x64 --version '%TAG%' --allow-cross --strict"
+      # Phase 5 / G-16: the E2E release-gate input for the two desktop platforms this
+      # agent owns. One report per cell lands in build\e2e (shared with the WSL run
+      # below — the file names are <platform>-<runner>-<lang>.json, so win and linux
+      # never collide) and is pushed to the bridge with the assets.
+      # NO --strict here on purpose: this box does not carry every desktop toolchain
+      # (header notes: no gradle, the inherited node is DevEco's), and the harness then
+      # records an explicit not-executable report with the reason — which the gate
+      # prints as NOT GREEN and never counts as a pass. A cell that actually FAILS still
+      # makes this step non-zero, so a red matrix cannot reach the hub.
+      - python test\conformance\run.py --suite sample --platform win --lang all --version "%TAG%" --report-dir build\e2e
+      - wsl --cd "%CD%" bash -lc "export CARGO_HOME=/mnt/c/Users/kylin/.cargo; export LIBCLANG_PATH=/usr/lib/llvm-18/lib; export CMAKE=/home/kylin/dev-tools/wsl-toolchain/cmake/bin/cmake; python3 test/conformance/run.py --suite sample --platform linux --lang all --version '%TAG%' --report-dir build/e2e"
       - dir build\dist
       # ── push build/dist to the zero-credential Samba bridge ─────────────────
       # Build the UNC prefix at RUN time so the source holds NO backslash pair for any
@@ -196,6 +207,11 @@ steps:
       # `if errorlevel N` (no %) is evaluated at RUN time inside the child, so robocopy's
       # real code propagates.
       - cmd /c "robocopy build\dist %DEST% /e /nfl /ndl & if errorlevel 8 exit /b 1 & exit /b 0"
+      # The per-cell E2E reports travel with the assets: the hub copies this level into
+      # build/e2e and evaluates it as the release gate (G-16). Missing here => the hub
+      # finds win/linux reports missing and refuses the -rc; it never publishes ungated.
+      - cmd /c "if not exist %SDIR%\e2e mkdir %SDIR%\e2e & exit /b 0"
+      - cmd /c "robocopy build\e2e %SDIR%\e2e /e /nfl /ndl & if errorlevel 8 exit /b 1 & exit /b 0"
       # provenance stamp the hub verifies before it copies anything: this is what turns
       # "another repo's files under our number" into a loud failure instead of a wrong
       # publish. cmd's echo writes CRLF, which the hub normalizes before comparing.

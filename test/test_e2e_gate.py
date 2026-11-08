@@ -130,6 +130,33 @@ def test_not_executable_is_reported_but_not_green():
     assert "mac/cpp" not in passed_block
 
 
+def test_gate_scope_excludes_other_platforms_but_never_greens_them():
+    reports = [entry for entry in _all_reports() if entry["platform"] == "win"]
+    result = HARNESS.evaluate_gate(reports, VERSION, COMMIT, scope=["win"])
+    assert result["exit_code"] == 0
+    cells = _by_cell(result)
+    assert cells["win/python"]["status"] == "pass"
+    assert cells["mac/python"]["status"] == "out-of-scope"
+    assert cells["ohos/arkts"]["status"] == "out-of-scope"
+    text = HARNESS._format_gate(result, VERSION, COMMIT, "/tmp/e2e", len(reports))
+    assert "track scope: win" in text
+    assert "OUT OF SCOPE FOR THIS TRACK" in text
+    # scope is not a pass: nothing outside it may appear in the executed block.
+    passed_block = text.split("NOT EXECUTED HERE")[0]
+    assert "mac/python" not in passed_block
+    assert "win/python" in passed_block
+
+
+def test_gate_scope_still_blocks_a_missing_in_scope_cell():
+    reports = [entry for entry in _all_reports()
+               if not (entry["platform"] == "win" and entry["lang"] == "node")]
+    result = HARNESS.evaluate_gate(reports, VERSION, COMMIT, scope=["win"])
+    assert result["exit_code"] == 1
+    cells = _by_cell(result)
+    assert cells["win/node"]["status"] == "missing"
+    assert cells["mac/python"]["status"] == "out-of-scope"
+
+
 def test_cli_gate_check_writes_report_and_exits_nonzero_on_missing(tmp_path):
     (tmp_path / "cells").mkdir()
     for entry in _all_reports():
