@@ -1,0 +1,6 @@
+# Canonical E2E payloads are compared BYTE-FOR-BYTE across every platform and
+# language cell. With core.autocrlf=true, a Windows checkout would otherwise
+# rewrite the reviewed golden's LF to CRLF and fail the conformance gate.
+# Keep every committed E2E JSON verbatim (no text conversion, no diff mangling).
+test/e2e/*.json -text
+test/e2e/**/*.json -text

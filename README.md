@@ -39,8 +39,9 @@ KylinAudio/
 │   └── cloud/       #   cloud ASR (placeholder, v0.1.0 not implemented)
 ├── wrappers/        # thin per-language packages, delegate to core
 ├── examples/        # integration demos (core_only, c_example, e2e_app, python_example, tts_example)
-├── test/            # centralized tests (core + wrappers layered)
-├── e2e/             # cross-language E2E samples + shared contract/fixture
+├── test/            # centralized tests (suite map: test/README.md)
+│   └── e2e/         # strict external consumer of the PUBLISHED SDK
+├── e2e/             # in-repo developer examples only (not release evidence)
 ├── docs/            # architecture + API docs (pointer to draft)
 ├── scripts/         # build / package / publish -> build/ (single artifact root)
 └── build/           # single artifact root (gitignored): build/<platform>/<config>/{bin,lib,stage,pkg} + build/dist
@@ -159,6 +160,25 @@ present the build uses the tree it just built.
 
 > Contributors building the core from source: `python3 scripts/build.py build ...`
 > populates `build/` and is for *publishing* `kylinaudio`, not for consumers.
+
+### Standard declare-and-install flow (consumer-side E2E)
+
+A strict external consumer declares **which SDK and which version**, then restores
+the pinned bytes from the committed lock — it never builds the SDK from source and
+never links a locally staged library:
+
+```bash
+artifact-cli add kylinaudio --version v0.1.0 --lang python   # declaration (intent)
+artifact-cli install --frozen                                 # committed lock (pin), sha256 fail-closed
+python3 scripts/build.py test --e2e --app sampleWinGoTest --version v0.1.0 --strict
+```
+
+`test/e2e/` holds the committed `kylinartifacts.json` + `kylinartifacts.lock`, the
+eleven-app N+M matrix, the shared C01–C09 case set with reviewed goldens, and the
+`run.py` / `compare.py` helpers that `scripts/build.py test --e2e` drives. See
+[`test/e2e/README.md`](test/e2e/README.md) for the matrix, runner cells and the
+justified omissions. The root `e2e/` tree stays as in-repo developer examples and
+is **not** release evidence.
 
 ## License
 
