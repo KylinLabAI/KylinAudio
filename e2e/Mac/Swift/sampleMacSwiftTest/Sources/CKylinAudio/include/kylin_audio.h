@@ -19,6 +19,30 @@ extern "C" {
  * UTF-8. Opaque handles are created and destroyed explicitly.
  * ========================================================================= */
 
+/* =========================================================================
+ * C ABI CONTRACT (kylin-sdk-architecture.md §2.2 / §4)
+ *
+ * This header is the SDK's ONLY public API contract. Deleting or changing an
+ * exported signature is a breaking change: bump the major version below and the
+ * shared E2E case-set version in the same change. Additive symbols keep it.
+ *
+ * Strings: every string crossing the ABI is UTF-8 and, where a length is
+ * supplied, is interpreted by its EXPLICIT BYTE LENGTH rather than by NUL
+ * termination. The existing `const char*` inputs stay NUL-terminated for source
+ * compatibility; every length-aware entry point carries an explicit byte count.
+ *
+ * Threading / handle Send semantics: a handle is Send — ownership may move to
+ * another thread — but ONE handle must not be called concurrently from two
+ * threads unless its function says otherwise. Distinct handles are independent
+ * and may be used concurrently. `destroy` requires exclusive ownership: no
+ * other thread may still be calling that handle. No exception ever crosses this
+ * boundary; errors are returned as codes / a pending last-error message.
+ *
+ * Versioning: `kylin_audio_capabilities()` reports the product version, while
+ * the ABI major below is the compatibility key consumers bind against.
+ * ========================================================================= */
+#define KYLIN_AUDIO_ABI_VERSION_MAJOR 1
+
 /* Opaque handles */
 typedef struct KylinAudioHandle KylinAudioHandle;         /* unified      */
 typedef struct KylinAudioStream KylinAudioStream;         /* unified stream */

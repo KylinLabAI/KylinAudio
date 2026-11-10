@@ -10,14 +10,24 @@ The entry point is `scripts/build.py` — there is no `scripts/build.sh` alias a
 
 | Call | Purpose | Network |
 |------|---------|:---:|
-| `build --platform <p> --version <v> [--lang …] [--features …] [--strict]` | build; artifacts land in `build/<p>/<c>/` | No |
-| `test [--lang …] [--strict]` | per-language smoke + cross-language conformance | No |
+| `build --platform <p> --version <v> [--lang …] [--features …] [--strict] [--e2e]` | build; artifacts land in `build/<p>/<c>/` | No |
+| `test [--lang …] [--strict] [--e2e]` | per-language smoke + cross-language conformance | No (`--e2e` needs the published bytes) |
 | `clean[:artifact\|:obj\|:cache\|:all]` | graded cleanup | No |
 | `package --platform <p> --version <v> [--allow-cross]` | collect + rename by asset name, land in `build/dist/` | No |
 | `publish …` | build + publish to KylinArtifacts, attaching the release note as the store release body (the only step that necessarily touches the network) | Yes |
 
 `test` also takes `--no-conformance`, which skips the cross-language conformance pass (the
 default runs it whenever `--lang` is `all`).
+
+`build --e2e` and `test --e2e` are the sanctioned SDK-specific E2E option of the
+**existing** subcommands — never a second entry point. `build --e2e` restores the
+selected strict external-consumer cells and does not run them; `test --e2e` builds
++ runs them and then delegates the byte-identical comparison to
+`test/e2e/scripts/compare.py`. Both accept the standard `--app` / `--platform` /
+`--lang` / `--version` / `--strict` selectors. `--strict` makes a missing
+toolchain, device or pinned published byte a hard failure, never a green skip.
+The stage runs **after a publish** as its own CI gate; CI YAML only calls this
+script. See `test/e2e/README.md` for the matrix and the justified omissions.
 
 ## Parameters (ScriptContract §3)
 
@@ -116,7 +126,7 @@ that is the guard working; run `clean:artifact` first.
 
 #### `package` gates: thin-wrapper + completeness (SDK-only, fail closed)
 
-`package` asserts two things before it reports success, because both defect classes ship
+`package` asserts three things before it reports success, because each defect class ships
 green CI and wrong assets:
 
 - **Thin-wrapper gate (`_assert_thin`).** Every language binding is a thin wrapper over the
@@ -145,7 +155,12 @@ green CI and wrong assets:
   the CI matrix merges several platforms into one `build/dist`. Stray-file and asset-name
   validation belong to `app-release-artifact-gate` (PackageConfig §8).
 
-**Both gates run BEFORE anything is copied into `build/dist/`.** That ordering is
+- **Single-asset size guard (`_assert_asset_sizes`).** No delivery-ready asset may
+  exceed the 2 GB single-asset limit (`kylin-sdk-architecture.md` §7.1); an
+  oversized archive must be split by component. The limit and the check live in
+  the shared `test/tools/sdk_contract.py`, so there is no second copy to drift.
+
+**All gates run BEFORE anything is copied into `build/dist/`.** That ordering is
 load-bearing: copying first would leave a rejected asset sitting in the delivery staging
 root, where a later run that merely deletes the offending wrapper *source* would not remove
 it — nothing re-copies or prunes `build/dist/` — and `publish` would then upload it.

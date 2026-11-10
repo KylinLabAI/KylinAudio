@@ -1822,8 +1822,76 @@ def parse_capabilities(spec):
     return tuple(dict.fromkeys(names))
 
 
+def run_e2e(args, build_only=False):
+    """Drive the strict external-consumer matrix through this SINGLE entry.
+
+    ``build --e2e`` restores/compiles the selected cells and does NOT run them;
+    ``test --e2e`` builds + runs them, then delegates the byte-identical
+    comparison to the internal helper (sdk-e2e-sample-app-matrix.md §7.1).
+    CI YAML only ever calls ``scripts/build.py`` — no second entry point.
+    """
+    helpers = REPO_ROOT / "test" / "e2e" / "scripts"
+    cmd = [sys.executable, str(helpers / "run.py")]
+    if getattr(args, "app", ""):
+        cmd += ["--app", args.app]
+    if args.platform and args.platform != "auto":
+        cmd += ["--platform", args.platform]
+    if args.lang and args.lang != "all":
+        cmd += ["--lang", args.lang]
+    if args.version:
+        cmd += ["--version", args.version]
+    if args.strict:
+        cmd.append("--strict")
+    if build_only or DRY_RUN:
+        cmd.append("--dry-run")
+        run(cmd, cwd=REPO_ROOT)
+        return 0
+
+    result_dir = BUILD_ROOT / "e2e" / "results"
+    result_dir.mkdir(parents=True, exist_ok=True)
+    # Never let a previous run's payloads be graded as this run's evidence.
+    # Only JSON files inside the gitignored build result dir are removed.
+    for stale in result_dir.glob("*.json"):
+        stale.unlink()
+    # Once cell executables exist, run.py writes ONE payload per selected cell;
+    # compare.py receives ALL of them, so the gate is genuinely cross-cell.
+    cmd += ["--out-dir", str(result_dir)]
+    run(cmd, cwd=REPO_ROOT)
+    results = sorted(p for p in result_dir.glob("*.json")
+                     if p.name != "environment.json"
+                     and not p.name.endswith(".environment.json"))
+    if not results:
+        fail("no E2E result payload was produced — refusing a green but empty gate")
+    compare = [sys.executable, str(helpers / "compare.py"),
+               "--golden", str(REPO_ROOT / "test" / "e2e" / "golden" / "v1.json")]
+    if args.strict:
+        compare.append("--strict")
+    compare.append("--results")
+    compare.extend(str(p) for p in results)
+    run(compare, cwd=REPO_ROOT)
+    return 0
+
+
+def _assert_asset_sizes(paths):
+    """Single-asset 2 GB guard — shared implementation, no second copy here."""
+    if not paths:
+        return
+    tools_dir = REPO_ROOT / "test" / "tools"
+    if str(tools_dir) not in sys.path:
+        sys.path.insert(0, str(tools_dir))
+    try:
+        from sdk_contract import assert_asset_size
+    except ImportError:
+        fail("2 GB asset-size guard unavailable: test/tools/sdk_contract.py is "
+             "missing from this checkout; restore the full tree before packaging")
+    for path in paths:
+        assert_asset_size(path)
+
+
 def cmd_build(args):
     """ScriptContract §2.1: by default build only the host platform; artifacts land in build/<p>/<c>/."""
+    if getattr(args, "e2e", False):
+        return run_e2e(args, build_only=True)
     global CARGO_FEATURES, CAPABILITY_FEATURES
     CARGO_FEATURES = tuple(f.strip() for f in (getattr(args, "features", "") or "").split(",")
                            if f.strip())
@@ -1884,6 +1952,8 @@ def run_conformance():
 
 def cmd_test(args):
     """ScriptContract §2.2: per-language smoke + cross-language conformance (mandatory CI gate)."""
+    if getattr(args, "e2e", False):
+        return run_e2e(args, build_only=False)
     langs = ordered_langs(select_langs(args.lang, args.strict, "test"))
     platform_slug = resolve_platform(args.platform, args.allow_cross)
     root = ensure_layout(platform_slug, args.config)
@@ -2166,6 +2236,9 @@ def cmd_package(args):
                  "them into one archive (Engine quick-reference / PackageConfig §2)."
                  % (staged[name].name, item.name, name))
         staged[name] = item
+    # Architecture §7.1: one asset may never exceed 2 GB. The guard runs BEFORE
+    # anything reaches build/dist/, so an oversized deliverable is never staged.
+    _assert_asset_sizes(collected)
     if not collected:
         # ScriptContract §3.4: `--strict` exists so CI can never be "green but
         # missing pieces". An empty build/dist/ would sail through the upload
@@ -2660,10 +2733,22 @@ def main():
                          help="capability subset to compile, comma-separated (%s); "
                               "omitted compiles every capability"
                               % ",".join(CAPABILITIES))
+    # Sanctioned E2E option of the EXISTING subcommands — never a new top-level
+    # flag and never a second build entry (sdk-e2e-sample-app-matrix.md §7.1).
+    p_build.add_argument("--e2e", action="store_true",
+                         help="restore/compile the strict external-consumer E2E cells "
+                              "(does not run them); pair with --app/--platform/--lang")
+    p_build.add_argument("--app", default="", metavar="NAME",
+                         help="canonical E2E cell name; used only with --e2e")
     p_test = subparsers.add_parser("test", help="smoke + conformance (ScriptContract §2.2)")
     add_common(p_test)
     p_test.add_argument("--no-conformance", action="store_true",
                         help="skip the cross-language conformance gate (ScriptContract §2.2 §6)")
+    p_test.add_argument("--e2e", action="store_true",
+                        help="build + run the published-bytes E2E cells, then run the "
+                             "byte-identical conformance compare (matrix doc §7.1)")
+    p_test.add_argument("--app", default="", metavar="NAME",
+                        help="canonical E2E cell name; used only with --e2e")
     p_clean = subparsers.add_parser("clean", help="graded cleanup (ScriptContract §2.3)")
     p_clean.add_argument("level", nargs="?", default="default",
                          help="artifact | obj | cache | all (default: clears build/<p>/<c>, does not clear .cache)")

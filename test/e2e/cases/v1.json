@@ -1,0 +1,71 @@
+{
+  "case_set": "v1",
+  "abi_major": 1,
+  "pinned_version": "v0.1.0",
+  "cases": [
+    {
+      "id": "C01",
+      "api": "create -> version() -> last_error_message()",
+      "input": {},
+      "golden": {"last_error": "", "version": "0.1.0"},
+      "error_code": 0
+    },
+    {
+      "id": "C02",
+      "api": "kylin_audio_capabilities()",
+      "input": {},
+      "golden": {"capabilities": ["vad", "asr", "tts"], "encodings": ["pcm_s16le", "wav", "utf8"], "version": "0.1.0"},
+      "error_code": 0
+    },
+    {
+      "id": "C03",
+      "api": "UTF-8 string round-trip with an explicit byte length",
+      "input": {"text": "Kylin 音频 SDK", "bytes": 16},
+      "golden": "Kylin 音频 SDK",
+      "error_code": 0
+    },
+    {
+      "id": "C04",
+      "api": "POD byte buffer with explicit length (zero and boundary)",
+      "input": {"lengths": [0, 57600]},
+      "golden": [0, 57600],
+      "error_code": 0
+    },
+    {
+      "id": "C05",
+      "api": "invalid argument -> documented error code and pending message",
+      "input": {"argument": null},
+      "golden": -2,
+      "error_code": -2
+    },
+    {
+      "id": "C06",
+      "api": "create -> use -> destroy loop",
+      "input": {"iterations": 100},
+      "golden": 100,
+      "error_code": 0
+    },
+    {
+      "id": "C07",
+      "api": "two handles on concurrent callers",
+      "input": {"handles": 2},
+      "golden": "two_handles_ok",
+      "error_code": 0
+    },
+    {
+      "id": "C08",
+      "api": "native library pointed at an invalid path",
+      "input": {},
+      "golden": "hard_load_error",
+      "error_code": 2,
+      "mode": "negative-missing-lib"
+    },
+    {
+      "id": "C09",
+      "api": "report the loaded version under each pinned version",
+      "input": {"pins": ["v0.1.0"]},
+      "golden": "v0.1.0",
+      "error_code": 0
+    }
+  ]
+}
