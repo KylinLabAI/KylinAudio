@@ -48,6 +48,7 @@ import json
 import math
 import os
 import platform
+import string
 import struct
 import sys
 import wave
@@ -64,7 +65,7 @@ ENCODING_UTF8 = 2
 
 # Capability groups this suite covers (denoise is not implemented yet, so its
 # corpus stays unused).
-CAPABILITIES = ("probe", "resample", "convert", "level", "trim")
+CAPABILITIES = ("probe", "resample", "convert", "level", "trim", "vad", "tts", "asr")
 
 # Corpus manifest vocabulary (see README.md). A misspelled value skips the
 # affected group with an explicit reason, never a silently reclassified case.
@@ -222,6 +223,9 @@ class Library:
             )
         return handle
 
+    def destroy(self, handle) -> None:
+        self._lib.kylin_audio_destroy(handle)
+
     def _snapshot(self, out: KylinAudioResult) -> dict:
         meta_raw = out.meta_json.decode("utf-8", "replace") if out.meta_json else None
         try:
@@ -262,7 +266,7 @@ class Library:
             self._lib.kylin_audio_result_free(ctypes.byref(out))
             return result
         finally:
-            self._lib.kylin_audio_destroy(handle)
+            self.destroy(handle)
 
     def process_text(self, capability, config, text):
         try:
@@ -281,7 +285,7 @@ class Library:
             self._lib.kylin_audio_result_free(ctypes.byref(out))
             return result
         finally:
-            self._lib.kylin_audio_destroy(handle)
+            self.destroy(handle)
 
 
 # -------------------------------------------------------------------- corpus
@@ -900,12 +904,239 @@ def trim_cases(corpus: Corpus, lib: Library):
         yield case
 
 
+def vad_cases(corpus: Corpus, lib: Library):
+    """Segments must be ordered, on the 10 ms hop grid and inside the input."""
+    for entry in corpus.entries("vad"):
+        try:
+            payload = corpus.read(entry)
+        except EnvironmentFailure as exc:
+            yield Case("vad", entry["path"], skipped=str(exc))
+            continue
+        if entry.get("format") != "WAV" or entry.get("subtype") != "PCM_16":
+            yield Case("vad", entry["path"],
+                       skipped="corpus entry is not 16-bit PCM WAV (%s/%s)"
+                       % (entry.get("format"), entry.get("subtype")))
+            continue
+        case = Case("vad", entry["path"])
+        try:
+            source = wav_facts(payload)
+        except wave.Error as exc:
+            yield Case("vad", entry["path"],
+                       skipped="corpus file is not a readable PCM WAV: %s" % exc)
+            continue
+        outcome = lib.process("vad", "{}", payload, encoding=ENCODING_WAV)
+        if not case.check(outcome["rc"] == 0, "expected rc=0, got rc=%d (%s)"
+                          % (outcome["rc"], outcome["error"])):
+            yield case
+            continue
+        meta = outcome["meta"]
+        if not case.check(meta is not None,
+                          "meta_json is not valid JSON: %r" % outcome["meta_raw"]):
+            yield case
+            continue
+        segments = meta.get("segments")
+        if not case.check(isinstance(segments, list), "segments=%r is not a list"
+                          % (segments,)):
+            yield case
+            continue
+        hop = max(1, int(math.floor(0.01 * source["rate"] + 0.5)))
+        min_speech = int(0.2 * source["rate"])
+        previous_end = 0
+        covered = 0
+        for index, segment in enumerate(segments):
+            if not case.check(isinstance(segment, dict), "segment %d is not an object" % index):
+                continue
+            start = segment.get("start_sample")
+            end = segment.get("end_sample")
+            if not case.check(isinstance(start, int) and isinstance(end, int)
+                              and 0 <= start < end <= source["frames"],
+                              "segment %d offsets %r..%r are outside 0..%d"
+                              % (index, start, end, source["frames"])):
+                continue
+            case.check(start >= previous_end,
+                       "segment %d starts at %d before the previous end %d"
+                       % (index, start, previous_end))
+            case.check(start % hop == 0,
+                       "segment %d starts at %d, not on the %d-sample hop grid"
+                       % (index, start, hop))
+            case.check(end - start >= min_speech,
+                       "segment %d lasts %d samples, below the 200 ms minimum"
+                       % (index, end - start))
+            previous_end = end
+            covered += end - start
+        case.check(len(segments) >= 1, "no speech segments were detected")
+        coverage = covered / float(source["frames"]) if source["frames"] else 0.0
+        case.check(0.05 <= coverage <= 0.95,
+                   "speech coverage %.3f is implausible for an utterance" % coverage)
+        case.check(outcome["data"] == b"", "vad emitted %d bytes of audio"
+                   % len(outcome["data"]))
+        yield case
+
+
+def expected_tone_frames(text: str, sample_rate: int) -> int:
+    """Mirror the deterministic tone fixture used by the offline `tone` engine."""
+    sample_rate = max(sample_rate, 8000)
+    total = 0
+    for char in text.strip():
+        if char.isspace():
+            total += max(sample_rate // 20, 1)
+            continue
+        seconds = 0.05 if (char.isascii() and char in string.punctuation) else 0.07
+        total += int(math.floor(sample_rate * seconds + 0.5))
+        total += max(sample_rate // 100, 1)
+    return total
+
+
+def tts_cases(corpus: Corpus, lib: Library):
+    """Synthesize the corpus prompts with the deterministic offline tone engine."""
+    rows = corpus.rows("tts", "prompts.csv")
+    rate = 16000
+    for entry in corpus.entries("tts"):
+        name = Path(entry["path"]).name
+        row = rows.get(name)
+        if row is None:
+            yield Case("tts", entry["path"],
+                       skipped="prompts.csv has no row for %s" % name)
+            continue
+        text = row.get("prompt_text") or ""
+        if not text.strip():
+            yield Case("tts", entry["path"],
+                       skipped="prompts.csv row for %s has no prompt_text" % name)
+            continue
+        try:
+            # The recorded prompt is not the synthesis input, but it is still a
+            # corpus artifact: a missing/corrupt file must skip, not pass.
+            corpus.read(entry)
+        except EnvironmentFailure as exc:
+            yield Case("tts", entry["path"], skipped=str(exc))
+            continue
+        case = Case("tts", entry["path"])
+        outcome = lib.process_text("tts", json.dumps({"engine": "tone",
+                                                      "sample_rate": rate}), text)
+        if not case.check(outcome["rc"] == 0, "expected rc=0, got rc=%d (%s)"
+                          % (outcome["rc"], outcome["error"])):
+            yield case
+            continue
+        case.check(outcome["encoding"] == ENCODING_WAV,
+                   "result encoding=%d, expected %d (WAV)"
+                   % (outcome["encoding"], ENCODING_WAV))
+        case.check(outcome["sample_rate"] == rate,
+                   "result sample_rate=%d, expected %d"
+                   % (outcome["sample_rate"], rate))
+        case.check(outcome["channels"] == 1,
+                   "result channels=%d, expected 1" % outcome["channels"])
+        try:
+            rendered = wav_facts(outcome["data"])
+        except wave.Error as exc:
+            case.check(False, "output bytes are not a readable WAV: %s" % exc)
+            yield case
+            continue
+        case.check(rendered["rate"] == rate,
+                   "output WAV rate=%d, expected %d" % (rendered["rate"], rate))
+        case.check(rendered["channels"] == 1,
+                   "output WAV channels=%d, expected 1" % rendered["channels"])
+        case.check(rendered["width"] == 2,
+                   "output WAV sample width=%d bytes, expected 2" % rendered["width"])
+        expected_frames = expected_tone_frames(text, rate)
+        case.check(rendered["frames"] == expected_frames,
+                   "output frames=%d, expected %d for this prompt"
+                   % (rendered["frames"], expected_frames))
+        with wave.open(io.BytesIO(outcome["data"]), "rb") as handle:
+            raw = handle.readframes(handle.getnframes())
+        peak = max((abs(value) for value in struct.unpack("<%dh" % (len(raw) // 2), raw)),
+                   default=0)
+        case.check(peak > 3000,
+                   "output is effectively silent (peak sample %d)" % peak)
+        yield case
+
+
+def asr_cases(corpus: Corpus, lib: Library):
+    """Transcribe real speech; transcript accuracy needs a real model asset."""
+    for entry in corpus.entries("asr"):
+        try:
+            payload = corpus.read(entry)
+        except EnvironmentFailure as exc:
+            yield Case("asr", entry["path"], skipped=str(exc))
+            continue
+        if entry.get("format") != "WAV" or entry.get("subtype") != "PCM_16":
+            yield Case("asr", entry["path"],
+                       skipped="corpus entry is not 16-bit PCM WAV (%s/%s)"
+                       % (entry.get("format"), entry.get("subtype")))
+            continue
+        case = Case("asr", entry["path"])
+        try:
+            source = wav_facts(payload)
+        except wave.Error as exc:
+            yield Case("asr", entry["path"],
+                       skipped="corpus file is not a readable PCM WAV: %s" % exc)
+            continue
+        try:
+            lib.destroy(lib.create("asr", "{}"))
+        except CallError as exc:
+            yield Case("asr", entry["path"],
+                       skipped="ASR backend could not be created: %s" % exc)
+            continue
+        outcome = lib.process("asr", "{}", payload, encoding=ENCODING_WAV)
+        if not case.check(outcome["rc"] == 0, "expected rc=0, got rc=%d (%s)"
+                          % (outcome["rc"], outcome["error"])):
+            yield case
+            continue
+        text = outcome["text"]
+        case.check(bool(text and text.strip()), "recognized text is empty")
+        case.check(outcome["data"] == b"", "asr emitted %d bytes of audio"
+                   % len(outcome["data"]))
+        meta = outcome["meta"]
+        if not case.check(meta is not None,
+                          "meta_json is not valid JSON: %r" % outcome["meta_raw"]):
+            yield case
+            continue
+        source_ms = source["frames"] * 1000 // source["rate"]
+        duration_ms = meta.get("duration_ms")
+        case.check(isinstance(duration_ms, int) and abs(duration_ms - source_ms) <= 20,
+                   "duration_ms=%r, expected about %d"
+                   % (duration_ms, source_ms))
+        case.check(bool(meta.get("language")), "meta language is missing")
+        segments = meta.get("segments")
+        if not case.check(isinstance(segments, list), "segments=%r is not a list"
+                          % (segments,)):
+            yield case
+            continue
+        case.check(len(segments) >= 1, "no utterance segments were recognized")
+        previous_end = 0
+        for index, segment in enumerate(segments):
+            if not case.check(isinstance(segment, dict), "segment %d is not an object" % index):
+                continue
+            start_ms = segment.get("start_ms")
+            end_ms = segment.get("end_ms")
+            if not case.check(isinstance(start_ms, int) and isinstance(end_ms, int)
+                              and 0 <= start_ms < end_ms <= source_ms + 20,
+                              "segment %d span %r..%r is outside 0..%d ms"
+                              % (index, start_ms, end_ms, source_ms)):
+                continue
+            case.check(start_ms >= previous_end,
+                       "segment %d starts at %d ms before the previous end %d ms"
+                       % (index, start_ms, previous_end))
+            confidence = segment.get("confidence")
+            case.check(isinstance(confidence, (int, float)) and 0.0 <= confidence <= 1.0,
+                       "segment %d confidence=%r is outside [0, 1]"
+                       % (index, confidence))
+            segment_text = segment.get("text")
+            if segment_text:
+                case.check(segment_text in text,
+                           "segment %d text is not part of the recognized text" % index)
+            previous_end = end_ms
+        yield case
+
+
 CASE_BUILDERS = {
     "probe": probe_cases,
     "resample": resample_cases,
     "convert": convert_cases,
     "level": level_cases,
     "trim": trim_cases,
+    "vad": vad_cases,
+    "tts": tts_cases,
+    "asr": asr_cases,
 }
 
 CAPABILITY_FEATURES = {
@@ -914,6 +1145,9 @@ CAPABILITY_FEATURES = {
     "convert": "convert",
     "level": "level",
     "trim": "trim",
+    "vad": "vad",
+    "tts": "tts",
+    "asr": "asr",
 }
 
 
@@ -1073,8 +1307,7 @@ def run(argv=None) -> int:
              lib.path if lib is not None else "no library"))
     if skipped:
         print("real-audio: skipped cases did NOT verify anything and are not passes; "
-              "set %s (and %s) to run them — CI hosts must provision the corpus."
-              % (CORPUS_ENV, LIB_ENV))
+              "see each SKIP reason above (missing corpus, library or capability).")
     return EXIT_OK if failed == 0 else EXIT_FAILED
 
 
