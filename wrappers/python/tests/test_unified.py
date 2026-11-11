@@ -1,7 +1,8 @@
 """Unified capability contract tests (VAD / ASR / TTS / DSP utilities)."""
+import io
+import math
 import struct
 import wave
-import io
 
 import pytest
 
@@ -10,10 +11,11 @@ import kylin_audio as ka
 
 def test_capabilities_manifest_lists_the_compiled_capabilities():
     caps = ka.capabilities()
-    assert {"vad", "asr", "tts", "resample", "convert", "probe"} <= set(caps["capabilities"])
+    assert {"vad", "asr", "tts", "resample", "convert", "probe", "level"} <= set(caps["capabilities"])
     assert "resample" in caps["engines"]
     assert "convert" in caps["engines"]
     assert "probe" in caps["engines"]
+    assert "level" in caps["engines"]
     assert "pcm_s16le" in caps["encodings"]
 
 
@@ -76,6 +78,35 @@ def test_probe_capability_rejects_unknown_config():
         ka.Audio("probe", {"bogus": 1})
 
 
+def test_level_capability_measures_a_full_scale_sine():
+    samples = [
+        int(round(32767 * math.sin(2 * math.pi * 440 * i / 16000))) for i in range(1600)
+    ]
+    audio = ka.Audio("level", {})
+    result = audio.process(struct.pack("<1600h", *samples), sample_rate=16000)
+    assert result.data == b""
+    assert abs(result.meta["peak_dbfs"]) < 0.01
+    assert abs(result.meta["rms_dbfs"] + 3.01) < 0.1
+    assert result.meta["clipping_ratio"] < 1.0
+    assert result.meta["silent"] is False
+
+
+def test_level_capability_flags_silence_and_clipping():
+    audio = ka.Audio("level", {})
+    silence = audio.process(b"\x00\x00" * 800, sample_rate=16000)
+    assert silence.meta["silent"] is True
+    assert silence.meta["peak_dbfs"] == -120.0
+    square = struct.pack("<4h", 32767, -32767, 32767, -32767)
+    clipped = audio.process(square, sample_rate=16000)
+    assert clipped.meta["clipping_samples"] == 4
+    assert clipped.meta["clipping_ratio"] == 1.0
+
+
+def test_level_capability_rejects_unknown_config():
+    with pytest.raises(RuntimeError):
+        ka.Audio("level", {"window": 256})
+
+
 def test_probe_capabilities():
     assert ka.probe("vad") is True
     assert ka.probe("asr") is True
@@ -83,6 +114,7 @@ def test_probe_capabilities():
     assert ka.probe("resample") is True
     assert ka.probe("convert") is True
     assert ka.probe("probe") is True
+    assert ka.probe("level") is True
     with pytest.raises(ValueError):
         ka.probe("nope")
 

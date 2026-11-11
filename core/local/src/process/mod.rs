@@ -1,5 +1,5 @@
 //! Offline DSP capabilities that need no model asset (`resample`, `convert`,
-//! `probe`, …).
+//! `probe`, `level`, …).
 //!
 //! Each capability owns its config parsing and processing; the FFI layer only
 //! forwards buffers (capability-roadmap §4 Capability Contract). Shared helpers
@@ -7,6 +7,8 @@
 
 #[cfg(feature = "convert")]
 pub mod convert;
+#[cfg(feature = "level")]
+pub mod level;
 #[cfg(feature = "probe")]
 pub mod probe;
 #[cfg(feature = "resample")]
@@ -77,6 +79,20 @@ pub fn reject_unknown_keys(cfg: &str, allowed: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// Require `cfg` to be an empty JSON object (capabilities with no options).
+///
+/// `reject_unknown_keys` only sees quoted keys, so non-object payloads (`[]`,
+/// `null`, `5`, `""`) would otherwise slip through.
+pub fn require_empty_object(cfg: &str, capability: &str) -> Result<(), String> {
+    let compact: String = cfg.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact != "{}" {
+        return Err(format!(
+            "{capability}: config must be an empty object (got '{cfg}')"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,7 +137,20 @@ mod tests {
             ),
             Err("unknown config field 'mode'".to_string())
         );
-        // Nested objects are not config fields of this capability.
+        // Nested objects are not config fields of the owning capability.
         assert!(reject_unknown_keys(r#"{"outer":{"mode":"fast"}}"#, &["outer"]).is_ok());
+    }
+
+    #[test]
+    fn requires_an_empty_object_for_optionless_capabilities() {
+        assert!(require_empty_object("{}", "probe").is_ok());
+        assert!(require_empty_object("{ }", "probe").is_ok());
+        for cfg in ["[]", "null", "5", "", r#""text""#] {
+            assert!(require_empty_object(cfg, "probe").is_err(), "{cfg}");
+        }
+        assert_eq!(
+            require_empty_object("[]", "level"),
+            Err("level: config must be an empty object (got '[]')".to_string())
+        );
     }
 }
