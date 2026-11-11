@@ -1,12 +1,24 @@
-//! Offline DSP capabilities that need no model asset (`resample`, …).
+//! Offline DSP capabilities that need no model asset (`resample`, `convert`, …).
 //!
 //! Each capability owns its config parsing and processing; the FFI layer only
 //! forwards buffers (capability-roadmap §4 Capability Contract). Shared helpers
 //! stay here so every capability emits the same container tags.
 
+#[cfg(feature = "convert")]
+pub mod convert;
+#[cfg(feature = "resample")]
 pub mod resample;
 
 use crate::audio::{AudioEncoding, AudioFrame};
+
+/// Stable name of an audio encoding (`pcm_s16le` / `wav` / `utf8`).
+pub fn encoding_name(encoding: AudioEncoding) -> &'static str {
+    match encoding {
+        AudioEncoding::PcmS16Le => "pcm_s16le",
+        AudioEncoding::Wav => "wav",
+        AudioEncoding::Utf8Text => "utf8",
+    }
+}
 
 /// Audio container requested by an `output_encoding` config field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +36,7 @@ impl OutputEncoding {
             "pcm_s16le" => Ok(OutputEncoding::PcmS16Le),
             "wav" => Ok(OutputEncoding::Wav),
             other => Err(format!(
-                "unsupported output_encoding '{other}' (expected \"pcm_s16le\" or \"wav\")"
+                "unsupported audio encoding '{other}' (expected \"pcm_s16le\" or \"wav\")"
             )),
         }
     }

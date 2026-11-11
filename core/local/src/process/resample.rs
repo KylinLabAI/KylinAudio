@@ -35,7 +35,11 @@ impl ResampleConfig {
             ));
         }
         let output_encoding = match json::str_field(cfg, "output_encoding") {
-            Some(value) => OutputEncoding::parse(&value)?,
+            Some(value) => OutputEncoding::parse(&value).map_err(|_| {
+                format!(
+                    "resample: unsupported output_encoding '{value}' (expected \"pcm_s16le\" or \"wav\")"
+                )
+            })?,
             None if cfg.contains("\"output_encoding\"") => {
                 return Err("resample: 'output_encoding' must be a string".to_string())
             }
