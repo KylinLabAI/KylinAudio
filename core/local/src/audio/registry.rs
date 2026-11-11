@@ -17,12 +17,15 @@ pub const CAPABILITIES: &[&str] = &[
     "asr",
     #[cfg(feature = "tts")]
     "tts",
+    #[cfg(feature = "resample")]
+    "resample",
 ];
 
 /// A backend a capability can select through `config_json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BackendSpec {
-    /// Backend identifier (`energy`, `whisper_cpp`, `system`, `model`, `tone`, `cloud`).
+    /// Backend identifier (`energy`, `whisper_cpp`, `system`, `model`, `tone`,
+    /// `builtin`, `cloud`).
     pub id: &'static str,
     /// Whether the backend runs without a network connection.
     pub offline: bool,
@@ -75,6 +78,12 @@ const TTS_BACKENDS: &[BackendSpec] = &[
     },
 ];
 
+#[cfg(feature = "resample")]
+const RESAMPLE_BACKENDS: &[BackendSpec] = &[BackendSpec {
+    id: "builtin",
+    offline: true,
+}];
+
 /// Every advertised capability with its backend list.
 pub const CAPABILITY_SPECS: &[CapabilitySpec] = &[
     #[cfg(feature = "vad")]
@@ -91,6 +100,11 @@ pub const CAPABILITY_SPECS: &[CapabilitySpec] = &[
     CapabilitySpec {
         id: "tts",
         backends: TTS_BACKENDS,
+    },
+    #[cfg(feature = "resample")]
+    CapabilitySpec {
+        id: "resample",
+        backends: RESAMPLE_BACKENDS,
     },
 ];
 
@@ -144,13 +158,27 @@ fn json_array(items: &[&str]) -> String {
     format!("[{}]", quoted.join(","))
 }
 
-#[cfg(all(test, feature = "vad", feature = "asr", feature = "tts"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Capabilities this build compiles, in registry order.
+    fn compiled_capabilities() -> Vec<&'static str> {
+        let mut caps = Vec::new();
+        #[cfg(feature = "vad")]
+        caps.push("vad");
+        #[cfg(feature = "asr")]
+        caps.push("asr");
+        #[cfg(feature = "tts")]
+        caps.push("tts");
+        #[cfg(feature = "resample")]
+        caps.push("resample");
+        caps
+    }
+
     #[test]
-    fn registry_lists_the_advertised_capabilities() {
-        assert_eq!(CAPABILITIES, &["vad", "asr", "tts"]);
+    fn registry_lists_exactly_the_compiled_capabilities() {
+        assert_eq!(CAPABILITIES, compiled_capabilities().as_slice());
         for cap in CAPABILITIES {
             assert!(is_known(cap));
             assert!(spec(cap).is_some());
@@ -158,6 +186,14 @@ mod tests {
         assert!(!is_known("emotion"));
     }
 
+    #[cfg(feature = "resample")]
+    #[test]
+    fn dsp_capabilities_use_the_offline_builtin_backend() {
+        assert!(has_backend("resample", "builtin"));
+        assert!(!has_backend("resample", "cloud"));
+    }
+
+    #[cfg(feature = "tts")]
     #[test]
     fn tts_backends_include_the_offline_engines() {
         for backend in ["system", "model", "tone"] {
@@ -169,9 +205,18 @@ mod tests {
     #[test]
     fn capabilities_json_advertises_every_capability_and_engine() {
         let json = capabilities_json();
-        assert!(json.contains("\"capabilities\":[\"vad\",\"asr\",\"tts\"]"));
-        assert!(json.contains("\"engines\":{"));
-        assert!(json.contains("\"tts\":[\"system\",\"model\",\"tone\"]"));
+        let quoted: Vec<String> = compiled_capabilities()
+            .iter()
+            .map(|cap| format!("\"{cap}\""))
+            .collect();
+        assert!(json.contains(&format!("\"capabilities\":[{}]", quoted.join(","))));
+        for spec in CAPABILITY_SPECS {
+            assert!(
+                json.contains(&format!("\"{}\":[", spec.id)),
+                "missing engines for {}",
+                spec.id
+            );
+        }
         assert!(json.contains("\"version\":\""));
     }
 }

@@ -520,10 +520,12 @@ mod tests {
 
     #[test]
     fn capabilities_are_advertised() {
+        // Feature-pruned builds advertise only what they compile, so assert
+        // against the registry instead of a fixed capability list.
         let json = registry::capabilities_json();
-        assert!(json.contains("\"tts\""));
-        assert!(json.contains("\"asr\""));
-        assert!(json.contains("\"vad\""));
+        for cap in registry::CAPABILITIES {
+            assert!(json.contains(&format!("\"{cap}\"")), "missing {cap}");
+        }
     }
 
     #[test]

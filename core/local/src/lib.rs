@@ -1,4 +1,4 @@
-//! KylinAudio core — offline audio processing (VAD + ASR + TTS).
+//! KylinAudio core — offline audio processing (VAD + ASR + TTS + DSP utilities).
 //!
 //! This crate is the single compute layer of the KylinAudio SDK. It is fully
 //! standalone (no wrapper/framework dependency) and is exposed both as a Rust
@@ -18,8 +18,13 @@
 // A build with no capability cannot expose a usable ABI surface (the unified
 // handle would be uninhabited); fail with a clear message instead of the raw
 // non-exhaustive-match errors the empty enums produce.
-#[cfg(not(any(feature = "vad", feature = "asr", feature = "tts")))]
-compile_error!("enable at least one capability feature: vad, asr, tts");
+#[cfg(not(any(
+    feature = "vad",
+    feature = "asr",
+    feature = "tts",
+    feature = "resample"
+)))]
+compile_error!("enable at least one capability feature: vad, asr, tts, resample");
 
 // Capability modules are compiled only when their cargo feature is on (see
 // `scripts/build.py build --feature` and `Cargo.toml`); `audio`/`json`/`ffi`
@@ -29,6 +34,8 @@ pub mod asr;
 pub mod audio;
 pub mod ffi;
 pub mod json;
+#[cfg(feature = "resample")]
+pub mod process;
 #[cfg(feature = "tts")]
 pub mod tts;
 #[cfg(feature = "vad")]
@@ -40,6 +47,8 @@ pub use asr::{
     StreamConfig, StreamResult, StreamSegment, Utterance, WhisperCppModel, WhisperStream,
 };
 pub use audio::{encode_wav, parse_wav, AudioBuffer, AudioEncoding, AudioError, AudioFrame};
+#[cfg(feature = "resample")]
+pub use process::resample::{Resample, ResampleConfig};
 #[cfg(feature = "tts")]
 pub use tts::{Tts, TtsConfig, TtsEngineKind, TtsStream};
 #[cfg(feature = "vad")]
