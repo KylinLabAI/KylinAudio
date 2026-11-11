@@ -5,6 +5,8 @@
 //! forwards buffers (capability-roadmap §4 Capability Contract). Shared helpers
 //! stay here so every capability emits the same container tags.
 
+#[cfg(feature = "agc")]
+pub mod agc;
 #[cfg(feature = "convert")]
 pub mod convert;
 #[cfg(feature = "denoise")]

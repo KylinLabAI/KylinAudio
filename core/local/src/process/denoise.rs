@@ -616,7 +616,7 @@ mod tests {
         );
         assert_eq!(
             Denoise::from_json(Some(r#"{"noise_window_ms":1.5}"#)).unwrap_err(),
-            "denoise: 'noise_window_ms' must be within 100..=5000 (got 1)".to_string()
+            "denoise: 'noise_window_ms' must be a non-negative integer".to_string()
         );
         assert_eq!(
             Denoise::from_json(Some(r#"{"output_encoding":"mp3"}"#)).unwrap_err(),

@@ -27,12 +27,13 @@ default = [
     "level",
     "trim",
     "denoise",
+    "agc",
 ]
 vad = []
 asr = ["vad", "dep:whisper-rs"]
 tts = []
-# Pure-DSP utilities (`resample`, `convert`, `probe`, `level`, `trim`, `denoise`)
-# with no model asset and no extra dependency; only `trim` pulls another
+# Pure-DSP utilities (`resample`, `convert`, `probe`, `level`, `trim`, `denoise`,
+# `agc`) with no model asset and no extra dependency; only `trim` pulls another
 # capability in.
 resample = []
 convert = []
@@ -42,6 +43,8 @@ level = []
 trim = ["vad"]
 # Model-free spectral noise suppression (`denoise`): no asset, no dependency.
 denoise = []
+# Model-free automatic gain control (`agc`): no asset, no dependency.
+agc = []
 # D2 (GPU): enable whisper.cpp's CUDA backend (whisper-rs-sys). Requires a CUDA
 # toolkit + nvcc; supported on Linux/Windows hosts only (not macOS). Build with
 # `cargo build --release --features cuda` or, through the
