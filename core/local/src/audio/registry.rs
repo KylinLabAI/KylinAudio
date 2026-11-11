@@ -21,6 +21,8 @@ pub const CAPABILITIES: &[&str] = &[
     "resample",
     #[cfg(feature = "convert")]
     "convert",
+    #[cfg(feature = "probe")]
+    "probe",
 ];
 
 /// A backend a capability can select through `config_json`.
@@ -90,6 +92,11 @@ const CONVERT_BACKENDS: &[BackendSpec] = &[BackendSpec {
     id: "builtin",
     offline: true,
 }];
+#[cfg(feature = "probe")]
+const PROBE_BACKENDS: &[BackendSpec] = &[BackendSpec {
+    id: "builtin",
+    offline: true,
+}];
 
 /// Every advertised capability with its backend list.
 pub const CAPABILITY_SPECS: &[CapabilitySpec] = &[
@@ -117,6 +124,11 @@ pub const CAPABILITY_SPECS: &[CapabilitySpec] = &[
     CapabilitySpec {
         id: "convert",
         backends: CONVERT_BACKENDS,
+    },
+    #[cfg(feature = "probe")]
+    CapabilitySpec {
+        id: "probe",
+        backends: PROBE_BACKENDS,
     },
 ];
 
@@ -187,6 +199,8 @@ mod tests {
         caps.push("resample");
         #[cfg(feature = "convert")]
         caps.push("convert");
+        #[cfg(feature = "probe")]
+        caps.push("probe");
         caps
     }
 
@@ -200,10 +214,10 @@ mod tests {
         assert!(!is_known("emotion"));
     }
 
-    #[cfg(any(feature = "resample", feature = "convert"))]
+    #[cfg(any(feature = "resample", feature = "convert", feature = "probe"))]
     #[test]
     fn dsp_capabilities_use_the_offline_builtin_backend() {
-        for capability in ["resample", "convert"] {
+        for capability in ["resample", "convert", "probe"] {
             if is_known(capability) {
                 assert!(has_backend(capability, "builtin"));
                 assert!(!has_backend(capability, "cloud"));

@@ -17,14 +17,15 @@ crate-type = ["lib", "cdylib", "staticlib"]
 # The default build compiles every capability, so nothing changes for callers
 # that do not pass `--feature`. `asr` needs the VAD segmenter it splits on, so
 # the `asr` feature pulls `vad` in.
-default = ["vad", "asr", "tts", "resample", "convert"]
+default = ["vad", "asr", "tts", "resample", "convert", "probe"]
 vad = []
 asr = ["vad", "dep:whisper-rs"]
 tts = []
-# Pure-DSP utilities (`resample`, `convert`) with no model asset and no extra
-# dependency.
+# Pure-DSP utilities (`resample`, `convert`, `probe`) with no model asset and no
+# extra dependency.
 resample = []
 convert = []
+probe = []
 # D2 (GPU): enable whisper.cpp's CUDA backend (whisper-rs-sys). Requires a CUDA
 # toolkit + nvcc; supported on Linux/Windows hosts only (not macOS). Build with
 # `cargo build --release --features cuda` or, through the

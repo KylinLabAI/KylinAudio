@@ -10,9 +10,10 @@ import kylin_audio as ka
 
 def test_capabilities_manifest_lists_the_compiled_capabilities():
     caps = ka.capabilities()
-    assert {"vad", "asr", "tts", "resample", "convert"} <= set(caps["capabilities"])
+    assert {"vad", "asr", "tts", "resample", "convert", "probe"} <= set(caps["capabilities"])
     assert "resample" in caps["engines"]
     assert "convert" in caps["engines"]
+    assert "probe" in caps["engines"]
     assert "pcm_s16le" in caps["encodings"]
 
 
@@ -58,12 +59,30 @@ def test_convert_capability_rejects_invalid_config():
         ka.Audio("convert", {"target_encoding": "wav", "bogus": 1})
 
 
+def test_probe_capability_reports_format_without_audio():
+    audio = ka.Audio("probe", {})
+    result = audio.process(b"\x00\x00" * 1600, sample_rate=16000)
+    assert result.data == b""
+    assert result.sample_rate == 16000
+    assert result.meta["decodable"] is True
+    assert result.meta["frames"] == 1600
+    assert result.meta["duration_ms"] == 100
+    assert result.meta["encoding"] == "pcm_s16le"
+    assert result.meta["bytes"] == 3200
+
+
+def test_probe_capability_rejects_unknown_config():
+    with pytest.raises(RuntimeError):
+        ka.Audio("probe", {"bogus": 1})
+
+
 def test_probe_capabilities():
     assert ka.probe("vad") is True
     assert ka.probe("asr") is True
     assert ka.probe("tts") is True
     assert ka.probe("resample") is True
     assert ka.probe("convert") is True
+    assert ka.probe("probe") is True
     with pytest.raises(ValueError):
         ka.probe("nope")
 
