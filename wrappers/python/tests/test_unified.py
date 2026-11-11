@@ -1,4 +1,4 @@
-"""Unified capability contract tests (VAD / ASR / TTS)."""
+"""Unified capability contract tests (VAD / ASR / TTS / DSP utilities)."""
 import struct
 import wave
 import io
@@ -8,16 +8,33 @@ import pytest
 import kylin_audio as ka
 
 
-def test_capabilities_manifest_lists_all_three():
+def test_capabilities_manifest_lists_the_compiled_capabilities():
     caps = ka.capabilities()
-    assert set(caps["capabilities"]) == {"vad", "asr", "tts"}
+    assert {"vad", "asr", "tts", "resample"} <= set(caps["capabilities"])
+    assert "resample" in caps["engines"]
     assert "pcm_s16le" in caps["encodings"]
+
+
+def test_resample_capability_changes_the_sample_rate():
+    audio = ka.Audio("resample", {"target_sample_rate": 8000})
+    result = audio.process(b"\x00\x00" * 1600, sample_rate=16000)
+    assert result.encoding == ka.ENCODING_WAV
+    assert result.sample_rate == 8000
+    with wave.open(io.BytesIO(result.data), "rb") as f:
+        assert f.getframerate() == 8000
+        assert f.getnframes() == 800
+
+
+def test_resample_capability_rejects_unknown_config():
+    with pytest.raises(RuntimeError):
+        ka.Audio("resample", {"target_sample_rate": 8000, "bogus": 1})
 
 
 def test_probe_capabilities():
     assert ka.probe("vad") is True
     assert ka.probe("asr") is True
     assert ka.probe("tts") is True
+    assert ka.probe("resample") is True
     with pytest.raises(ValueError):
         ka.probe("nope")
 

@@ -111,17 +111,20 @@ typedef struct KylinAudioResult {
 } KylinAudioResult;
 
 /** Capabilities JSON, e.g.
- *  {"capabilities":["vad","asr","tts"],"available":[...],"engines":{...},...}.
+ *  {"capabilities":["vad","asr","tts","resample"],"available":[...],"engines":{...},...}.
  *  Pointer is valid for the process lifetime; do not free. */
 const char* kylin_audio_capabilities(void);
 
 /** Probe a capability: 0 = available, 1 = unavailable, -2 = unknown. */
 int kylin_audio_probe(const char* capability);
 
-/** Create a unified handle. `capability` is "vad", "asr" or "tts".
+/** Create a unified handle. `capability` is "vad", "asr", "tts" or "resample".
  *  ASR config: {"model_path","language","n_threads","min_confidence","preferred"}
  *  VAD config: {"energy_threshold"}
  *  TTS config: {"engine":"auto|system|model|tone","voice","sample_rate"}
+ *  resample config: {"target_sample_rate":8000..384000 (required),
+ *                    "output_encoding":"wav|pcm_s16le"} (default "wav")
+ *  Unknown config fields are rejected. Input is mono 16-bit PCM or WAV.
  *  Returns NULL on failure; read `kylin_audio_last_error`. */
 KylinAudioHandle* kylin_audio_create(const char* capability, const char* config_json);
 
@@ -132,6 +135,8 @@ void kylin_audio_destroy(KylinAudioHandle* h);
  *  - vad -> meta_json with sample-index segments
  *  - asr -> text + meta_json (language, duration_ms, segments)
  *  - tts -> data holds WAV bytes (encoding = 1); input must be UTF-8 text
+ *  - resample -> data holds resampled audio (`encoding` follows the configured
+ *    output_encoding); meta_json reports input/output sample rates and counts
  *  Returns 0 on success, -1 on processing failure, -2 on invalid arguments. */
 int kylin_audio_process(KylinAudioHandle* h,
                         const KylinAudioBuffer* input,
@@ -145,7 +150,9 @@ int kylin_audio_process_text(KylinAudioHandle* h,
 /** Release every buffer owned by a result and reset it. */
 void kylin_audio_result_free(KylinAudioResult* result);
 
-/** Create a unified stream for "vad", "asr" or "tts". Returns NULL on failure. */
+/** Create a unified stream for "vad", "asr" or "tts". Returns NULL on failure.
+ *  `resample` has no streaming mode: this returns NULL and sets `last_error`
+ *  to "capability 'resample' does not support streaming". */
 KylinAudioStream* kylin_audio_stream_create(const char* capability, const char* config_json);
 
 /** Destroy a unified stream. */

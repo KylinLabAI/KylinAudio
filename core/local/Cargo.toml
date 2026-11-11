@@ -3,7 +3,7 @@ name = "kylin-audio-core"
 version = "0.1.0"
 edition = "2021"
 license-file = "LICENSE"
-description = "KylinAudio offline audio core (VAD + ASR + TTS) — Rust lib + C-ABI cdylib/staticlib"
+description = "KylinAudio offline audio core (VAD + ASR + TTS + DSP) — Rust lib + C-ABI cdylib/staticlib"
 repository = "https://github.com/KylinLabAI/KylinAudio"
 
 [lib]
@@ -17,10 +17,12 @@ crate-type = ["lib", "cdylib", "staticlib"]
 # The default build compiles every capability, so nothing changes for callers
 # that do not pass `--feature`. `asr` needs the VAD segmenter it splits on, so
 # the `asr` feature pulls `vad` in.
-default = ["vad", "asr", "tts"]
+default = ["vad", "asr", "tts", "resample"]
 vad = []
 asr = ["vad", "dep:whisper-rs"]
 tts = []
+# Pure-DSP utilities (`resample`) with no model asset and no extra dependency.
+resample = []
 # D2 (GPU): enable whisper.cpp's CUDA backend (whisper-rs-sys). Requires a CUDA
 # toolkit + nvcc; supported on Linux/Windows hosts only (not macOS). Build with
 # `cargo build --release --features cuda` or, through the
