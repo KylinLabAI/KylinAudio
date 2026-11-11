@@ -33,6 +33,12 @@ All notable changes to this SDK are recorded here. Versions follow the
   `kylin_audio_create` / `kylin_audio_process` contract (offline `builtin`
   backend, no model asset). It is non-streaming, preserves the input length and
   sample rate exactly, and reports frame/gain statistics in `meta_json`.
+- `agc` capability — model-free automatic gain control (RMS level detector +
+  attack/release gain smoothing) behind the same `kylin_audio_create` /
+  `kylin_audio_process` contract (offline `builtin` backend, no model asset).
+  It is non-streaming, keeps the input length and sample rate, bounds boost and
+  cut with `max_gain_db` / `max_cut_db`, passes digital silence through at unity
+  gain, and reports input/output RMS and gain statistics in `meta_json`.
 
 ### Fixed
 

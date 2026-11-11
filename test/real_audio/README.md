@@ -42,6 +42,9 @@ $KYLINAUDIO_AUDIO_DATA/
   denoise/  pairs.csv             10 clean + 10 paired noisy files (0/5/10 dB)
 ```
 
+`agc` has no corpus group in this suite; it is covered by the core unit tests
+and the Python facade tests (level target, gain caps, silence, empty input).
+
 Every file read is verified against its manifest `sha256`; a mismatch skips that
 case with the reason printed (never a pass, never a hard failure).
 
@@ -176,5 +179,5 @@ without the (locally unbuildable) ASR backend:
 
 ```bash
 cargo build -p kylin-audio-core --release --no-default-features \
-  --features vad,tts,resample,convert,probe,level,trim,denoise
+  --features vad,tts,resample,convert,probe,level,trim,denoise,agc
 ```

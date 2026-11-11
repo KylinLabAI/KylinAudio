@@ -23,17 +23,46 @@ pub fn str_field(cfg: &str, key: &str) -> Option<String> {
     }
 }
 
+/// Slice the leading number token out of `val` and report whether it ends at a
+/// JSON delimiter, so `10abc` is rejected instead of being read as `10`.
+fn number_token(val: &str) -> Option<(&str, bool)> {
+    let mut end = 0usize;
+    for (index, ch) in val.char_indices() {
+        let accepted =
+            ch.is_ascii_digit() || ch == '-' || ch == '+' || ch == '.' || ch == 'e' || ch == 'E';
+        if !accepted {
+            break;
+        }
+        end = index + ch.len_utf8();
+    }
+    if end == 0 {
+        return None;
+    }
+    let rest = &val[end..];
+    let delimited = rest.is_empty()
+        || rest.starts_with(|c: char| c.is_whitespace() || c == ',' || c == '}' || c == ']');
+    Some((&val[..end], delimited))
+}
+
 /// Extract an unsigned integer field (`"key": 123`).
+///
+/// Integral float spellings (`123.0`, `1e3`) are accepted as the same integer;
+/// a fractional value (`10.5`) is rejected rather than truncated.
 pub fn u32_field(cfg: &str, key: &str) -> Option<u32> {
     let needle = format!("\"{}\"", key);
     let pos = cfg.find(&needle)?;
     let rest = &cfg[pos + needle.len()..];
     let colon = rest.find(':')?;
     let val = rest[colon + 1..].trim_start();
-    let end = val
-        .find(|ch: char| !ch.is_ascii_digit())
-        .unwrap_or(val.len());
-    val[..end].parse::<u32>().ok()
+    let (token, delimited) = number_token(val)?;
+    if !delimited {
+        return None;
+    }
+    let value: f64 = token.parse().ok()?;
+    if !value.is_finite() || value < 0.0 || value.fract() != 0.0 || value > f64::from(u32::MAX) {
+        return None;
+    }
+    Some(value as u32)
 }
 
 /// Extract a float field (`"key": 0.5`).
@@ -43,10 +72,11 @@ pub fn f32_field(cfg: &str, key: &str) -> Option<f32> {
     let rest = &cfg[pos + needle.len()..];
     let colon = rest.find(':')?;
     let val = rest[colon + 1..].trim_start();
-    let end = val
-        .find(|ch: char| !ch.is_ascii_digit() && ch != '.' && ch != '-')
-        .unwrap_or(val.len());
-    val[..end].parse::<f32>().ok()
+    let (token, delimited) = number_token(val)?;
+    if !delimited {
+        return None;
+    }
+    token.parse::<f32>().ok()
 }
 
 /// List the top-level object keys of a config string, in source order.
@@ -115,6 +145,23 @@ mod tests {
         assert_eq!(f32_field(cfg, "min_confidence"), Some(0.5));
         assert_eq!(str_field(cfg, "model_path").as_deref(), Some("/x.bin"));
         assert_eq!(str_field(cfg, "missing"), None);
+    }
+
+    #[test]
+    fn numeric_fields_are_not_truncated_and_reject_fractions() {
+        // `1e3` must be 1000, not 1; `10.5` must be rejected, not sliced to 10.
+        assert_eq!(u32_field(r#"{"n":1e3}"#, "n"), Some(1000));
+        assert_eq!(u32_field(r#"{"n":22050.0}"#, "n"), Some(22050));
+        assert_eq!(u32_field(r#"{"n":10.5}"#, "n"), None);
+        assert_eq!(u32_field(r#"{"n":-1}"#, "n"), None);
+        assert_eq!(u32_field(r#"{"n":10}"#, "n"), Some(10));
+        // A number followed by junk is rejected as a whole, not truncated.
+        assert_eq!(u32_field(r#"{"n":10abc}"#, "n"), None);
+        assert_eq!(u32_field(r#"{"n":10_000}"#, "n"), None);
+        assert_eq!(f32_field(r#"{"x":0.5junk}"#, "x"), None);
+        assert_eq!(f32_field(r#"{"x":1e9}"#, "x"), Some(1e9));
+        assert_eq!(f32_field(r#"{"x":-20e1}"#, "x"), Some(-200.0));
+        assert_eq!(f32_field(r#"{"x":-20.5}"#, "x"), Some(-20.5));
     }
 
     #[test]

@@ -21,6 +21,7 @@ def test_capabilities_manifest_lists_the_compiled_capabilities():
         "level",
         "trim",
         "denoise",
+        "agc",
     } <= set(caps["capabilities"])
     assert "resample" in caps["engines"]
     assert "convert" in caps["engines"]
@@ -28,6 +29,7 @@ def test_capabilities_manifest_lists_the_compiled_capabilities():
     assert "level" in caps["engines"]
     assert "trim" in caps["engines"]
     assert "denoise" in caps["engines"]
+    assert "agc" in caps["engines"]
     assert "pcm_s16le" in caps["encodings"]
 
 
@@ -228,6 +230,63 @@ def test_denoise_capability_improves_synthetic_snr():
     assert snr(clean, denoised) > snr(clean, noisy) + 2.0
 
 
+def test_agc_capability_preserves_length_and_reports_meta():
+    pcm = [int(round(3000 * math.sin(2 * math.pi * 440 * i / 16000))) for i in range(16000)]
+    audio = ka.Audio("agc", {})
+    result = audio.process(struct.pack("<%dh" % len(pcm), *pcm), sample_rate=16000)
+    assert result.encoding == ka.ENCODING_WAV
+    with wave.open(io.BytesIO(result.data), "rb") as f:
+        assert f.getframerate() == 16000
+        assert f.getnframes() == len(pcm)
+    assert result.meta["input_samples"] == len(pcm)
+    assert result.meta["output_samples"] == len(pcm)
+    assert result.meta["silent"] is False
+    assert result.meta["target_dbfs"] == -20.0
+    # Default caps are -12 dB (cut) and +20 dB (boost).
+    assert -12.0 <= result.meta["gain_min_db"] <= result.meta["gain_max_db"] <= 20.0
+
+
+def test_agc_capability_brings_a_quiet_tone_to_the_target():
+    rate = 16000
+    pcm = [int(round(0.03 * 32767 * math.sin(2 * math.pi * 440 * i / rate))) for i in range(rate)]
+    audio = ka.Audio("agc", {"output_encoding": "pcm_s16le"})
+    result = audio.process(struct.pack("<%dh" % len(pcm), *pcm), sample_rate=rate)
+    out = list(struct.unpack("<%dh" % (len(result.data) // 2), result.data))
+    settled = out[-4000:]
+    rms = math.sqrt(sum(s * s for s in settled) / len(settled)) / 32768.0
+    level_dbfs = 20 * math.log10(rms)
+    assert abs(level_dbfs + 20.0) < 1.5, level_dbfs
+    assert result.meta["gain_max_db"] > 5.0
+
+
+def test_agc_capability_passes_silence_through_at_unity_gain():
+    audio = ka.Audio("agc", {"output_encoding": "pcm_s16le"})
+    result = audio.process(b"\x00\x00" * 1600, sample_rate=16000)
+    assert result.data == b"\x00\x00" * 1600
+    assert result.meta["silent"] is True
+    assert abs(result.meta["gain_max_db"]) < 0.01
+
+
+def test_agc_capability_handles_empty_input():
+    audio = ka.Audio("agc", {"output_encoding": "pcm_s16le"})
+    result = audio.process(b"", sample_rate=16000)
+    assert result.data == b""
+    assert result.meta["input_samples"] == 0
+    assert result.meta["output_samples"] == 0
+    assert result.meta["silent"] is True
+
+
+def test_agc_capability_rejects_invalid_config():
+    with pytest.raises(RuntimeError):
+        ka.Audio("agc", {"target_dbfs": 0.0})
+    with pytest.raises(RuntimeError):
+        ka.Audio("agc", {"attack_ms": 0})
+    with pytest.raises(RuntimeError):
+        ka.Audio("agc", {"output_encoding": "mp3"})
+    with pytest.raises(RuntimeError):
+        ka.Audio("agc", {"mode": "fast"})
+
+
 def test_probe_capabilities():
     assert ka.probe("vad") is True
     assert ka.probe("asr") is True
@@ -238,6 +297,7 @@ def test_probe_capabilities():
     assert ka.probe("level") is True
     assert ka.probe("trim") is True
     assert ka.probe("denoise") is True
+    assert ka.probe("agc") is True
     with pytest.raises(ValueError):
         ka.probe("nope")
 

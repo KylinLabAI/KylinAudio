@@ -29,6 +29,8 @@ pub const CAPABILITIES: &[&str] = &[
     "trim",
     #[cfg(feature = "denoise")]
     "denoise",
+    #[cfg(feature = "agc")]
+    "agc",
 ];
 
 /// A backend a capability can select through `config_json`.
@@ -118,6 +120,11 @@ const DENOISE_BACKENDS: &[BackendSpec] = &[BackendSpec {
     id: "builtin",
     offline: true,
 }];
+#[cfg(feature = "agc")]
+const AGC_BACKENDS: &[BackendSpec] = &[BackendSpec {
+    id: "builtin",
+    offline: true,
+}];
 
 /// Every advertised capability with its backend list.
 pub const CAPABILITY_SPECS: &[CapabilitySpec] = &[
@@ -165,6 +172,11 @@ pub const CAPABILITY_SPECS: &[CapabilitySpec] = &[
     CapabilitySpec {
         id: "denoise",
         backends: DENOISE_BACKENDS,
+    },
+    #[cfg(feature = "agc")]
+    CapabilitySpec {
+        id: "agc",
+        backends: AGC_BACKENDS,
     },
 ];
 
@@ -243,6 +255,8 @@ mod tests {
         caps.push("trim");
         #[cfg(feature = "denoise")]
         caps.push("denoise");
+        #[cfg(feature = "agc")]
+        caps.push("agc");
         caps
     }
 
@@ -262,11 +276,14 @@ mod tests {
         feature = "probe",
         feature = "level",
         feature = "trim",
-        feature = "denoise"
+        feature = "denoise",
+        feature = "agc"
     ))]
     #[test]
     fn dsp_capabilities_use_the_offline_builtin_backend() {
-        for capability in ["resample", "convert", "probe", "level", "trim", "denoise"] {
+        for capability in [
+            "resample", "convert", "probe", "level", "trim", "denoise", "agc",
+        ] {
             if is_known(capability) {
                 assert!(has_backend(capability, "builtin"));
                 assert!(!has_backend(capability, "cloud"));
