@@ -11,11 +11,14 @@ import kylin_audio as ka
 
 def test_capabilities_manifest_lists_the_compiled_capabilities():
     caps = ka.capabilities()
-    assert {"vad", "asr", "tts", "resample", "convert", "probe", "level"} <= set(caps["capabilities"])
+    assert {"vad", "asr", "tts", "resample", "convert", "probe", "level", "trim"} <= set(
+        caps["capabilities"]
+    )
     assert "resample" in caps["engines"]
     assert "convert" in caps["engines"]
     assert "probe" in caps["engines"]
     assert "level" in caps["engines"]
+    assert "trim" in caps["engines"]
     assert "pcm_s16le" in caps["encodings"]
 
 
@@ -107,6 +110,39 @@ def test_level_capability_rejects_unknown_config():
         ka.Audio("level", {"window": 256})
 
 
+def test_trim_capability_cuts_leading_and_trailing_silence():
+    tone = [
+        int(round(0.5 * 32767 * math.sin(2 * math.pi * 440 * i / 16000)))
+        for i in range(8000)
+    ]
+    pcm = [0] * 8000 + tone + [0] * 8000
+    audio = ka.Audio("trim", {"pad_ms": 0})
+    result = audio.process(struct.pack("<%dh" % len(pcm), *pcm), sample_rate=16000)
+    assert result.encoding == ka.ENCODING_PCM_S16LE
+    assert abs(len(result.data) // 2 - 8000) <= 640
+    assert result.meta["silent"] is False
+    assert result.meta["original_ms"] == 1500
+    assert abs(result.meta["trimmed_ms"] - 500) <= 40
+
+
+def test_trim_capability_marks_all_silence_as_silent():
+    audio = ka.Audio("trim", {})
+    result = audio.process(b"\x00\x00" * 8000, sample_rate=16000)
+    assert result.data == b""
+    assert result.meta["silent"] is True
+    assert result.meta["start_sample"] == 0
+    assert result.meta["end_sample"] == 0
+
+
+def test_trim_capability_rejects_invalid_config():
+    with pytest.raises(RuntimeError):
+        ka.Audio("trim", {"energy_threshold": 2.0})
+    with pytest.raises(RuntimeError):
+        ka.Audio("trim", {"pad_ms": 20000})
+    with pytest.raises(RuntimeError):
+        ka.Audio("trim", {"mode": "fast"})
+
+
 def test_probe_capabilities():
     assert ka.probe("vad") is True
     assert ka.probe("asr") is True
@@ -115,6 +151,7 @@ def test_probe_capabilities():
     assert ka.probe("convert") is True
     assert ka.probe("probe") is True
     assert ka.probe("level") is True
+    assert ka.probe("trim") is True
     with pytest.raises(ValueError):
         ka.probe("nope")
 

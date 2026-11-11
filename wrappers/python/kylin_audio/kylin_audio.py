@@ -606,15 +606,16 @@ def _consume_result(res):
 
 class Audio:
     """Unified capability handle:
-    ``Audio("vad" | "asr" | "tts" | "resample" | "convert" | "probe" | "level",
-    config)``.
+    ``Audio("vad" | "asr" | "tts" | "resample" | "convert" | "probe" | "level"
+    | "trim", config)``.
 
     ``config`` is a dict (serialized to the flat JSON option object the core
     accepts) or a pre-built JSON string. See the C header for per-capability
     keys: ASR ``model_path``/``language``/``n_threads``/``min_confidence``;
     VAD ``energy_threshold``; TTS ``engine``/``voice``/``sample_rate``;
     resample ``target_sample_rate``/``output_encoding``; convert
-    ``target_encoding``; probe and level take no options (``{}``).
+    ``target_encoding``; probe and level take no options (``{}``); trim
+    ``energy_threshold``/``pad_ms``.
     """
 
     def __init__(self, capability, config=None):

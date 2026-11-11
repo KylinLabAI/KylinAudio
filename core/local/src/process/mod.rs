@@ -1,5 +1,5 @@
 //! Offline DSP capabilities that need no model asset (`resample`, `convert`,
-//! `probe`, `level`, …).
+//! `probe`, `level`, `trim`, …).
 //!
 //! Each capability owns its config parsing and processing; the FFI layer only
 //! forwards buffers (capability-roadmap §4 Capability Contract). Shared helpers
@@ -13,6 +13,8 @@ pub mod level;
 pub mod probe;
 #[cfg(feature = "resample")]
 pub mod resample;
+#[cfg(feature = "trim")]
+pub mod trim;
 
 use crate::audio::{AudioEncoding, AudioFrame};
 
