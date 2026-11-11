@@ -124,8 +124,8 @@ summary never claims a pass.
 | Group | Files | Asserted |
 |---|---|---|
 | `probe` | 10 | PCM16 WAV positives: exact `sample_rate`, `channels=1`, `frames`, `duration_ms`, `bytes`, `encoding`; no audio emitted. PCM24 WAV and FLAC/OGG/MP3/AIFF negatives: rejected with the documented error. |
-| `resample` | 10 | added with its task |
-| `convert` | 10 | added with its task |
+| `resample` | 10 | PCM16 WAV at 8k / 16k / 22.05k / 24k / 44.1k / 48k retargeted to 16 kHz: output WAV rate, mono channel, 16-bit width and frame count follow the product's `round(frames × target / source)` rule; `input_sample_rate` / `output_sample_rate` / `input_samples` / `output_samples` / `duration_ms` are exact. |
+| `convert` | 10 | PCM16 WAV → raw PCM and → WAV: the decoded samples are compared byte-for-byte with the mono decode of the input, plus result encoding tag, `input_encoding` / `output_encoding`, `bytes_in` / `bytes_out`, sample rate and frame count; WAV output is re-parsed. PCM24 / PCM_U8 WAV and FLAC / OGG / MP3 / AIFF are rejected with the documented error. |
 | `level` | 10 | added with its task |
 | `trim` | 10 | added with its task |
 | `vad` / `tts` / `asr` | 10 each | added with its task |
