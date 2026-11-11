@@ -11,14 +11,23 @@ import kylin_audio as ka
 
 def test_capabilities_manifest_lists_the_compiled_capabilities():
     caps = ka.capabilities()
-    assert {"vad", "asr", "tts", "resample", "convert", "probe", "level", "trim"} <= set(
-        caps["capabilities"]
-    )
+    assert {
+        "vad",
+        "asr",
+        "tts",
+        "resample",
+        "convert",
+        "probe",
+        "level",
+        "trim",
+        "denoise",
+    } <= set(caps["capabilities"])
     assert "resample" in caps["engines"]
     assert "convert" in caps["engines"]
     assert "probe" in caps["engines"]
     assert "level" in caps["engines"]
     assert "trim" in caps["engines"]
+    assert "denoise" in caps["engines"]
     assert "pcm_s16le" in caps["encodings"]
 
 
@@ -143,6 +152,82 @@ def test_trim_capability_rejects_invalid_config():
         ka.Audio("trim", {"mode": "fast"})
 
 
+def test_denoise_capability_preserves_length_and_reports_meta():
+    pcm = [int(round(6000 * math.sin(2 * math.pi * 440 * i / 16000))) for i in range(16000)]
+    audio = ka.Audio("denoise", {})
+    result = audio.process(struct.pack("<%dh" % len(pcm), *pcm), sample_rate=16000)
+    assert result.encoding == ka.ENCODING_WAV
+    with wave.open(io.BytesIO(result.data), "rb") as f:
+        assert f.getframerate() == 16000
+        assert f.getnframes() == len(pcm)
+    assert result.meta["input_samples"] == len(pcm)
+    assert result.meta["output_samples"] == len(pcm)
+    assert result.meta["fft_size"] > 0
+    assert 0 < result.meta["hop_samples"] <= result.meta["fft_size"]
+    assert result.meta["silent"] is False
+    # `min_gain_db` is the smallest gain actually applied; the configured floor
+    # is only its lower bound.
+    assert -40.0 <= result.meta["min_gain_db"] <= 0.0
+    assert -40.0 <= result.meta["mean_gain_db"] <= 0.0
+
+
+def test_denoise_capability_honours_pcm_output():
+    pcm = [100, -100, 200, -200] * 400
+    audio = ka.Audio("denoise", {"output_encoding": "pcm_s16le"})
+    result = audio.process(struct.pack("<%dh" % len(pcm), *pcm), sample_rate=16000)
+    assert result.encoding == ka.ENCODING_PCM_S16LE
+    assert len(result.data) == 2 * len(pcm)
+
+
+def test_denoise_capability_handles_empty_input():
+    audio = ka.Audio("denoise", {"output_encoding": "pcm_s16le"})
+    result = audio.process(b"", sample_rate=16000)
+    assert result.data == b""
+    assert result.meta["input_samples"] == 0
+    assert result.meta["output_samples"] == 0
+    assert result.meta["silent"] is True
+
+
+def test_denoise_capability_rejects_invalid_config():
+    with pytest.raises(RuntimeError):
+        ka.Audio("denoise", {"gain_floor_db": 5.0})
+    with pytest.raises(RuntimeError):
+        ka.Audio("denoise", {"noise_window_ms": 10})
+    with pytest.raises(RuntimeError):
+        ka.Audio("denoise", {"output_encoding": "mp3"})
+    with pytest.raises(RuntimeError):
+        ka.Audio("denoise", {"mode": "fast"})
+
+
+def test_denoise_capability_improves_synthetic_snr():
+    import random
+
+    rng = random.Random(20261111)
+    rate = 16000
+    clean = [
+        int(round(8000 * math.sin(2 * math.pi * 440 * i / rate))) for i in range(rate)
+    ]
+    noise = [rng.uniform(-1.0, 1.0) for _ in clean]
+    signal_power = sum(c * c for c in clean) / len(clean)
+    noise_power = sum(n * n for n in noise) / len(noise)
+    scale = math.sqrt(signal_power / noise_power)
+    noisy = [
+        max(-32768, min(32767, int(round(c + n * scale))))
+        for c, n in zip(clean, noise)
+    ]
+
+    def snr(reference, test):
+        signal = sum(c * c for c in reference)
+        error = sum((t - c) ** 2 for c, t in zip(reference, test))
+        return float("inf") if error == 0 else 10 * math.log10(signal / error)
+
+    audio = ka.Audio("denoise", {"output_encoding": "pcm_s16le"})
+    result = audio.process(struct.pack("<%dh" % len(noisy), *noisy), sample_rate=rate)
+    denoised = list(struct.unpack("<%dh" % (len(result.data) // 2), result.data))
+    assert len(denoised) == len(noisy)
+    assert snr(clean, denoised) > snr(clean, noisy) + 2.0
+
+
 def test_probe_capabilities():
     assert ka.probe("vad") is True
     assert ka.probe("asr") is True
@@ -152,6 +237,7 @@ def test_probe_capabilities():
     assert ka.probe("probe") is True
     assert ka.probe("level") is True
     assert ka.probe("trim") is True
+    assert ka.probe("denoise") is True
     with pytest.raises(ValueError):
         ka.probe("nope")
 

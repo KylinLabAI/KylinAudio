@@ -29,6 +29,10 @@ All notable changes to this SDK are recorded here. Versions follow the
 - `core/local/src/audio/mod.rs` — `AudioResult`, the capability result type
   converted once in the FFI layer, plus AIFF/AIFF-C parsing.
 - `core/local/src/tts/engine.rs` — `TtsEngine` trait (`synthesize` / `stream`).
+- `denoise` capability — model-free spectral noise suppression behind the same
+  `kylin_audio_create` / `kylin_audio_process` contract (offline `builtin`
+  backend, no model asset). It is non-streaming, preserves the input length and
+  sample rate exactly, and reports frame/gain statistics in `meta_json`.
 
 ### Fixed
 

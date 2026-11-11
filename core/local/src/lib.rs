@@ -26,10 +26,11 @@
     feature = "convert",
     feature = "probe",
     feature = "level",
-    feature = "trim"
+    feature = "trim",
+    feature = "denoise"
 )))]
 compile_error!(
-    "enable at least one capability feature: vad, asr, tts, resample, convert, probe, level, trim"
+    "enable at least one capability feature: vad, asr, tts, resample, convert, probe, level, trim, denoise"
 );
 
 // Capability modules are compiled only when their cargo feature is on (see
@@ -45,7 +46,8 @@ pub mod json;
     feature = "convert",
     feature = "probe",
     feature = "level",
-    feature = "trim"
+    feature = "trim",
+    feature = "denoise"
 ))]
 pub mod process;
 #[cfg(feature = "tts")]
@@ -61,6 +63,8 @@ pub use asr::{
 pub use audio::{encode_wav, parse_wav, AudioBuffer, AudioEncoding, AudioError, AudioFrame};
 #[cfg(feature = "convert")]
 pub use process::convert::{Convert, ConvertConfig};
+#[cfg(feature = "denoise")]
+pub use process::denoise::{Denoise, DenoiseConfig};
 #[cfg(feature = "level")]
 pub use process::level::{Level, LevelConfig};
 #[cfg(feature = "probe")]

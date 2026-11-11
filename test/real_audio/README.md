@@ -39,7 +39,7 @@ $KYLINAUDIO_AUDIO_DATA/
   tts/      prompts.csv           resample/ (10 wav)
   level/    levels.csv            convert/ (10 mixed-format files)
   trim/     trim_offsets.csv      probe/   (10 mixed-format files)
-  denoise/  pairs.csv             10 clean + 10 paired noisy files (noise is NOT used yet)
+  denoise/  pairs.csv             10 clean + 10 paired noisy files (0/5/10 dB)
 ```
 
 Every file read is verified against its manifest `sha256`; a mismatch skips that
@@ -128,11 +128,10 @@ summary never claims a pass.
 | `convert` | 10 | PCM16 WAV → raw PCM and → WAV: the decoded samples are compared byte-for-byte with the mono decode of the input, plus result encoding tag, `input_encoding` / `output_encoding`, `bytes_in` / `bytes_out`, sample rate and frame count; WAV output is re-parsed. PCM24 / PCM_U8 WAV and FLAC / OGG / MP3 / AIFF are rejected with the documented error. |
 | `level` | 10 | RMS and peak dBFS within 0.02 dB of `levels.csv`; the clipped fixture reports clipping samples (generation-time count ±10 quantization samples) and `clipping_ratio == clipping_samples / frames`; `true_peak_dbfs >= peak_dbfs` and within a plausible range, DC offset stays near zero, `silent` is false, no audio is emitted, and the result carries the input rate with mono channels. |
 | `trim` | 10 | With `pad_ms=0`, the kept span must sit within 0.75 s of the annotated speech boundaries and inside the input; `original_ms` / `trimmed_ms` / `removed_ms` must be exact, the output stays WAV at the input rate with `end_sample - start_sample` frames, and its samples are compared byte-for-byte with the exact input slice `[start_sample, end_sample)`. Each file is trimmed a second time with `pad_ms=100` and must keep exactly 100 ms more on each side, byte-for-byte. |
+| `denoise` | 10 pairs | Each noisy file is processed and compared with its clean reference: output length and rate are exact, `meta_json` counts match, output is non-silent and differs from the input, and two runs are byte-identical. Objective gates: whole-clip SNR improvement ≥ 1.2 dB on average, ≥ 8/10 pairs positive, worst pair ≥ -0.3 dB; per-bucket means ≥ 2.0 / 0.6 / 0.2 dB at 0 / 5 / 10 dB with per-pair floors 0.3 / -0.05 / -0.3 dB; 0 dB segmental-SNR gain ≥ 1.5 dB; output/reference energy ratio stays in [-6,+3] dB. |
 | `vad` | 10 | Every detected segment must be non-empty, ordered, non-overlapping, inside the input, start on the 10 ms hop grid, last at least the 200 ms minimum, and the total speech coverage must be plausible (5–95%); `vad` emits no audio. |
 | `tts` | 10 | Each prompt from `prompts.csv` is synthesized with the deterministic offline `tone` engine: output is mono 16-bit WAV at 16 kHz, its frame count matches the fixture's per-character duration exactly, and its peak sample is non-silent. The recorded `prompt_*.wav` is opened and sha256-verified as a corpus prerequisite even though the synthesis input is the prompt text. |
 | `asr` | 10 | Transcription of real speech: non-empty text, `language`, `duration_ms` within 20 ms of the file, ordered in-bounds utterance segments and confidences in `[0, 1]`. Transcript accuracy is **not** asserted: without a `model_path` the build falls back to the deterministic demo recognizer, so comparing against `transcripts.csv` would be meaningless; a real whisper model is a release-stage concern. Where ASR is not compiled in (locally, D-1) the group is skipped with that reason. |
-
-`denoise` files stay unused until the capability exists.
 
 ## Source and licence matrix
 
@@ -142,7 +141,7 @@ The manifest also carries this matrix per source (`sources` object), and
 | Source | Corpus | Licence | Terms |
 |---|---|---|---|
 | Mini LibriSpeech | LibriSpeech `dev-clean-2` subset, 16 kHz mono FLAC speech | CC BY 4.0 | https://www.openslr.org/31/ |
-| MS-SNSD | Microsoft Scalable Noisy Speech Dataset (clean speech + noise, used by the unused `denoise` group) | Repo MIT; clean speech PTDB-TUG (ODbL 1.0) + Edinburgh 56 (CC BY 4.0); noise Freesound CC0 + DEMAND CC BY-SA 3.0 | https://github.com/microsoft/MS-SNSD/blob/master/README.md |
+| MS-SNSD | Microsoft Scalable Noisy Speech Dataset (clean speech + noise, used by the `denoise` group) | Repo MIT; clean speech PTDB-TUG (ODbL 1.0) + Edinburgh 56 (CC BY 4.0); noise Freesound CC0 + DEMAND CC BY-SA 3.0 | https://github.com/microsoft/MS-SNSD/blob/master/README.md |
 | Open Speech Repository | American English Harvard sentences | Free use, attribution required | https://www.voiptroubleshooter.com/open_speech/about.html |
 | SoundHelix | Music excerpts | Free use, credit to SoundHelix and the artist required | https://www.soundhelix.com/audio-examples |
 
@@ -177,5 +176,5 @@ without the (locally unbuildable) ASR backend:
 
 ```bash
 cargo build -p kylin-audio-core --release --no-default-features \
-  --features vad,tts,resample,convert,probe,level,trim
+  --features vad,tts,resample,convert,probe,level,trim,denoise
 ```

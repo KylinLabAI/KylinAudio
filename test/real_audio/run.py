@@ -63,9 +63,9 @@ ENCODING_PCM_S16LE = 0
 ENCODING_WAV = 1
 ENCODING_UTF8 = 2
 
-# Capability groups this suite covers (denoise is not implemented yet, so its
-# corpus stays unused).
-CAPABILITIES = ("probe", "resample", "convert", "level", "trim", "vad", "tts", "asr")
+# Capability groups this suite covers.
+CAPABILITIES = ("probe", "resample", "convert", "level", "trim", "denoise",
+                "vad", "tts", "asr")
 
 # Corpus manifest vocabulary (see README.md). A misspelled value skips the
 # affected group with an explicit reason, never a silently reclassified case.
@@ -425,10 +425,11 @@ def mono_pcm_bytes(payload: bytes) -> bytes:
 
 
 class Case:
-    def __init__(self, capability: str, name: str, skipped=None):
+    def __init__(self, capability: str, name: str, skipped=None, detail=None):
         self.capability = capability
         self.name = name
         self.skipped_reason = skipped
+        self.detail = detail
         self.failures = []
 
     def check(self, condition, message):
@@ -1128,12 +1129,230 @@ def asr_cases(corpus: Corpus, lib: Library):
         yield case
 
 
+def pcm16_samples(payload: bytes) -> list:
+    """Decode a 16-bit WAV to the mono sample list used by the SNR metrics."""
+    raw = mono_pcm_bytes(payload)
+    if not raw:
+        return []
+    return list(struct.unpack("<%dh" % (len(raw) // 2), raw))
+
+
+def snr_db(reference, test) -> float:
+    signal = sum(float(value) * value for value in reference)
+    error = sum((float(t) - float(c)) ** 2 for c, t in zip(reference, test))
+    if signal <= 0:
+        return float("-inf")
+    if error <= 0:
+        return float("inf")
+    return 10 * math.log10(signal / error)
+
+
+def segmental_snr_db(reference, test, frame=512, hop=160) -> float:
+    scores = []
+    for start in range(0, len(reference) - frame + 1, hop):
+        clean = reference[start:start + frame]
+        noisy = test[start:start + frame]
+        signal = sum(float(value) * value for value in clean)
+        error = sum((float(t) - float(c)) ** 2 for c, t in zip(clean, noisy))
+        if signal <= 0:
+            continue
+        rms = math.sqrt(signal / frame)
+        if 20 * math.log10(max(rms, 1e-12)) < -80:
+            continue
+        scores.append(max(-10.0, min(35.0, 10 * math.log10(signal / max(error, 1e-20)))))
+    return sum(scores) / len(scores) if scores else 0.0
+
+
+def denoise_cases(corpus: Corpus, lib: Library):
+    """Process each noisy file and measure SNR gain against its clean reference."""
+    pairs_path = corpus.root / "denoise" / "pairs.csv"
+    if not pairs_path.is_file():
+        yield Case("denoise", "denoise/pairs.csv",
+                   skipped="corpus expectation file missing: %s" % pairs_path)
+        return
+    try:
+        with pairs_path.open(newline="", encoding="utf-8") as handle:
+            pairs = list(csv.DictReader(handle))
+    except (OSError, csv.Error) as exc:
+        yield Case("denoise", "denoise/pairs.csv",
+                   skipped="cannot read denoise/pairs.csv: %s" % exc)
+        return
+
+    entries = {Path(entry["path"]).name: entry for entry in corpus.entries("denoise")}
+    results = []
+    for row in pairs:
+        noisy_name = Path(row.get("noisy_file") or "").name
+        clean_name = Path(row.get("clean_file") or "").name
+        noisy_entry = entries.get(noisy_name)
+        clean_entry = entries.get(clean_name)
+        if noisy_entry is None or clean_entry is None:
+            yield Case("denoise", "denoise/%s" % (noisy_name or "pairs.csv"),
+                       skipped="pairs.csv references a file missing from the manifest: "
+                               "clean=%r noisy=%r" % (clean_name, noisy_name))
+            continue
+        unsupported = [entry for entry in (clean_entry, noisy_entry)
+                       if entry.get("format") != "WAV" or entry.get("subtype") != "PCM_16"]
+        if unsupported:
+            yield Case("denoise", unsupported[0]["path"],
+                       skipped="corpus entry is not 16-bit PCM WAV (%s/%s)"
+                               % (unsupported[0].get("format"),
+                                  unsupported[0].get("subtype")))
+            continue
+
+        try:
+            clean_payload = corpus.read(clean_entry)
+            noisy_payload = corpus.read(noisy_entry)
+            clean_samples = pcm16_samples(clean_payload)
+            noisy_samples = pcm16_samples(noisy_payload)
+            clean_facts = wav_facts(clean_payload)
+        except EnvironmentFailure as exc:
+            yield Case("denoise", noisy_entry["path"], skipped=str(exc))
+            continue
+        except wave.Error as exc:
+            yield Case("denoise", noisy_entry["path"],
+                       skipped="corpus file is not a readable PCM WAV: %s" % exc)
+            continue
+
+        if (clean_facts["frames"] != len(noisy_samples)
+                or clean_facts["rate"] != wav_facts(noisy_payload)["rate"]):
+            yield Case("denoise", noisy_entry["path"],
+                       skipped="clean and noisy references do not share rate/length")
+            continue
+        try:
+            target = float(row["target_snr_db"])
+            measured = float(row["measured_snr_db"])
+        except (KeyError, TypeError, ValueError) as exc:
+            yield Case("denoise", noisy_entry["path"],
+                       skipped="pairs.csv row is malformed: %s" % exc)
+            continue
+        before = snr_db(clean_samples, noisy_samples)
+        if abs(before - measured) > 0.5:
+            yield Case("denoise", noisy_entry["path"],
+                       skipped="pairs.csv SNR mismatch: recomputed %.2f dB, recorded %.2f dB"
+                               % (before, measured))
+            continue
+
+        case = Case("denoise", noisy_entry["path"])
+        outcome = lib.process("denoise", "{}", noisy_payload, encoding=ENCODING_WAV)
+        if not case.check(outcome["rc"] == 0, "expected rc=0, got rc=%d (%s)"
+                          % (outcome["rc"], outcome["error"])):
+            yield case
+            continue
+        meta = outcome["meta"]
+        if not case.check(meta is not None,
+                          "meta_json is not valid JSON: %r" % outcome["meta_raw"]):
+            yield case
+            continue
+        try:
+            rendered = wav_facts(outcome["data"])
+            denoised = pcm16_samples(outcome["data"])
+        except wave.Error as exc:
+            case.check(False, "output bytes are not a readable WAV: %s" % exc)
+            yield case
+            continue
+
+        case.check(rendered["frames"] == len(noisy_samples),
+                   "output frames=%d, expected %d"
+                   % (rendered["frames"], len(noisy_samples)))
+        case.check(rendered["rate"] == clean_facts["rate"],
+                   "output rate=%d, expected %d"
+                   % (rendered["rate"], clean_facts["rate"]))
+        case.check(rendered["channels"] == 1,
+                   "output channels=%d, expected 1" % rendered["channels"])
+        case.check(meta.get("input_samples") == len(noisy_samples),
+                   "input_samples=%r, expected %d"
+                   % (meta.get("input_samples"), len(noisy_samples)))
+        case.check(meta.get("output_samples") == len(noisy_samples),
+                   "output_samples=%r, expected %d"
+                   % (meta.get("output_samples"), len(noisy_samples)))
+        case.check(meta.get("fft_size", 0) > 0
+                   and 0 < meta.get("hop_samples", 0) <= meta.get("fft_size", 0),
+                   "implausible STFT shape: fft_size=%r hop_samples=%r"
+                   % (meta.get("fft_size"), meta.get("hop_samples")))
+        case.check(denoised != noisy_samples,
+                   "output is byte-identical to the noisy input (no processing)")
+        repeat = lib.process("denoise", "{}", noisy_payload, encoding=ENCODING_WAV)
+        case.check(repeat["rc"] == 0 and repeat["data"] == outcome["data"],
+                   "two runs over the same input produced different output")
+
+        after = snr_db(clean_samples, denoised)
+        improvement = after - before
+        reference_energy = sum(float(value) * value for value in clean_samples)
+        output_energy = sum(float(value) * value for value in denoised)
+        energy_ratio = (10 * math.log10(max(output_energy, 1e-12) / reference_energy)
+                        if reference_energy > 0 else 0.0)
+        segmental = (segmental_snr_db(clean_samples, denoised)
+                     - segmental_snr_db(clean_samples, noisy_samples))
+        output_rms_db = (10 * math.log10(max(output_energy / max(len(denoised), 1), 1e-12)
+                                         / (32768.0 * 32768.0))
+                         if denoised else -120.0)
+        case.check(output_rms_db > -55.0,
+                   "output RMS %.1f dBFS is effectively silent" % output_rms_db)
+        case.check(-6.0 <= energy_ratio <= 3.0,
+                   "output/reference energy ratio %.2f dB is outside [-6,+3]"
+                   % energy_ratio)
+        case.check(improvement >= {0.0: 0.3, 5.0: -0.05, 10.0: -0.3}.get(target, -0.3),
+                   "SNR improvement %.2f dB is below the per-pair floor for %.0f dB"
+                   % (improvement, target))
+        case.detail = ("snr %.2f -> %.2f dB (%+.2f), segmental %+.2f dB, energy %+.2f dB"
+                       % (before, after, improvement, segmental, energy_ratio))
+        results.append((target, improvement, segmental))
+        yield case
+
+    summary = Case("denoise", "denoise/summary")
+    if not results:
+        yield Case("denoise", "denoise/summary",
+                   skipped="pairs.csv produced no usable denoise pairs")
+        return
+    if len(results) < len(pairs):
+        yield Case("denoise", "denoise/summary",
+                   skipped="only %d/%d pairs usable; the aggregate gates need all"
+                           % (len(results), len(pairs)))
+        return
+    improvements = [item[1] for item in results]
+    summary.check(sum(improvements) / len(improvements) >= 1.2,
+                  "mean SNR improvement %.2f dB is below 1.2 dB"
+                  % (sum(improvements) / len(improvements)))
+    summary.check(min(improvements) >= -0.3,
+                  "worst-pair SNR improvement %.2f dB is below -0.3 dB"
+                  % min(improvements))
+    summary.check(sum(1 for value in improvements if value > 0) >= 8,
+                  "only %d/%d pairs improved" % (
+                      sum(1 for value in improvements if value > 0), len(improvements)))
+    for target, bucket_mean, bucket_min in ((0.0, 2.0, 0.3),
+                                            (5.0, 0.6, -0.05),
+                                            (10.0, 0.2, -0.3)):
+        bucket = [item for item in results if item[0] == target]
+        if len(bucket) < 3:
+            yield Case("denoise", "denoise/summary@%gdb" % target,
+                       skipped="only %d pair(s) at %.0f dB; a bucket needs 3"
+                               % (len(bucket), target))
+            continue
+        values = [item[1] for item in bucket]
+        summary.check(sum(values) / len(values) >= bucket_mean,
+                      "%.0f dB bucket mean improvement %.2f dB is below %.2f dB"
+                      % (target, sum(values) / len(values), bucket_mean))
+        summary.check(min(values) >= bucket_min,
+                      "%.0f dB bucket worst pair %.2f dB is below %.2f dB"
+                      % (target, min(values), bucket_min))
+    zero_seg = [item[2] for item in results if item[0] == 0.0]
+    if zero_seg:
+        summary.check(sum(zero_seg) / len(zero_seg) >= 1.5,
+                      "0 dB segmental SNR gain %.2f dB is below 1.5 dB"
+                      % (sum(zero_seg) / len(zero_seg)))
+    summary.detail = ("mean %+.2f dB, worst %+.2f dB, %d/%d positive"
+                      % (sum(improvements) / len(improvements), min(improvements),
+                         sum(1 for value in improvements if value > 0), len(improvements)))
+    yield summary
+
+
 CASE_BUILDERS = {
     "probe": probe_cases,
     "resample": resample_cases,
     "convert": convert_cases,
     "level": level_cases,
     "trim": trim_cases,
+    "denoise": denoise_cases,
     "vad": vad_cases,
     "tts": tts_cases,
     "asr": asr_cases,
@@ -1145,6 +1364,7 @@ CAPABILITY_FEATURES = {
     "convert": "convert",
     "level": "level",
     "trim": "trim",
+    "denoise": "denoise",
     "vad": "vad",
     "tts": "tts",
     "asr": "asr",
@@ -1291,7 +1511,8 @@ def run(argv=None) -> int:
         if state == "passed":
             passed += 1
             if args.verbose:
-                print("PASS %s/%s" % (case.capability, case.name))
+                suffix = " [%s]" % case.detail if case.detail else ""
+                print("PASS %s/%s%s" % (case.capability, case.name, suffix))
         elif state == "skipped":
             skipped += 1
             print("SKIP %s/%s: %s" % (case.capability, case.name, case.skipped_reason))
