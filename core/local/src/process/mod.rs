@@ -7,6 +7,8 @@
 
 #[cfg(feature = "convert")]
 pub mod convert;
+#[cfg(feature = "denoise")]
+pub mod denoise;
 #[cfg(feature = "level")]
 pub mod level;
 #[cfg(feature = "probe")]

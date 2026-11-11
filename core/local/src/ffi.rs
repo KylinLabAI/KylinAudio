@@ -24,6 +24,8 @@ use crate::audio::AudioFrame;
 use crate::audio::{capabilities_json_cached, registry, AudioBuffer, AudioEncoding, AudioResult};
 #[cfg(feature = "convert")]
 use crate::process::convert::Convert;
+#[cfg(feature = "denoise")]
+use crate::process::denoise::Denoise;
 #[cfg(feature = "level")]
 use crate::process::level::Level;
 #[cfg(feature = "probe")]
@@ -714,7 +716,7 @@ pub extern "C" fn kylin_last_error(out: *mut c_char, cap: c_int) -> c_int {
 // =========================================================================
 //
 // Every capability — `vad`, `asr`, `tts` and the DSP utilities (`resample`,
-// `convert`, `probe`, `level`, `trim`) —
+// `convert`, `probe`, `level`, `trim`, `denoise`) —
 // is reached through one handle type, one input buffer type and one result
 // type. Typed convenience entry points (`kylin_audio_asr_*`,
 // `kylin_audio_vad_*`, `kylin_audio_tts_*`) remain available for callers that
@@ -776,6 +778,8 @@ pub enum Capability {
     Level,
     #[cfg(feature = "trim")]
     Trim,
+    #[cfg(feature = "denoise")]
+    Denoise,
 }
 
 impl Capability {
@@ -797,6 +801,8 @@ impl Capability {
             "level" => Some(Capability::Level),
             #[cfg(feature = "trim")]
             "trim" => Some(Capability::Trim),
+            #[cfg(feature = "denoise")]
+            "denoise" => Some(Capability::Denoise),
             _ => None,
         }
     }
@@ -807,7 +813,8 @@ impl Capability {
         feature = "convert",
         feature = "probe",
         feature = "level",
-        feature = "trim"
+        feature = "trim",
+        feature = "denoise"
     ))]
     fn name(self) -> &'static str {
         match self {
@@ -827,6 +834,8 @@ impl Capability {
             Capability::Level => "level",
             #[cfg(feature = "trim")]
             Capability::Trim => "trim",
+            #[cfg(feature = "denoise")]
+            Capability::Denoise => "denoise",
         }
     }
 }
@@ -849,6 +858,8 @@ pub enum UnifiedEngine {
     Level(Level),
     #[cfg(feature = "trim")]
     Trim(Trim),
+    #[cfg(feature = "denoise")]
+    Denoise(Denoise),
 }
 
 /// Opaque unified handle (`kylin_audio_create`).
@@ -1035,13 +1046,14 @@ pub extern "C" fn kylin_audio_probe(capability: *const c_char) -> c_int {
     }
     // Every advertised capability has at least one offline backend: VAD uses
     // `energy`, ASR falls back to `demo`, TTS to the pure-Rust `model`, and the
-    // DSP utilities (`resample`, `convert`, `probe`, `level`, `trim`) are pure
-    // computation (`builtin`).
+    // DSP utilities (`resample`, `convert`, `probe`, `level`, `trim`, `denoise`)
+    // are pure computation (`builtin`).
     0
 }
 
 /// Create a unified handle for `capability`
-/// ("vad" / "asr" / "tts" / "resample" / "convert" / "probe" / "level" / "trim").
+/// ("vad" / "asr" / "tts" / "resample" / "convert" / "probe" / "level" /
+/// "trim" / "denoise").
 ///
 /// `config_json` is a flat option object: ASR accepts `model_path`, `language`,
 /// `n_threads`, `min_confidence`, `preferred`; VAD accepts `energy_threshold`;
@@ -1049,7 +1061,8 @@ pub extern "C" fn kylin_audio_probe(capability: *const c_char) -> c_int {
 /// `resample` accepts `target_sample_rate` (required, 8000..=384000) and
 /// `output_encoding` (`wav` default / `pcm_s16le`); `convert` requires
 /// `target_encoding` (`wav` / `pcm_s16le`); `probe` and `level` take no options
-/// (`{}`); `trim` accepts `energy_threshold` and `pad_ms` (both optional).
+/// (`{}`); `trim` accepts `energy_threshold` and `pad_ms` (both optional);
+/// `denoise` accepts `gain_floor_db`, `noise_window_ms` and `output_encoding`.
 /// Unknown fields fail instead of being ignored. Returns NULL on failure (read
 /// `kylin_audio_last_error`).
 #[no_mangle]
@@ -1137,6 +1150,16 @@ pub extern "C" fn kylin_audio_create(
                 return ptr::null_mut();
             }
         },
+        #[cfg(feature = "denoise")]
+        Some(Capability::Denoise) => match Denoise::from_json(cfg.as_deref()) {
+            Ok(engine) => UnifiedEngine::Denoise(engine),
+            Err(e) => {
+                let msg = format!("kylin_audio_create: {e}");
+                eprintln!("{}", msg);
+                set_last_error(msg);
+                return ptr::null_mut();
+            }
+        },
     };
     Box::into_raw(Box::new(KylinAudioHandle { engine }))
 }
@@ -1165,6 +1188,9 @@ pub extern "C" fn kylin_audio_destroy(h: *mut KylinAudioHandle) {
 /// * `trim` -> `data` holds the kept span in the input's container
 ///   (`encoding` follows it); `meta_json` reports `{start_sample, end_sample,
 ///   original_ms, trimmed_ms, removed_ms, silent}`.
+/// * `denoise` -> `data` holds the denoised audio (`encoding` follows the
+///   configured `output_encoding`); `meta_json` reports sample counts, frame
+///   count, mean/min gain and `silent`.
 ///
 /// Returns 0 on success, -1 on processing failure, -2 on invalid arguments.
 #[no_mangle]
@@ -1273,6 +1299,14 @@ pub extern "C" fn kylin_audio_process(
             }
             Err(e) => fail(format!("trim: {}", e)),
         },
+        #[cfg(feature = "denoise")]
+        UnifiedEngine::Denoise(denoise) => match denoise.process(&buf) {
+            Ok(result) => {
+                apply_result(out_ref, result);
+                0
+            }
+            Err(e) => fail(format!("denoise: {}", e)),
+        },
     }
 }
 
@@ -1342,7 +1376,7 @@ pub enum UnifiedStream {
     #[cfg(feature = "tts")]
     Tts(TtsStream),
     /// A build with only non-streaming capabilities (`resample`, `convert`,
-    /// `probe`, `level`, `trim`) never creates a streaming handle; this variant
+    /// `probe`, `level`, `trim`, `denoise`) never creates a streaming handle; this variant
     /// keeps the match exhaustive instead of leaving an uninhabited enum behind
     /// the C ABI.
     #[cfg(not(any(feature = "vad", feature = "asr", feature = "tts")))]
@@ -1358,8 +1392,8 @@ pub struct KylinAudioStream {
 /// Create a streaming handle for `capability` ("vad" / "asr" / "tts").
 ///
 /// Capabilities without a streaming mode (`resample`, `convert`, `probe`,
-/// `level`, `trim`) are rejected explicitly instead of silently falling back
-/// to whole-buffer processing.
+/// `level`, `trim`, `denoise`) are rejected explicitly instead of silently
+/// falling back to whole-buffer processing.
 #[no_mangle]
 pub extern "C" fn kylin_audio_stream_create(
     capability: *const c_char,
@@ -1410,7 +1444,8 @@ pub extern "C" fn kylin_audio_stream_create(
             feature = "convert",
             feature = "probe",
             feature = "level",
-            feature = "trim"
+            feature = "trim",
+            feature = "denoise"
         ))]
         Some(capability) => {
             let msg = format!(
@@ -2447,6 +2482,101 @@ mod trim_tests {
         let msg = last_error_text();
         assert!(
             msg.contains("capability 'trim' does not support streaming"),
+            "unexpected error: {msg}"
+        );
+    }
+}
+
+#[cfg(all(test, feature = "denoise"))]
+mod denoise_tests {
+    use super::*;
+
+    fn last_error_text() -> String {
+        let mut buf = [0 as c_char; 256];
+        kylin_audio_last_error(buf.as_mut_ptr(), buf.len() as c_int);
+        unsafe { CStr::from_ptr(buf.as_ptr()) }
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn empty_result() -> KylinAudioResult {
+        KylinAudioResult {
+            data: ptr::null_mut(),
+            bytes: 0,
+            text: ptr::null_mut(),
+            meta_json: ptr::null_mut(),
+            sample_rate: 0,
+            channels: 0,
+            encoding: 0,
+        }
+    }
+
+    /// 0.5 s of a 440 Hz tone at 16 kHz, as PCM S16LE.
+    fn tone_bytes() -> Vec<u8> {
+        (0..8000)
+            .flat_map(|i| {
+                let phase = 2.0 * std::f64::consts::PI * 440.0 * i as f64 / 16000.0;
+                ((0.5 * 32767.0 * phase.sin()).round() as i16).to_le_bytes()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn unified_handle_denoises_through_the_c_abi() {
+        let cap = CString::new("denoise").expect("capability");
+        let cfg = CString::new(r#"{"gain_floor_db":-12.0}"#).expect("config");
+        let h = kylin_audio_create(cap.as_ptr(), cfg.as_ptr());
+        assert!(!h.is_null(), "create failed: {}", last_error_text());
+
+        let pcm = tone_bytes();
+        let input = KylinAudioBuffer {
+            data: pcm.as_ptr(),
+            bytes: pcm.len(),
+            sample_rate: 16000,
+            channels: 1,
+            encoding: 0,
+        };
+        let mut out = empty_result();
+        assert_eq!(kylin_audio_process(h, &input, &mut out), 0);
+        assert!(!out.data.is_null());
+        // Default `output_encoding` is WAV: 44-byte header plus the same samples.
+        assert_eq!(out.bytes, pcm.len() + 44);
+        assert_eq!(out.sample_rate, 16000);
+        assert_eq!(out.channels, 1);
+        assert_eq!(out.encoding, 1);
+        let meta = unsafe { CStr::from_ptr(out.meta_json) }
+            .to_string_lossy()
+            .into_owned();
+        assert!(meta.contains("\"input_samples\":8000"), "{meta}");
+        assert!(meta.contains("\"output_samples\":8000"), "{meta}");
+        assert!(meta.contains("\"silent\":false"), "{meta}");
+        assert!(meta.contains("\"min_gain_db\":"), "{meta}");
+        kylin_audio_result_free(&mut out);
+        kylin_audio_destroy(h);
+    }
+
+    #[test]
+    fn invalid_config_fails_creation_with_a_prefixed_error() {
+        let cap = CString::new("denoise").expect("capability");
+        let cfg = CString::new(r#"{"gain_floor_db":5}"#).expect("config");
+        let h = kylin_audio_create(cap.as_ptr(), cfg.as_ptr());
+        assert!(h.is_null());
+        let msg = last_error_text();
+        assert!(
+            msg.contains("denoise: 'gain_floor_db' must be within -40..=0.0"),
+            "unexpected error: {msg}"
+        );
+    }
+
+    #[test]
+    fn streaming_is_rejected_with_the_capability_name() {
+        let cap = CString::new("denoise").expect("capability");
+        let cfg = CString::new("{}").expect("config");
+        let stream = kylin_audio_stream_create(cap.as_ptr(), cfg.as_ptr());
+        assert!(stream.is_null());
+        let msg = last_error_text();
+        assert!(
+            msg.contains("capability 'denoise' does not support streaming"),
             "unexpected error: {msg}"
         );
     }

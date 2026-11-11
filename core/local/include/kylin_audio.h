@@ -111,7 +111,7 @@ typedef struct KylinAudioResult {
 } KylinAudioResult;
 
 /** Capabilities JSON, e.g.
- *  {"capabilities":["vad","asr","tts","resample","convert","probe","level","trim"],"available":[...],"engines":{...},...}.
+ *  {"capabilities":["vad","asr","tts","resample","convert","probe","level","trim","denoise"],"available":[...],"engines":{...},...}.
  *  Pointer is valid for the process lifetime; do not free. */
 const char* kylin_audio_capabilities(void);
 
@@ -119,7 +119,7 @@ const char* kylin_audio_capabilities(void);
 int kylin_audio_probe(const char* capability);
 
 /** Create a unified handle. `capability` is "vad", "asr", "tts", "resample",
- *  "convert", "probe", "level" or "trim".
+ *  "convert", "probe", "level", "trim" or "denoise".
  *  ASR config: {"model_path","language","n_threads","min_confidence","preferred"}
  *  VAD config: {"energy_threshold"}
  *  TTS config: {"engine":"auto|system|model|tone","voice","sample_rate"}
@@ -130,6 +130,9 @@ int kylin_audio_probe(const char* capability);
  *  level config: {} (no options)
  *  trim config: {"energy_threshold":0.0..1.0 (default 0.02),
  *                "pad_ms":0..10000 (default 50)}
+ *  denoise config: {"gain_floor_db":-40.0..0.0 (default -8.0),
+ *                   "noise_window_ms":100..5000 (default 500),
+ *                   "output_encoding":"wav|pcm_s16le"} (default "wav")
  *  Unknown config fields are rejected. Input is mono 16-bit PCM or WAV.
  *  Returns NULL on failure; read `kylin_audio_last_error`. */
 KylinAudioHandle* kylin_audio_create(const char* capability, const char* config_json);
@@ -164,6 +167,16 @@ void kylin_audio_destroy(KylinAudioHandle* h);
  *    end_sample are half-open offsets into the decoded input frame (not into
  *    the trimmed output). All-silent or empty input yields empty data (no WAV
  *    header either) with silent = true and zero offsets.
+ *  - denoise -> data holds the denoised audio (`encoding` follows the configured
+ *    output_encoding); meta_json reports input_samples, output_samples,
+ *    sample_rate, duration_ms, fft_size, hop_samples, frames, mean_gain_db
+ *    (20*log10 of the average linear gain), min_gain_db (the smallest gain
+ *    actually applied; bounded below by gain_floor_db) and silent. Output
+ *    length equals input length (zero-phase gain, no delay) and the sample rate
+ *    is preserved (8000..48000 Hz). Empty input is valid: WAV output is a
+ *    zero-frame container and raw PCM output is empty, with silent = true.
+ *    Working memory is about 24 bytes per input sample, so process files
+ *    rather than multi-hour recordings in one call.
  *  Returns 0 on success, -1 on processing failure, -2 on invalid arguments. */
 int kylin_audio_process(KylinAudioHandle* h,
                         const KylinAudioBuffer* input,
@@ -178,7 +191,7 @@ int kylin_audio_process_text(KylinAudioHandle* h,
 void kylin_audio_result_free(KylinAudioResult* result);
 
 /** Create a unified stream for "vad", "asr" or "tts". Returns NULL on failure.
- *  `resample`, `convert`, `probe`, `level` and `trim` have no streaming mode:
+ *  `resample`, `convert`, `probe`, `level`, `trim` and `denoise` have no streaming mode:
  *  this returns NULL and sets `last_error` to
  *  "capability '<name>' does not support streaming". */
 KylinAudioStream* kylin_audio_stream_create(const char* capability, const char* config_json);

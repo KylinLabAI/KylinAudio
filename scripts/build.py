@@ -619,7 +619,7 @@ CARGO_FEATURES = ()
 # set (a pruned capability is neither compiled nor declared). The cargo features of
 # the same name live in core/local/Cargo.toml; `asr` pulls `vad` in because the
 # recognizer segments on the VAD boundary.
-CAPABILITIES = ("vad", "asr", "tts", "resample", "convert", "probe", "level", "trim")
+CAPABILITIES = ("vad", "asr", "tts", "resample", "convert", "probe", "level", "trim", "denoise")
 CAPABILITY_FEATURES = ()
 
 # OutputFolder §0 three-way split: loaded at run time → bin/, link time → lib/.
