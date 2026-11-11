@@ -40,6 +40,7 @@ Usage
 from __future__ import annotations
 
 import argparse
+import csv
 import ctypes
 import hashlib
 import io
@@ -63,7 +64,7 @@ ENCODING_UTF8 = 2
 
 # Capability groups this suite covers (denoise is not implemented yet, so its
 # corpus stays unused).
-CAPABILITIES = ("probe", "resample", "convert")
+CAPABILITIES = ("probe", "resample", "convert", "level", "trim")
 
 # Corpus manifest vocabulary (see README.md). A misspelled value skips the
 # affected group with an explicit reason, never a silently reclassified case.
@@ -341,6 +342,19 @@ class Corpus:
 
     def entries(self, capability: str):
         return list(self._by_capability.get(capability, []))
+
+    def rows(self, capability: str, filename: str) -> dict:
+        """Load a per-group expectation CSV keyed by file name."""
+        path = self.root / capability / filename
+        if not path.is_file():
+            raise EnvironmentFailure("corpus expectation file missing: %s" % path)
+        try:
+            with path.open(newline="", encoding="utf-8") as handle:
+                return {row["file"]: row for row in csv.DictReader(handle)}
+        except (OSError, KeyError, ValueError, csv.Error) as exc:
+            raise EnvironmentFailure(
+                "cannot read corpus expectation file %s: %s" % (path, exc)
+            )
 
     def read(self, entry: dict) -> bytes:
         rel = entry.get("path")
@@ -662,16 +676,244 @@ def convert_cases(corpus: Corpus, lib: Library):
         yield case
 
 
+def level_cases(corpus: Corpus, lib: Library):
+    """Compare measured levels with the corpus' generation-time values."""
+    rows = corpus.rows("level", "levels.csv")
+    for entry in corpus.entries("level"):
+        name = Path(entry["path"]).name
+        row = rows.get(name)
+        if row is None:
+            yield Case("level", entry["path"],
+                       skipped="levels.csv has no row for %s" % name)
+            continue
+        try:
+            payload = corpus.read(entry)
+        except EnvironmentFailure as exc:
+            yield Case("level", entry["path"], skipped=str(exc))
+            continue
+        case = Case("level", entry["path"])
+        try:
+            source = wav_facts(payload)
+        except wave.Error as exc:
+            yield Case("level", entry["path"],
+                       skipped="corpus file is not a readable PCM WAV: %s" % exc)
+            continue
+        outcome = lib.process("level", "{}", payload, encoding=ENCODING_WAV)
+        if not case.check(outcome["rc"] == 0, "expected rc=0, got rc=%d (%s)"
+                          % (outcome["rc"], outcome["error"])):
+            yield case
+            continue
+        meta = outcome["meta"]
+        if not case.check(meta is not None,
+                          "meta_json is not valid JSON: %r" % outcome["meta_raw"]):
+            yield case
+            continue
+        frames = source["frames"]
+        try:
+            measured_rms = float(row["measured_rms_dbfs"])
+            measured_peak = float(row["peak_dbfs"])
+            expected_clipping = int(row["clipped_samples"])
+        except (KeyError, TypeError, ValueError) as exc:
+            yield Case("level", entry["path"],
+                       skipped="levels.csv row is malformed: %s" % exc)
+            continue
+        case.check(frames > 0, "corpus file has no samples")
+        case.check(abs(meta.get("rms_dbfs", 0.0) - measured_rms) <= 0.02,
+                   "rms_dbfs=%r, corpus measured %s"
+                   % (meta.get("rms_dbfs"), measured_rms))
+        case.check(abs(meta.get("peak_dbfs", 0.0) - measured_peak) <= 0.02,
+                   "peak_dbfs=%r, corpus measured %s"
+                   % (meta.get("peak_dbfs"), measured_peak))
+        if expected_clipping == 0:
+            case.check(meta.get("clipping_samples") == 0,
+                       "clipping_samples=%r, expected none"
+                       % meta.get("clipping_samples"))
+        else:
+            case.check(meta.get("clipping_samples", 0) > 0,
+                       "clipping_samples=%r, expected a clipped file"
+                       % meta.get("clipping_samples"))
+            # The corpus counted clipping before the final 16-bit quantization,
+            # so allow a small quantization delta but pin the order of magnitude.
+            case.check(abs(meta.get("clipping_samples", 0) - expected_clipping) <= 10,
+                       "clipping_samples=%r, generation-time count %d (quantization tolerance ±10)"
+                       % (meta.get("clipping_samples"), expected_clipping))
+        case.check(frames > 0 and abs(meta.get("clipping_ratio", 0.0)
+                                      - meta.get("clipping_samples", 0) / float(frames)) < 1e-6,
+                   "clipping_ratio=%r does not match clipping_samples/frames"
+                   % meta.get("clipping_ratio"))
+        case.check(meta.get("true_peak_dbfs", -120.0) >= meta.get("peak_dbfs", 0.0) - 0.01,
+                   "true_peak_dbfs=%r is below peak_dbfs=%r"
+                   % (meta.get("true_peak_dbfs"), meta.get("peak_dbfs")))
+        case.check(meta.get("true_peak_dbfs", 0.0) <= 6.0,
+                   "true_peak_dbfs=%r is implausibly high"
+                   % meta.get("true_peak_dbfs"))
+        case.check(abs(meta.get("dc_offset", 1.0)) < 0.01,
+                   "dc_offset=%r is unexpectedly large" % meta.get("dc_offset"))
+        case.check(meta.get("silent") is False, "silent=%r, expected false"
+                   % meta.get("silent"))
+        case.check(outcome["data"] == b"", "level emitted %d bytes of audio"
+                   % len(outcome["data"]))
+        case.check(outcome["sample_rate"] == source["rate"],
+                   "result sample_rate=%d, expected %d"
+                   % (outcome["sample_rate"], source["rate"]))
+        case.check(outcome["channels"] == 1,
+                   "result channels=%d, expected 1" % outcome["channels"])
+        yield case
+
+
+def trim_cases(corpus: Corpus, lib: Library):
+    """Trim with no padding and compare against the annotated speech span."""
+    rows = corpus.rows("trim", "trim_offsets.csv")
+    for entry in corpus.entries("trim"):
+        name = Path(entry["path"]).name
+        row = rows.get(name)
+        if row is None:
+            yield Case("trim", entry["path"],
+                       skipped="trim_offsets.csv has no row for %s" % name)
+            continue
+        try:
+            payload = corpus.read(entry)
+        except EnvironmentFailure as exc:
+            yield Case("trim", entry["path"], skipped=str(exc))
+            continue
+        case = Case("trim", entry["path"])
+        try:
+            source = wav_facts(payload)
+            expected_mono = mono_pcm_bytes(payload)
+        except wave.Error as exc:
+            yield Case("trim", entry["path"],
+                       skipped="corpus file is not a readable PCM WAV: %s" % exc)
+            continue
+        outcome = lib.process("trim", json.dumps({"pad_ms": 0}),
+                              payload, encoding=ENCODING_WAV)
+        if not case.check(outcome["rc"] == 0, "expected rc=0, got rc=%d (%s)"
+                          % (outcome["rc"], outcome["error"])):
+            yield case
+            continue
+        meta = outcome["meta"]
+        if not case.check(meta is not None,
+                          "meta_json is not valid JSON: %r" % outcome["meta_raw"]):
+            yield case
+            continue
+        try:
+            speech_start = int(row["speech_start_sample"])
+            speech_end = int(row["speech_end_sample"])
+            annotated_rate = int(row["sample_rate"])
+        except (KeyError, TypeError, ValueError) as exc:
+            yield Case("trim", entry["path"],
+                       skipped="trim_offsets.csv row is malformed: %s" % exc)
+            continue
+        case.check(annotated_rate == source["rate"],
+                   "trim_offsets.csv records %d Hz but the file is %d Hz"
+                   % (annotated_rate, source["rate"]))
+        start = meta.get("start_sample")
+        end = meta.get("end_sample")
+        if not case.check(isinstance(start, int) and isinstance(end, int)
+                          and 0 <= start < end <= source["frames"],
+                          "offsets %r..%r do not describe a kept span of %d frames"
+                          % (start, end, source["frames"])):
+            yield case
+            continue
+        # VAD detects energy on its own frame grid; 0.75 s of slack still rejects
+        # a constant "drop one second at each end" implementation.
+        tolerance = int(0.75 * source["rate"])
+        case.check(abs(start - speech_start) <= tolerance,
+                   "start_sample=%d differs from the annotated speech start %d by more than 0.75 s"
+                   % (start, speech_start))
+        case.check(abs(end - speech_end) <= tolerance,
+                   "end_sample=%d differs from the annotated speech end %d by more than 0.75 s"
+                   % (end, speech_end))
+        case.check(meta.get("silent") is False, "silent=%r, expected false"
+                   % meta.get("silent"))
+        case.check(meta.get("original_ms") == source["frames"] * 1000 // source["rate"],
+                   "original_ms=%r, expected %d"
+                   % (meta.get("original_ms"),
+                      source["frames"] * 1000 // source["rate"]))
+        case.check(meta.get("trimmed_ms") == (end - start) * 1000 // source["rate"],
+                   "trimmed_ms=%r, expected %d"
+                   % (meta.get("trimmed_ms"), (end - start) * 1000 // source["rate"]))
+        case.check(meta.get("removed_ms") == meta.get("original_ms", 0) - meta.get("trimmed_ms", 0),
+                   "removed_ms=%r != original_ms - trimmed_ms"
+                   % meta.get("removed_ms"))
+        case.check(meta.get("trimmed_ms", 0) < meta.get("original_ms", 0),
+                   "trimmed_ms=%r did not remove any silence"
+                   % meta.get("trimmed_ms"))
+        case.check(outcome["encoding"] == ENCODING_WAV,
+                   "result encoding=%d, expected %d (WAV)"
+                   % (outcome["encoding"], ENCODING_WAV))
+        case.check(outcome["sample_rate"] == source["rate"],
+                   "result sample_rate=%d, expected %d"
+                   % (outcome["sample_rate"], source["rate"]))
+        case.check(outcome["channels"] == 1,
+                   "result channels=%d, expected 1" % outcome["channels"])
+        try:
+            rendered = wav_facts(outcome["data"])
+        except wave.Error as exc:
+            case.check(False, "output bytes are not a readable WAV: %s" % exc)
+            yield case
+            continue
+        case.check(rendered["rate"] == source["rate"],
+                   "output WAV rate=%d, expected %d"
+                   % (rendered["rate"], source["rate"]))
+        case.check(rendered["channels"] == 1,
+                   "output WAV channels=%d, expected 1" % rendered["channels"])
+        case.check(rendered["frames"] == end - start,
+                   "output WAV frames=%d, expected %d"
+                   % (rendered["frames"], end - start))
+        with wave.open(io.BytesIO(outcome["data"]), "rb") as handle:
+            rendered_pcm = handle.readframes(handle.getnframes())
+        case.check(rendered_pcm == expected_mono[start * 2:end * 2],
+                   "output samples are not the exact input span %d..%d"
+                   % (start, end))
+
+        # The same input with pad_ms=100 must keep exactly 100 ms more per side.
+        pad_samples = int(math.floor(100.0 / 1000.0 * source["rate"] + 0.5))
+        pad_start = max(0, start - pad_samples)
+        pad_end = min(source["frames"], end + pad_samples)
+        padded = lib.process("trim", json.dumps({"pad_ms": 100}),
+                             payload, encoding=ENCODING_WAV)
+        if case.check(padded["rc"] == 0, "pad_ms=100: expected rc=0, got rc=%d (%s)"
+                      % (padded["rc"], padded["error"])):
+            padded_meta = padded["meta"] or {}
+            case.check(padded_meta.get("start_sample") == pad_start,
+                       "pad_ms=100: start_sample=%r, expected %d"
+                       % (padded_meta.get("start_sample"), pad_start))
+            case.check(padded_meta.get("end_sample") == pad_end,
+                       "pad_ms=100: end_sample=%r, expected %d"
+                       % (padded_meta.get("end_sample"), pad_end))
+            case.check(padded.get("encoding") == ENCODING_WAV,
+                       "pad_ms=100: encoding=%d, expected %d (WAV)"
+                       % (padded.get("encoding", -1), ENCODING_WAV))
+            try:
+                padded_facts = wav_facts(padded["data"])
+            except wave.Error as exc:
+                case.check(False, "pad_ms=100: output is not a readable WAV: %s" % exc)
+                padded_facts = None
+            if padded_facts is not None:
+                case.check(padded_facts["frames"] == pad_end - pad_start,
+                           "pad_ms=100: output frames=%d, expected %d"
+                           % (padded_facts["frames"], pad_end - pad_start))
+                with wave.open(io.BytesIO(padded["data"]), "rb") as handle:
+                    padded_pcm = handle.readframes(handle.getnframes())
+                case.check(padded_pcm == expected_mono[pad_start * 2:pad_end * 2],
+                           "pad_ms=100: output samples are not the expected padded span")
+        yield case
+
+
 CASE_BUILDERS = {
     "probe": probe_cases,
     "resample": resample_cases,
     "convert": convert_cases,
+    "level": level_cases,
+    "trim": trim_cases,
 }
 
 CAPABILITY_FEATURES = {
     "probe": "probe",
     "resample": "resample",
     "convert": "convert",
+    "level": "level",
+    "trim": "trim",
 }
 
 
