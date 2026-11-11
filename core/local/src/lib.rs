@@ -25,10 +25,11 @@
     feature = "resample",
     feature = "convert",
     feature = "probe",
-    feature = "level"
+    feature = "level",
+    feature = "trim"
 )))]
 compile_error!(
-    "enable at least one capability feature: vad, asr, tts, resample, convert, probe, level"
+    "enable at least one capability feature: vad, asr, tts, resample, convert, probe, level, trim"
 );
 
 // Capability modules are compiled only when their cargo feature is on (see
@@ -43,7 +44,8 @@ pub mod json;
     feature = "resample",
     feature = "convert",
     feature = "probe",
-    feature = "level"
+    feature = "level",
+    feature = "trim"
 ))]
 pub mod process;
 #[cfg(feature = "tts")]
@@ -65,6 +67,8 @@ pub use process::level::{Level, LevelConfig};
 pub use process::probe::{Probe, ProbeConfig};
 #[cfg(feature = "resample")]
 pub use process::resample::{Resample, ResampleConfig};
+#[cfg(feature = "trim")]
+pub use process::trim::{Trim, TrimConfig};
 #[cfg(feature = "tts")]
 pub use tts::{Tts, TtsConfig, TtsEngineKind, TtsStream};
 #[cfg(feature = "vad")]
