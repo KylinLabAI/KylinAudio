@@ -1950,10 +1950,39 @@ def run_conformance():
     return 0
 
 
+def run_real_audio():
+    """Third test layer: real-audio corpus functional suite (test/real_audio/).
+
+    Missing prerequisites (no corpus, no local library, a build without the
+    tested capability) are reported as skipped by the harness and do not fail
+    the build, so PRs stay mergeable. The harness exits 1 only on a real
+    assertion mismatch; CI hosts must provision KYLINAUDIO_AUDIO_DATA.
+    """
+    log("real-audio corpus suite (needs KYLINAUDIO_AUDIO_DATA; skips without it)")
+    if DRY_RUN:
+        log("  [dry-run] would run the real-audio corpus harness")
+        return
+    harness = REPO_ROOT / "test" / "real_audio" / "run.py"
+    if not harness.is_file():
+        fail("real-audio harness missing: %s" % harness)
+    try:
+        rc = subprocess.run([sys.executable, str(harness)],
+                            cwd=str(REPO_ROOT)).returncode
+    except FileNotFoundError:
+        fail("python interpreter not found while running the real-audio harness")
+    if rc != 0:
+        fail("real-audio corpus suite FAILED (harness exit %d)" % rc)
+    return 0
+
+
 def cmd_test(args):
     """ScriptContract §2.2: per-language smoke + cross-language conformance (mandatory CI gate)."""
+    if getattr(args, "e2e", False) and getattr(args, "real_audio", False):
+        fail("--e2e and --real-audio are separate gates; run them in separate invocations")
     if getattr(args, "e2e", False):
         return run_e2e(args, build_only=False)
+    if getattr(args, "real_audio", False):
+        return run_real_audio()
     langs = ordered_langs(select_langs(args.lang, args.strict, "test"))
     platform_slug = resolve_platform(args.platform, args.allow_cross)
     root = ensure_layout(platform_slug, args.config)
@@ -2744,6 +2773,10 @@ def main():
     add_common(p_test)
     p_test.add_argument("--no-conformance", action="store_true",
                         help="skip the cross-language conformance gate (ScriptContract §2.2 §6)")
+    p_test.add_argument("--real-audio", action="store_true",
+                        help="run only the real-audio corpus suite (needs "
+                             "KYLINAUDIO_AUDIO_DATA and a locally built library; "
+                             "missing prerequisites are reported as skips)")
     p_test.add_argument("--e2e", action="store_true",
                         help="build + run the published-bytes E2E cells, then run the "
                              "byte-identical conformance compare (matrix doc §7.1)")
