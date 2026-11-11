@@ -24,6 +24,8 @@ use crate::audio::AudioFrame;
 use crate::audio::{capabilities_json_cached, registry, AudioBuffer, AudioEncoding, AudioResult};
 #[cfg(feature = "convert")]
 use crate::process::convert::Convert;
+#[cfg(feature = "level")]
+use crate::process::level::Level;
 #[cfg(feature = "probe")]
 use crate::process::probe::Probe;
 #[cfg(feature = "resample")]
@@ -710,7 +712,7 @@ pub extern "C" fn kylin_last_error(out: *mut c_char, cap: c_int) -> c_int {
 // =========================================================================
 //
 // Every capability — `vad`, `asr`, `tts` and the DSP utilities (`resample`,
-// `convert`, `probe`) —
+// `convert`, `probe`, `level`) —
 // is reached through one handle type, one input buffer type and one result
 // type. Typed convenience entry points (`kylin_audio_asr_*`,
 // `kylin_audio_vad_*`, `kylin_audio_tts_*`) remain available for callers that
@@ -768,6 +770,8 @@ pub enum Capability {
     Convert,
     #[cfg(feature = "probe")]
     Probe,
+    #[cfg(feature = "level")]
+    Level,
 }
 
 impl Capability {
@@ -785,12 +789,19 @@ impl Capability {
             "convert" => Some(Capability::Convert),
             #[cfg(feature = "probe")]
             "probe" => Some(Capability::Probe),
+            #[cfg(feature = "level")]
+            "level" => Some(Capability::Level),
             _ => None,
         }
     }
 
     /// Canonical name used in diagnostics (streaming rejection messages).
-    #[cfg(any(feature = "resample", feature = "convert", feature = "probe"))]
+    #[cfg(any(
+        feature = "resample",
+        feature = "convert",
+        feature = "probe",
+        feature = "level"
+    ))]
     fn name(self) -> &'static str {
         match self {
             #[cfg(feature = "vad")]
@@ -805,6 +816,8 @@ impl Capability {
             Capability::Convert => "convert",
             #[cfg(feature = "probe")]
             Capability::Probe => "probe",
+            #[cfg(feature = "level")]
+            Capability::Level => "level",
         }
     }
 }
@@ -823,6 +836,8 @@ pub enum UnifiedEngine {
     Convert(Convert),
     #[cfg(feature = "probe")]
     Probe(Probe),
+    #[cfg(feature = "level")]
+    Level(Level),
 }
 
 /// Opaque unified handle (`kylin_audio_create`).
@@ -1009,20 +1024,21 @@ pub extern "C" fn kylin_audio_probe(capability: *const c_char) -> c_int {
     }
     // Every advertised capability has at least one offline backend: VAD uses
     // `energy`, ASR falls back to `demo`, TTS to the pure-Rust `model`, and the
-    // DSP utilities (`resample`, `convert`, `probe`) are pure computation
-    // (`builtin`).
+    // DSP utilities (`resample`, `convert`, `probe`, `level`) are pure
+    // computation (`builtin`).
     0
 }
 
 /// Create a unified handle for `capability`
-/// ("vad" / "asr" / "tts" / "resample" / "convert" / "probe").
+/// ("vad" / "asr" / "tts" / "resample" / "convert" / "probe" / "level").
 ///
 /// `config_json` is a flat option object: ASR accepts `model_path`, `language`,
 /// `n_threads`, `min_confidence`, `preferred`; VAD accepts `energy_threshold`;
 /// TTS accepts `engine` (`auto|system|model|tone`), `voice`, `sample_rate`;
 /// `resample` accepts `target_sample_rate` (required, 8000..=384000) and
 /// `output_encoding` (`wav` default / `pcm_s16le`); `convert` requires
-/// `target_encoding` (`wav` / `pcm_s16le`); `probe` takes no options (`{}`).
+/// `target_encoding` (`wav` / `pcm_s16le`); `probe` and `level` take no options
+/// (`{}`).
 /// Unknown fields fail instead of being ignored. Returns NULL on failure (read
 /// `kylin_audio_last_error`).
 #[no_mangle]
@@ -1090,6 +1106,16 @@ pub extern "C" fn kylin_audio_create(
                 return ptr::null_mut();
             }
         },
+        #[cfg(feature = "level")]
+        Some(Capability::Level) => match Level::from_json(cfg.as_deref()) {
+            Ok(engine) => UnifiedEngine::Level(engine),
+            Err(e) => {
+                let msg = format!("kylin_audio_create: {e}");
+                eprintln!("{}", msg);
+                set_last_error(msg);
+                return ptr::null_mut();
+            }
+        },
     };
     Box::into_raw(Box::new(KylinAudioHandle { engine }))
 }
@@ -1113,6 +1139,8 @@ pub extern "C" fn kylin_audio_destroy(h: *mut KylinAudioHandle) {
 ///   the configured `target_encoding`); `meta_json` reports byte counts.
 /// * `probe` -> no audio; `meta_json` reports `{decodable, sample_rate,
 ///   channels, frames, duration_ms, encoding, bytes}`.
+/// * `level` -> no audio; `meta_json` reports `{peak_dbfs, rms_dbfs,
+///   true_peak_dbfs, clipping_samples, clipping_ratio, dc_offset, silent}`.
 ///
 /// Returns 0 on success, -1 on processing failure, -2 on invalid arguments.
 #[no_mangle]
@@ -1205,6 +1233,14 @@ pub extern "C" fn kylin_audio_process(
             }
             Err(e) => fail(format!("probe: {}", e)),
         },
+        #[cfg(feature = "level")]
+        UnifiedEngine::Level(level) => match level.process(&buf) {
+            Ok(result) => {
+                apply_result(out_ref, result);
+                0
+            }
+            Err(e) => fail(format!("level: {}", e)),
+        },
     }
 }
 
@@ -1274,8 +1310,9 @@ pub enum UnifiedStream {
     #[cfg(feature = "tts")]
     Tts(TtsStream),
     /// A build with only non-streaming capabilities (`resample`, `convert`,
-    /// `probe`) never creates a streaming handle; this variant keeps the match
-    /// exhaustive instead of leaving an uninhabited enum behind the C ABI.
+    /// `probe`, `level`) never creates a streaming handle; this variant keeps
+    /// the match exhaustive instead of leaving an uninhabited enum behind the
+    /// C ABI.
     #[cfg(not(any(feature = "vad", feature = "asr", feature = "tts")))]
     Unsupported,
 }
@@ -1288,9 +1325,9 @@ pub struct KylinAudioStream {
 
 /// Create a streaming handle for `capability` ("vad" / "asr" / "tts").
 ///
-/// Capabilities without a streaming mode (`resample`, `convert`, `probe`) are
-/// rejected explicitly instead of silently falling back to whole-buffer
-/// processing.
+/// Capabilities without a streaming mode (`resample`, `convert`, `probe`,
+/// `level`) are rejected explicitly instead of silently falling back to
+/// whole-buffer processing.
 #[no_mangle]
 pub extern "C" fn kylin_audio_stream_create(
     capability: *const c_char,
@@ -1336,7 +1373,12 @@ pub extern "C" fn kylin_audio_stream_create(
         Some(Capability::Tts) => {
             UnifiedStream::Tts(TtsStream::new(TtsConfig::from_json(cfg.as_deref())))
         }
-        #[cfg(any(feature = "resample", feature = "convert", feature = "probe"))]
+        #[cfg(any(
+            feature = "resample",
+            feature = "convert",
+            feature = "probe",
+            feature = "level"
+        ))]
         Some(capability) => {
             let msg = format!(
                 "kylin_audio_stream_create: capability '{}' does not support streaming",
@@ -2146,6 +2188,131 @@ mod probe_tests {
         let msg = last_error_text();
         assert!(
             msg.contains("capability 'probe' does not support streaming"),
+            "unexpected error: {msg}"
+        );
+    }
+}
+
+#[cfg(all(test, feature = "level"))]
+mod level_tests {
+    use super::*;
+
+    fn last_error_text() -> String {
+        let mut buf = [0 as c_char; 256];
+        kylin_audio_last_error(buf.as_mut_ptr(), buf.len() as c_int);
+        unsafe { CStr::from_ptr(buf.as_ptr()) }
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn empty_result() -> KylinAudioResult {
+        KylinAudioResult {
+            data: ptr::null_mut(),
+            bytes: 0,
+            text: ptr::null_mut(),
+            meta_json: ptr::null_mut(),
+            sample_rate: 0,
+            channels: 0,
+            encoding: 0,
+        }
+    }
+
+    #[test]
+    fn unified_handle_measures_levels_through_the_c_abi() {
+        let cap = CString::new("level").expect("capability");
+        let cfg = CString::new("{}").expect("config");
+        let h = kylin_audio_create(cap.as_ptr(), cfg.as_ptr());
+        assert!(!h.is_null(), "create failed: {}", last_error_text());
+
+        let pcm: Vec<u8> = (0..1600i32)
+            .map(|i| {
+                let phase = 2.0 * std::f64::consts::PI * 440.0 * f64::from(i) / 16000.0;
+                (32767.0 * phase.sin()).round() as i16
+            })
+            .flat_map(|s| s.to_le_bytes())
+            .collect();
+        let input = KylinAudioBuffer {
+            data: pcm.as_ptr(),
+            bytes: pcm.len(),
+            sample_rate: 16000,
+            channels: 1,
+            encoding: 0,
+        };
+        let mut out = empty_result();
+        assert_eq!(kylin_audio_process(h, &input, &mut out), 0);
+        assert!(out.data.is_null());
+        assert_eq!(out.bytes, 0);
+        assert_eq!(out.sample_rate, 16000);
+        let meta = unsafe { CStr::from_ptr(out.meta_json) }
+            .to_string_lossy()
+            .into_owned();
+        assert!(meta.contains("\"peak_dbfs\":"), "{meta}");
+        assert!(meta.contains("\"rms_dbfs\":"), "{meta}");
+        assert!(meta.contains("\"true_peak_dbfs\":"), "{meta}");
+        assert!(meta.contains("\"clipping_samples\":"), "{meta}");
+        assert!(meta.contains("\"clipping_ratio\":"), "{meta}");
+        assert!(meta.contains("\"dc_offset\":"), "{meta}");
+        assert!(meta.contains("\"silent\":false"), "{meta}");
+        kylin_audio_result_free(&mut out);
+        kylin_audio_destroy(h);
+    }
+
+    #[test]
+    fn unknown_config_field_fails_creation_with_a_clear_error() {
+        let cap = CString::new("level").expect("capability");
+        let cfg = CString::new(r#"{"window":256}"#).expect("config");
+        let h = kylin_audio_create(cap.as_ptr(), cfg.as_ptr());
+        assert!(h.is_null());
+        let msg = last_error_text();
+        assert!(
+            msg.contains("unknown config field 'window'"),
+            "unexpected error: {msg}"
+        );
+    }
+
+    #[test]
+    fn non_object_config_fails_creation_with_a_clear_error() {
+        let cap = CString::new("level").expect("capability");
+        let cfg = CString::new("[]").expect("config");
+        let h = kylin_audio_create(cap.as_ptr(), cfg.as_ptr());
+        assert!(h.is_null());
+        let msg = last_error_text();
+        assert!(
+            msg.contains("config must be an empty object"),
+            "unexpected error: {msg}"
+        );
+    }
+
+    #[test]
+    fn text_input_fails_with_a_capability_prefixed_error() {
+        let cap = CString::new("level").expect("capability");
+        let cfg = CString::new("{}").expect("config");
+        let h = kylin_audio_create(cap.as_ptr(), cfg.as_ptr());
+        assert!(!h.is_null());
+        let text = b"hello".to_vec();
+        let input = KylinAudioBuffer {
+            data: text.as_ptr(),
+            bytes: text.len(),
+            sample_rate: 16000,
+            channels: 1,
+            encoding: 2,
+        };
+        let mut out = empty_result();
+        assert_eq!(kylin_audio_process(h, &input, &mut out), -1);
+        let msg = last_error_text();
+        assert!(msg.contains("level:"), "unexpected error: {msg}");
+        kylin_audio_destroy(h);
+    }
+
+    #[test]
+    fn streaming_is_rejected_with_the_capability_name() {
+        let cap = CString::new("level").expect("capability");
+        let cfg = CString::new("{}").expect("config");
+        let stream = kylin_audio_stream_create(cap.as_ptr(), cfg.as_ptr());
+        assert!(stream.is_null());
+        let msg = last_error_text();
+        assert!(
+            msg.contains("capability 'level' does not support streaming"),
             "unexpected error: {msg}"
         );
     }

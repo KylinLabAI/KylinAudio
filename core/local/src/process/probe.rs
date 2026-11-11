@@ -5,7 +5,7 @@
 //! sample rate, frame count, duration and container tag through `meta_json`.
 //! No model asset and no network access.
 
-use super::{encoding_name, reject_unknown_keys};
+use super::{encoding_name, reject_unknown_keys, require_empty_object};
 use crate::audio::{AudioBuffer, AudioError, AudioResult};
 
 /// `probe` configuration: an empty object (unknown keys fail).
@@ -19,12 +19,7 @@ impl ProbeConfig {
         reject_unknown_keys(cfg, &[])?;
         // `reject_unknown_keys` only sees quoted keys, so a non-object payload
         // (`[]`, `null`, `5`, `""`) must be rejected explicitly.
-        let compact: String = cfg.chars().filter(|c| !c.is_whitespace()).collect();
-        if compact != "{}" {
-            return Err(format!(
-                "probe: config must be an empty object (got '{cfg}')"
-            ));
-        }
+        require_empty_object(cfg, "probe")?;
         Ok(ProbeConfig)
     }
 }
