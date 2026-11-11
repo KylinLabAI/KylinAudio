@@ -126,8 +126,8 @@ summary never claims a pass.
 | `probe` | 10 | PCM16 WAV positives: exact `sample_rate`, `channels=1`, `frames`, `duration_ms`, `bytes`, `encoding`; no audio emitted. PCM24 WAV and FLAC/OGG/MP3/AIFF negatives: rejected with the documented error. |
 | `resample` | 10 | PCM16 WAV at 8k / 16k / 22.05k / 24k / 44.1k / 48k retargeted to 16 kHz: output WAV rate, mono channel, 16-bit width and frame count follow the product's `round(frames × target / source)` rule; `input_sample_rate` / `output_sample_rate` / `input_samples` / `output_samples` / `duration_ms` are exact. |
 | `convert` | 10 | PCM16 WAV → raw PCM and → WAV: the decoded samples are compared byte-for-byte with the mono decode of the input, plus result encoding tag, `input_encoding` / `output_encoding`, `bytes_in` / `bytes_out`, sample rate and frame count; WAV output is re-parsed. PCM24 / PCM_U8 WAV and FLAC / OGG / MP3 / AIFF are rejected with the documented error. |
-| `level` | 10 | added with its task |
-| `trim` | 10 | added with its task |
+| `level` | 10 | RMS and peak dBFS within 0.02 dB of `levels.csv`; the clipped fixture reports clipping samples (generation-time count ±10 quantization samples) and `clipping_ratio == clipping_samples / frames`; `true_peak_dbfs >= peak_dbfs` and within a plausible range, DC offset stays near zero, `silent` is false, no audio is emitted, and the result carries the input rate with mono channels. |
+| `trim` | 10 | With `pad_ms=0`, the kept span must sit within 0.75 s of the annotated speech boundaries and inside the input; `original_ms` / `trimmed_ms` / `removed_ms` must be exact, the output stays WAV at the input rate with `end_sample - start_sample` frames, and its samples are compared byte-for-byte with the exact input slice `[start_sample, end_sample)`. Each file is trimmed a second time with `pad_ms=100` and must keep exactly 100 ms more on each side, byte-for-byte. |
 | `vad` / `tts` / `asr` | 10 each | added with its task |
 
 `denoise` files stay unused until the capability exists.
