@@ -44,8 +44,10 @@ import ctypes
 import hashlib
 import io
 import json
+import math
 import os
 import platform
+import struct
 import sys
 import wave
 from pathlib import Path
@@ -61,7 +63,7 @@ ENCODING_UTF8 = 2
 
 # Capability groups this suite covers (denoise is not implemented yet, so its
 # corpus stays unused).
-CAPABILITIES = ("probe",)
+CAPABILITIES = ("probe", "resample", "convert")
 
 # Corpus manifest vocabulary (see README.md). A misspelled value skips the
 # affected group with an explicit reason, never a silently reclassified case.
@@ -385,6 +387,22 @@ def wav_facts(payload: bytes) -> dict:
         }
 
 
+def mono_pcm_bytes(payload: bytes) -> bytes:
+    """Decode a 16-bit WAV to the mono PCM bytes the product produces."""
+    with wave.open(io.BytesIO(payload), "rb") as handle:
+        channels = handle.getnchannels()
+        width = handle.getsampwidth()
+        raw = handle.readframes(handle.getnframes())
+    if width != 2:
+        raise wave.Error("sample width %d is not 16-bit" % width)
+    if channels == 1:
+        return raw
+    values = struct.unpack("<%dh" % (len(raw) // 2), raw)
+    mono = [int((values[i] + values[i + 1]) / 2)
+            for i in range(0, len(values), 2)]
+    return struct.pack("<%dh" % len(mono), *mono)
+
+
 # --------------------------------------------------------------------- cases
 
 
@@ -470,12 +488,190 @@ def probe_cases(corpus: Corpus, lib: Library):
         yield case
 
 
+def expected_resampled_frames(frames: int, source_rate: int, target_rate: int) -> int:
+    """Mirror the product's length rule: round(frames * target / source)."""
+    if not frames or source_rate == target_rate:
+        return frames
+    return int(math.floor(frames * float(target_rate) / source_rate + 0.5))
+
+
+def resample_cases(corpus: Corpus, lib: Library):
+    """Every resample file is PCM16 WAV at its recorded rate; retarget to 16 kHz."""
+    for entry in corpus.entries("resample"):
+        try:
+            payload = corpus.read(entry)
+        except EnvironmentFailure as exc:
+            yield Case("resample", entry["path"], skipped=str(exc))
+            continue
+        if entry.get("format") != "WAV" or entry.get("subtype") != "PCM_16":
+            yield Case("resample", entry["path"],
+                       skipped="corpus entry is not 16-bit PCM WAV (%s/%s)"
+                       % (entry.get("format"), entry.get("subtype")))
+            continue
+        case = Case("resample", entry["path"])
+        try:
+            source = wav_facts(payload)
+        except wave.Error as exc:
+            yield Case("resample", entry["path"],
+                       skipped="corpus file is not a readable PCM WAV: %s" % exc)
+            continue
+        target = 16000
+        outcome = lib.process("resample", json.dumps({"target_sample_rate": target}),
+                              payload, encoding=ENCODING_WAV)
+        if not case.check(outcome["rc"] == 0, "expected rc=0, got rc=%d (%s)"
+                          % (outcome["rc"], outcome["error"])):
+            yield case
+            continue
+        meta = outcome["meta"]
+        if not case.check(meta is not None,
+                          "meta_json is not valid JSON: %r" % outcome["meta_raw"]):
+            yield case
+            continue
+        expected_frames = expected_resampled_frames(
+            source["frames"], source["rate"], target)
+        case.check(outcome["encoding"] == ENCODING_WAV,
+                   "result encoding=%d, expected %d (WAV)"
+                   % (outcome["encoding"], ENCODING_WAV))
+        case.check(outcome["sample_rate"] == target,
+                   "result sample_rate=%d, expected %d"
+                   % (outcome["sample_rate"], target))
+        case.check(outcome["channels"] == 1,
+                   "result channels=%d, expected 1" % outcome["channels"])
+        try:
+            rendered = wav_facts(outcome["data"])
+        except wave.Error as exc:
+            case.check(False, "output bytes are not a readable WAV: %s" % exc)
+            yield case
+            continue
+        case.check(rendered["rate"] == target,
+                   "output WAV rate=%d, expected %d" % (rendered["rate"], target))
+        case.check(rendered["channels"] == 1,
+                   "output WAV channels=%d, expected 1" % rendered["channels"])
+        case.check(rendered["width"] == 2,
+                   "output WAV sample width=%d bytes, expected 2"
+                   % rendered["width"])
+        case.check(rendered["frames"] == expected_frames,
+                   "output frames=%d, expected %d (%d Hz -> %d Hz)"
+                   % (rendered["frames"], expected_frames, source["rate"], target))
+        case.check(meta.get("input_sample_rate") == source["rate"],
+                   "input_sample_rate=%r, expected %d"
+                   % (meta.get("input_sample_rate"), source["rate"]))
+        case.check(meta.get("output_sample_rate") == target,
+                   "output_sample_rate=%r, expected %d"
+                   % (meta.get("output_sample_rate"), target))
+        case.check(meta.get("input_samples") == source["frames"],
+                   "input_samples=%r, expected %d"
+                   % (meta.get("input_samples"), source["frames"]))
+        case.check(meta.get("output_samples") == expected_frames,
+                   "output_samples=%r, expected %d"
+                   % (meta.get("output_samples"), expected_frames))
+        case.check(meta.get("duration_ms") == expected_frames * 1000 // target,
+                   "duration_ms=%r, expected %d"
+                   % (meta.get("duration_ms"), expected_frames * 1000 // target))
+        yield case
+
+
+def convert_cases(corpus: Corpus, lib: Library):
+    """PCM16 WAV is re-containerized; every other format must be rejected."""
+    supported_targets = ("pcm_s16le", "wav")
+    supported_index = 0
+    for entry in corpus.entries("convert"):
+        try:
+            payload = corpus.read(entry)
+        except EnvironmentFailure as exc:
+            yield Case("convert", entry["path"], skipped=str(exc))
+            continue
+        supported = entry.get("format") == "WAV" and entry.get("subtype") == "PCM_16"
+        target = supported_targets[supported_index % len(supported_targets)]
+        if supported:
+            supported_index += 1
+        case = Case("convert", entry["path"])
+        outcome = lib.process("convert", json.dumps({"target_encoding": target}),
+                              payload, encoding=ENCODING_WAV)
+        if supported:
+            try:
+                source = wav_facts(payload)
+                expected_pcm = mono_pcm_bytes(payload)
+            except wave.Error as exc:
+                yield Case("convert", entry["path"],
+                           skipped="corpus file is not a readable PCM WAV: %s" % exc)
+                continue
+            if not case.check(outcome["rc"] == 0, "expected rc=0, got rc=%d (%s)"
+                              % (outcome["rc"], outcome["error"])):
+                yield case
+                continue
+            meta = outcome["meta"]
+            if not case.check(meta is not None,
+                              "meta_json is not valid JSON: %r" % outcome["meta_raw"]):
+                yield case
+                continue
+            case.check(meta.get("input_encoding") == "wav",
+                       "input_encoding=%r, expected 'wav'" % meta.get("input_encoding"))
+            case.check(meta.get("output_encoding") == target,
+                       "output_encoding=%r, expected %r"
+                       % (meta.get("output_encoding"), target))
+            case.check(meta.get("bytes_in") == len(payload),
+                       "bytes_in=%r, expected %d" % (meta.get("bytes_in"), len(payload)))
+            case.check(meta.get("bytes_out") == len(outcome["data"]),
+                       "bytes_out=%r, expected %d"
+                       % (meta.get("bytes_out"), len(outcome["data"])))
+            case.check(meta.get("sample_rate") == source["rate"],
+                       "sample_rate=%r, expected %d"
+                       % (meta.get("sample_rate"), source["rate"]))
+            case.check(meta.get("frames") == source["frames"],
+                       "frames=%r, expected %d" % (meta.get("frames"), source["frames"]))
+            if target == "wav":
+                case.check(outcome["encoding"] == ENCODING_WAV,
+                           "result encoding=%d, expected %d (WAV)"
+                           % (outcome["encoding"], ENCODING_WAV))
+                try:
+                    rendered = wav_facts(outcome["data"])
+                except wave.Error as exc:
+                    case.check(False, "output bytes are not a readable WAV: %s" % exc)
+                    yield case
+                    continue
+                case.check(rendered["rate"] == source["rate"],
+                           "output WAV rate=%d, expected %d"
+                           % (rendered["rate"], source["rate"]))
+                case.check(rendered["channels"] == 1,
+                           "output WAV channels=%d, expected 1" % rendered["channels"])
+                case.check(rendered["frames"] == source["frames"],
+                           "output WAV frames=%d, expected %d"
+                           % (rendered["frames"], source["frames"]))
+                with wave.open(io.BytesIO(outcome["data"]), "rb") as handle:
+                    rendered_pcm = handle.readframes(handle.getnframes())
+                case.check(rendered_pcm == expected_pcm,
+                           "output WAV samples differ from the decoded input")
+            else:
+                case.check(outcome["encoding"] == ENCODING_PCM_S16LE,
+                           "result encoding=%d, expected %d (pcm_s16le)"
+                           % (outcome["encoding"], ENCODING_PCM_S16LE))
+                case.check(outcome["data"] == expected_pcm,
+                           "output PCM samples differ from the decoded input")
+        else:
+            case.check(outcome["rc"] == -1,
+                       "expected rc=-1 (processing failure), got rc=%d (%s)"
+                       % (outcome["rc"], outcome["error"]))
+            if entry.get("format") == "WAV":
+                expected_error = "only 16-bit PCM WAV supported"
+            else:
+                expected_error = "not a WAV file"
+            case.check(expected_error in outcome["error"],
+                       "error %r does not mention %r"
+                       % (outcome["error"], expected_error))
+        yield case
+
+
 CASE_BUILDERS = {
     "probe": probe_cases,
+    "resample": resample_cases,
+    "convert": convert_cases,
 }
 
 CAPABILITY_FEATURES = {
     "probe": "probe",
+    "resample": "resample",
+    "convert": "convert",
 }
 
 
