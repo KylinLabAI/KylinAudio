@@ -17,7 +17,8 @@ integrate the binary/core artifact (core library + chosen wrapper package).
 ## Features
 
 - **One C ABI, one capability contract** — `vad`, `asr`, `tts` and the DSP
-  utilities (`resample`) are reached through one handle/buffer/result contract
+  utilities (`resample`, `convert`) are reached through one
+  handle/buffer/result contract
   (`kylin_audio_capabilities()` advertises what the build supports), called via
   C interop (iOS/macOS), JNI (Android), P/Invoke (Windows) and NAPI (HarmonyOS
   NEXT).
@@ -95,7 +96,7 @@ enum, `config_json` schemas, and engine/backend selection rules.
 ## Capabilities (unified API)
 
 One handle type drives every capability. `kylin_audio_capabilities()` returns
-`{"capabilities":["vad","asr","tts","resample"],...}`; `kylin_audio_probe("tts")` returns
+`{"capabilities":["vad","asr","tts","resample","convert"],...}`; `kylin_audio_probe("tts")` returns
 `0` when available.
 
 ```c
@@ -117,7 +118,7 @@ kylin_audio_result_free(&r);
 ```python
 import kylin_audio as ka
 
-print(ka.capabilities()["capabilities"])       # ['vad', 'asr', 'tts', 'resample']
+print(ka.capabilities()["capabilities"])       # ['vad', 'asr', 'tts', 'resample', 'convert']
 wav = ka.TTS(engine="auto").synthesize("你好，世界")
 text = ka.Asr().recognize_stream(pcm, 16000)[0]
 ```
