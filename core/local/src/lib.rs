@@ -23,9 +23,10 @@
     feature = "asr",
     feature = "tts",
     feature = "resample",
-    feature = "convert"
+    feature = "convert",
+    feature = "probe"
 )))]
-compile_error!("enable at least one capability feature: vad, asr, tts, resample, convert");
+compile_error!("enable at least one capability feature: vad, asr, tts, resample, convert, probe");
 
 // Capability modules are compiled only when their cargo feature is on (see
 // `scripts/build.py build --feature` and `Cargo.toml`); `audio`/`json`/`ffi`
@@ -35,7 +36,7 @@ pub mod asr;
 pub mod audio;
 pub mod ffi;
 pub mod json;
-#[cfg(any(feature = "resample", feature = "convert"))]
+#[cfg(any(feature = "resample", feature = "convert", feature = "probe"))]
 pub mod process;
 #[cfg(feature = "tts")]
 pub mod tts;
@@ -50,6 +51,8 @@ pub use asr::{
 pub use audio::{encode_wav, parse_wav, AudioBuffer, AudioEncoding, AudioError, AudioFrame};
 #[cfg(feature = "convert")]
 pub use process::convert::{Convert, ConvertConfig};
+#[cfg(feature = "probe")]
+pub use process::probe::{Probe, ProbeConfig};
 #[cfg(feature = "resample")]
 pub use process::resample::{Resample, ResampleConfig};
 #[cfg(feature = "tts")]

@@ -1,4 +1,5 @@
-//! Offline DSP capabilities that need no model asset (`resample`, `convert`, …).
+//! Offline DSP capabilities that need no model asset (`resample`, `convert`,
+//! `probe`, …).
 //!
 //! Each capability owns its config parsing and processing; the FFI layer only
 //! forwards buffers (capability-roadmap §4 Capability Contract). Shared helpers
@@ -6,6 +7,8 @@
 
 #[cfg(feature = "convert")]
 pub mod convert;
+#[cfg(feature = "probe")]
+pub mod probe;
 #[cfg(feature = "resample")]
 pub mod resample;
 
