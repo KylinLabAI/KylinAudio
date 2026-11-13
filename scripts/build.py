@@ -44,6 +44,12 @@ DIST_ROOT = BUILD_ROOT / "dist"
 LANGS = ("rust", "python", "swift", "cpp", "dart", "go", "node", "js-lite",
          "java", "kotlin", "arkts")
 
+# Binding-coverage scope (skill step 6 / U-4): the root(s) that hold ONE binding per
+# language. The auditor scans the repo root plus the DIRECT children of each root --
+# never recursively -- so a nested example/test project cannot be mistaken for a
+# delivered binding. KylinAudio keeps every binding under wrappers/<language>/.
+BINDING_SCOPE = ("wrappers",)
+
 # Languages that are a real gate but whose asset carries NO `<language>` segment, so
 # assert_complete cannot see it in the staged set. Their (correct) absence must not be
 # read as "the asset is missing":
@@ -907,6 +913,11 @@ def _cross_c_toolchain(triple):
         if not emcc or not emxx or not emar:
             fail("wasm32 build needs emcc/em++/emar on PATH "
                  "(install emsdk and run `emsdk activate latest && source emsdk_env.sh`)")
+        # scope: requirement=CC_/CXX_/AR_<triple> pointing at emsdk's emcc/em++/emar
+        # scope: owning-branch=wasm32
+        # scope: supplying-host=every builder that compiles the js-lite track (macOS agent)
+        # scope: fail-without-it=cc-rs falls back to a host compiler that cannot target
+        # scope: wasm32, so whisper.cpp and the core fail to compile/link
         env["CC_" + slug] = emcc
         env["CXX_" + slug] = emxx
         env["AR_" + slug] = emar
@@ -955,6 +966,13 @@ def _cross_c_toolchain(triple):
         ar = bindir / ("llvm-ar.exe" if host_key() == "windows" else "llvm-ar")
         if not cxx.is_file() or not ar.is_file():
             fail("NDK toolchain incomplete under %s (need %s and llvm-ar)" % (bindir, cxx.name))
+        # scope: requirement=NDK-derived CC_/CXX_/AR_<triple>, CMAKE_* and
+        # scope: BINDGEN_EXTRA_CLANG_ARGS_<triple> (ANDROID_NDK_HOME supplies the root)
+        # scope: owning-branch=android-arm64 and android-x64
+        # scope: supplying-host=macOS CI agent (NDK under ANDROID_NDK_HOME); Windows via WSL2
+        # scope: fail-without-it=cc-rs falls back to a host cc (ToolNotFound /
+        # scope: 'stdio.h' file not found) and CMake probes the host compiler, so
+        # scope: whisper.cpp cannot be built for Android
         env["CC_" + slug] = str(clang)
         env["CXX_" + slug] = str(cxx)
         env["AR_" + slug] = str(ar)
@@ -1027,6 +1045,11 @@ def _cross_c_toolchain(triple):
         # cmake but no ninja, while every other non-Windows CMake build in this repo runs
         # on CMake's default `Unix Makefiles` and needs no such tool.
         if host_key() == "windows":
+            # scope: requirement=CMAKE_GENERATOR=Ninja on Windows
+            # scope: owning-branch=android-arm64/android-x64 on a Windows host
+            # scope: supplying-host=Windows agent
+            # scope: fail-without-it=CMake falls back to the Visual Studio generator, which
+            # scope: ignores CMAKE_C/CXX_COMPILER and compiles the Android cross build with MSVC
             env["CMAKE_GENERATOR"] = "Ninja"
         env["ANDROID_ABI"] = abi
         env["ANDROID_PLATFORM"] = "android-24"
@@ -1052,6 +1075,12 @@ def _cross_c_toolchain(triple):
         if missing:
             fail("OHOS SDK toolchain incomplete under OHOS_SDK_ROOT=%s (%s) - missing: %s"
                  % (root, bindir, ", ".join(missing)))
+        # scope: requirement=DevEco-SDK-derived CC_/CXX_/AR_<triple>, CMAKE_* and
+        # scope: BINDGEN_EXTRA_CLANG_ARGS_<triple> (OHOS_SDK_ROOT supplies the root)
+        # scope: owning-branch=ohos-arm64
+        # scope: supplying-host=the agent provisioned with OHOS_SDK_ROOT (Windows agent in this fleet)
+        # scope: fail-without-it=cc-rs falls back to the host cc and the aarch64-linux-ohos
+        # scope: C runtime/headers are not found, so whisper.cpp cannot build
         env["CC_" + slug] = str(clang)
         env["CXX_" + slug] = str(cxx)
         env["AR_" + slug] = str(ar)
@@ -1099,9 +1128,9 @@ def _cross_c_toolchain(triple):
         # where the quoted form is honoured, so the quoted flag is correct there.
         env["BINDGEN_EXTRA_CLANG_ARGS_" + triple] = "%s --target=%s" % (
             _sysroot_flag(sysroot), triple)
-        # Same reason as the android branch: ggml assembles .S files, so CMake probes
-        # CMAKE_ASM_COMPILER — and it looks for a BARE `<triple>-clang` name, which this
-        # SDK does not put on PATH. Without these it dies at `project()` with
+        # ggml assembles .S files for ohos too, so CMake probes CMAKE_ASM_COMPILER —
+        # and it looks for a BARE `<triple>-clang` name, which this SDK does not put on
+        # PATH. Without these it dies at `project()` with
         # "The CMAKE_ASM_COMPILER: <triple>-clang is not a full path and was not found".
         env["ASM"] = str(clang)
         env["CMAKE_ASM_COMPILER"] = _cmake_compiler(clang)
@@ -1141,6 +1170,11 @@ def _cross_c_toolchain(triple):
         # default (Unix Makefiles) is already correct, and a prerequisite must stay
         # inside the host class that needs it.
         if host_key() == "windows":
+            # scope: requirement=CMAKE_GENERATOR=Ninja on Windows
+            # scope: owning-branch=ohos-arm64 on a Windows host
+            # scope: supplying-host=Windows agent
+            # scope: fail-without-it=CMake falls back to the Visual Studio generator, which
+            # scope: ignores CMAKE_C/CXX/ASM_COMPILER and compiles with the host MSVC
             env["CMAKE_GENERATOR"] = "Ninja"
         log("  ohos toolchain: CC=%s sysroot=%s" % (clang.name, sysroot))
 
@@ -1165,9 +1199,19 @@ def cargo_env(base, triple):
             deps / "kylin_audio.js")
     if triple.endswith("-apple-ios"):
         env["IPHONEOS_DEPLOYMENT_TARGET"] = "13.0"
+        # scope: requirement=CMAKE_OSX_DEPLOYMENT_TARGET for the iOS slice
+        # scope: owning-branch=ios-arm64
+        # scope: supplying-host=macOS agent with the iPhoneOS SDK
+        # scope: fail-without-it=whisper-rs-sys' CMake and rustc disagree on the
+        # scope: deployment target and the iOS slice fails to link
         env["CMAKE_OSX_DEPLOYMENT_TARGET"] = "13.0"
     elif triple.endswith("-apple-darwin"):
         env["MACOSX_DEPLOYMENT_TARGET"] = "11.0"
+        # scope: requirement=CMAKE_OSX_DEPLOYMENT_TARGET for the macOS slice
+        # scope: owning-branch=darwin-arm64
+        # scope: supplying-host=macOS agent with the macOS SDK
+        # scope: fail-without-it=whisper-rs-sys' CMake and rustc disagree on the
+        # scope: deployment target and the macOS slice fails to link
         env["CMAKE_OSX_DEPLOYMENT_TARGET"] = "11.0"
     return env
 
@@ -1704,8 +1748,22 @@ def cpp_test(root, platform_slug, config, version):
     if not exe.is_file():
         cpp_build(root, platform_slug, config, version)
         exe = base / "bin" / "c_example"
-    env = {"DYLD_LIBRARY_PATH": str(lib.parent),
-           "LD_LIBRARY_PATH": str(lib.parent)}
+    env = {}
+    if host_key() == "darwin":
+        # scope: requirement=DYLD_LIBRARY_PATH (and LD_LIBRARY_PATH for the same dylib)
+        # scope: owning-branch=darwin-arm64
+        # scope: supplying-host=macOS agent
+        # scope: fail-without-it=dyld cannot resolve the staged libkylin_audio.dylib
+        # scope: ("Library not loaded") and the example exits before its assertions
+        env["DYLD_LIBRARY_PATH"] = str(lib.parent)
+        env["LD_LIBRARY_PATH"] = str(lib.parent)
+    elif host_key() == "linux":
+        # scope: requirement=LD_LIBRARY_PATH for the staged shared object
+        # scope: owning-branch=linux-x64
+        # scope: supplying-host=the Linux agent that runs the C example
+        # scope: fail-without-it=the dynamic loader cannot find libkylin_audio.so and
+        # scope: the example exits before its assertions
+        env["LD_LIBRARY_PATH"] = str(lib.parent)
     run([str(exe)], cwd=REPO_ROOT, env=env)
 
 
