@@ -6,7 +6,7 @@ The **single build entry point** shared by local + CI. The command an engineer r
 The entry point is `scripts/build.py` — there is no `scripts/build.sh` alias and no
 `tools/build.py` variant (Engine §2: the single build entry lives under `scripts/`).
 
-## Subcommands (ScriptContract §2; missing any one is non-compliant)
+## Subcommands (ScriptContract §2; missing any of the six required is non-compliant — only `deps` is optional)
 
 | Call | Purpose | Network |
 |------|---------|:---:|
@@ -256,10 +256,7 @@ The per-language steps here have no separate install / SDK-consumption / packagi
 phase, so `--no-install` / `--no-sdk` / `--no-package` are deliberately **not**
 generated (skill plan B5: switches per B3 resolution).
 
-There is **no `dev` subcommand** in this repo: KylinAudio is a multi-language SDK
-library (no runnable app), so no dev loop is detectable and the optional subcommand
-is omitted rather than shipped as a `fail()` placeholder (ScriptContract §2.6).
-
+`dev` is the `sdk` form: it runs the `DEV_PLAN` build (`cargo build` into `build/<platform>/debug/obj`) and ends at the staged-artifact banner. This is a pure client SDK with no app or service to launch, so `DEV_PLAN.launch` is `None` by declaration.
 ### `--strict` two-tier semantics (ScriptContract §3.4)
 
 | Mode | When toolchain missing | Usage |

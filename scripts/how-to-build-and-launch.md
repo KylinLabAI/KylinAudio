@@ -2,7 +2,7 @@
 
 This guide explains how to rebuild KylinAudio locally and exercise it, for feature verification and daily development.
 
-All commands run from the repository root (the directory that contains `scripts/`). The single cross-platform entry point is `scripts/build.py` (stdlib-only Python 3; macOS / Linux / Windows). There is no `dev` subcommand: KylinAudio is a multi-language **SDK library** (Rust core + C ABI + language bindings), not an application, so "launch" means loading the built native library from an example, a wrapper, or a test harness.
+All commands run from the repository root (the directory that contains `scripts/`). The single cross-platform entry point is `scripts/build.py` (stdlib-only Python 3; macOS / Linux / Windows). KylinAudio is a multi-language **SDK library** (Rust core + C ABI + language bindings), so `dev` uses the `sdk` form: it builds the core and ends at the staged-artifact banner. There is no app or service to launch, so `DEV_PLAN.launch` is `None` by declaration.
 
 ---
 
@@ -178,7 +178,7 @@ Then point `KYLINAUDIO_DIR` at `vendor/kylinaudio`.
 
 ## Key notes
 
-- **No `dev` subcommand.** There is no app and no detectable hot-reload loop; the cheapest daily check is `python3 scripts/build.py test --dry-run`.
+- **`dev` is the `sdk` form, build-only.** It builds the core (debug); `python3 scripts/build.py dev --dry-run` prints the plan with zero side effects. A cheaper daily check for the release gates remains `python3 scripts/build.py test --dry-run`.
 - **`build/` is the only artifact root.** `build/<platform>/<config>/{gen,obj,lib,bin,stage,test,pkg}` plus `build/dist/`; never `target/`, never a second `dist/`. Do not `git add` build output.
 - **Version source** is `kylin_audio.version` (`v0.1.0`), with `Cargo.toml` as the manifest fallback.
 - **Environment variables**: `KYLINAUDIO_LIB` (library file), `KYLINAUDIO_DIR` (pulled package root), `KYLINAUDIO_WHISPER_MODEL` (real-model test gate). There are no ports, daemons, config files or credentials involved.

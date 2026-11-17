@@ -186,8 +186,9 @@ is **not** release evidence.
 
 MIT — see [LICENSE](LICENSE).
 
-There is **no `dev` subcommand** in this repo: KylinAudio is a multi-language SDK
-library (C/C++/Rust engine + bindings — no runnable app), so no dev loop is
-detectable and the optional subcommand is omitted rather than shipped as a
-`fail()` placeholder (ScriptContract §2.6). A cheap daily check:
+KylinAudio is a multi-language SDK library (C/C++/Rust engine + bindings), so `dev`
+uses the `sdk` form: it builds the Rust core (debug) and ends at the staged-artifact
+banner. There is no app or service to launch, so `DEV_PLAN.launch` is `None` by
+declaration. `python3 scripts/build.py dev --dry-run` prints the plan and executes
+nothing. A cheap daily check for the release gates remains
 `python3 scripts/build.py test --dry-run` (print commands, zero side effects).
