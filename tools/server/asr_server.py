@@ -24,7 +24,7 @@ Engine selection (D2 / D3):
 
 Run:
     pip install -r tools/server/requirements.txt
-    python tools/server/asr_server.py            # 0.0.0.0:8081
+    python tools/server/asr_server.py            # 0.0.0.0:9620
 
 Endpoints:
     GET  /health      → 200 (readiness probe)
@@ -245,7 +245,7 @@ def _verbose_json(result, language: str) -> dict:
 
 def main() -> None:
     host = os.environ.get("KYLINAUDIO_HOST", "0.0.0.0")
-    port = int(os.environ.get("KYLINAUDIO_PORT", "8081"))
+    port = int(os.environ.get("KYLINAUDIO_PORT", "9620"))
     logger.info("KylinAudio ASR server listening on %s:%d", host, port)
     uvicorn.run(app, host=host, port=port, log_level="info")
 

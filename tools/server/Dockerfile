@@ -6,7 +6,7 @@
 # deterministic Demo transcripts.
 #
 # Build (CPU, default):  docker build -t kylin-audio-server -f tools/server/Dockerfile .
-# Run (CPU):             docker run --rm -p 8081:8081 \
+# Run (CPU):             docker run --rm -p 9620:9620 \
 #                          -v /models:/models -e KYLINAUDIO_WHISPER_MODEL=/models/ggml-base.bin \
 #                          kylin-audio-server
 #
@@ -17,7 +17,7 @@
 #   docker build --build-arg GPU=1 \
 #                --build-arg BUILDER_BASE=nvidia/cuda:12.4.1-devel-ubuntu22.04 \
 #                -t kylin-audio-server-gpu -f tools/server/Dockerfile .
-#   docker run --gpus all --rm -p 8081:8081 \
+#   docker run --gpus all --rm -p 9620:9620 \
 #     -v /models:/models -e KYLINAUDIO_WHISPER_MODEL=/models/ggml-base.bin \
 #     kylin-audio-server-gpu
 
@@ -57,6 +57,6 @@ COPY tools/server/ /app/tools/server/
 COPY wrappers/python/ /app/wrappers/python/
 ENV KYLINAUDIO_LANGUAGE=zh
 ENV KYLINAUDIO_HOST=0.0.0.0
-ENV KYLINAUDIO_PORT=8081
-EXPOSE 8081
+ENV KYLINAUDIO_PORT=9620
+EXPOSE 9620
 CMD ["python", "/app/tools/server/asr_server.py"]
