@@ -8,8 +8,8 @@ license = "MIT OR Apache-2.0"
 # kylin-sdk-architecture.md §4: a language wrapper contains ZERO recognition
 # logic — it only binds the prebuilt `libkylin_audio` cdylib. There is therefore
 # NO dependency on the core source tree: the crate loads the binary at runtime
-# from $KYLINAUDIO_LIB, the local `build/` tree, the published `vendor/` dir, or
-# the system linker (the same resolution order as the other wrappers).
+# from the app-owned bundle, the local `build/` tree or the published `vendor/` dir.
+# No system-library fallback is used.
 [dependencies]
 libloading = "0.8"
 

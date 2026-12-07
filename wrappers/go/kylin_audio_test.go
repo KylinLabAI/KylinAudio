@@ -5,11 +5,9 @@ import (
 	"testing"
 )
 
-// Exercises the unified capability API against a staged libkylin_audio:
-//
-//	CGO_CFLAGS="-I<repo>/core/local/include" \
-//	CGO_LDFLAGS="-L<repo>/build/darwin-x64/release/bin -lkylin_audio" \
-//	go test ./...
+// Exercises the unified capability API against a staged libkylin_audio.
+// The per-architecture cgo directives link the exact app-owned module from
+// build/<platform>/release/lib; no CGO_LDFLAGS is needed.
 func TestCapabilitiesAdvertiseTts(t *testing.T) {
 	var caps struct {
 		Capabilities []string            `json:"capabilities"`

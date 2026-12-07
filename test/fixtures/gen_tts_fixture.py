@@ -6,7 +6,7 @@ rate always produce the same frame count, so ``test/test_tts_fixture.py`` can pi
 the structure (decodability, sample rate, duration) without pinning platform float
 bits.
 
-Requires a built native library — point ``KYLINAUDIO_LIB`` at it, or build first:
+Requires a built native library staged in the app-owned bundle, or build first:
 
     python3 test/fixtures/gen_tts_fixture.py
 """

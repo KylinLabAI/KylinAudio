@@ -13,7 +13,9 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 E2E_DIR = REPO_ROOT / "test" / "e2e"
 sys.path.insert(0, str(REPO_ROOT / "test" / "tools"))
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
 import sdk_contract as contract  # noqa: E402
+import module_contract as modules  # noqa: E402
 
 
 def _load(path):
@@ -97,7 +99,7 @@ def test_results_and_environment_reports_are_separate(tmp_path):
 def test_external_consumer_guard_fails_closed():
     contract.assert_external_consumer("artifact-cli install --frozen")
     for bad in ("../../core/local/anything", "wrappers/python/kylin_audio.py",
-                "#include <kylin_audio.h>", "export KYLINAUDIO_LIB=/tmp/a.so",
+                "#include <kylin_audio.h>", "third_party/whisper.cpp",
                 "build/windows-x64/release/bin"):
         with pytest.raises(contract.ContractError):
             contract.assert_external_consumer(bad, "bad.json")
@@ -206,3 +208,53 @@ def test_compare_gate_rejects_empty_and_invalid_goldens(tmp_path):
 
 def test_contract_self_check_is_green():
     assert RUN.main(["--self-check"]) == RUN.EXIT_OK
+
+
+def test_module_locator_env_is_ignored_and_explicit_path_is_exclusive(monkeypatch, tmp_path):
+    bundle_root = tmp_path / "bundle"
+    bundle_root.mkdir()
+    env_lib = tmp_path / "env" / "kylin_audio.dll"
+    env_lib.parent.mkdir()
+    env_lib.write_bytes(b"")
+    monkeypatch.setenv("KYLINAUDIO_LIB", str(env_lib))
+    monkeypatch.setenv("NODE_PATH", str(tmp_path))
+
+    with pytest.raises(modules.ContractError) as exc:
+        modules.resolve_library(root=bundle_root, platform_slug="windows-x64")
+    assert str(env_lib) not in str(exc.value), "resolver used KYLINAUDIO_LIB"
+
+    explicit = tmp_path / "explicit.dll"
+    explicit.write_bytes(b"")
+    assert modules.resolve_library(explicit_path=explicit, root=bundle_root,
+                                   platform_slug="windows-x64") == explicit.resolve()
+
+    missing = tmp_path / "missing.dll"
+    with pytest.raises(modules.ContractError) as exc:
+        modules.resolve_library(explicit_path=missing, root=bundle_root,
+                                platform_slug="windows-x64")
+    assert str(missing) in str(exc.value)
+
+
+def test_e2e_app_rpath_covers_staged_and_adjacent_layouts():
+    source = (REPO_ROOT / "examples" / "e2e_app" / "build.rs").read_text(encoding="utf-8")
+    assert '"$ORIGIN"' in source and '"$ORIGIN/../lib"' in source
+    assert '"@loader_path"' in source and '"@loader_path/../lib"' in source
+
+
+def test_ios_native_file_matches_xcframework_install_path():
+    module = modules.get_module("kylinaudio-core")
+    native = modules.native_file("ios-arm64")
+    assert native == "libkylin_audio.a"
+    assert "KylinAudio.xcframework/ios-arm64/" + native in module["install_path"]
+    assert "static link" in module["runtime_resolver"]
+
+
+def test_go_wrapper_links_exact_app_owned_module_paths():
+    source = (REPO_ROOT / "wrappers" / "go" / "kylin_audio.go").read_text(encoding="utf-8")
+    assert "-lkylin_audio" not in source, "bare -l name permits a system fallback"
+    for slug in ("linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "windows-x64"):
+        assert slug in source, "%s has no explicit module path" % slug
+    for directive in ("#cgo linux,amd64 LDFLAGS:", "#cgo linux,arm64 LDFLAGS:",
+                      "#cgo darwin,amd64 LDFLAGS:", "#cgo darwin,arm64 LDFLAGS:",
+                      "#cgo windows,amd64 LDFLAGS:"):
+        assert directive in source

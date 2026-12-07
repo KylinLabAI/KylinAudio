@@ -53,17 +53,12 @@ explicitly. It is never part of the privacy-first default chain.
 
 ## Library resolution
 
-`kylin_audio` finds `libkylin_audio` in this order (see `_find_library`):
-
-1. `KYLINAUDIO_LIB` env var (explicit lib override),
-2. `KYLINAUDIO_DIR` — the published package root (set via
-   `export KYLINAUDIO_DIR="$(pwd)/vendor/kylinaudio"` after
-   `python3 ../../scripts/pull-kylinaudio.py` from the repo root),
-3. `<repo>/vendor/kylinaudio/` — the binary linked there by `kyart install`
-   (artifact-cli pull; `DEFAULT_LINK_DIR`); the legacy `wrappers/python/vendor/`
-   is also scanned,
-4. the local build tree `build/<platform>/<config>/{bin,stage/lib,lib}` (contributor-only),
-5. the system linker search path.
+`kylin_audio` resolves the native module only from app-owned bundle paths: an
+explicit call-site path passed to `kylin_audio.configure(library_path=...)`, the
+published package slot, `<repo>/vendor/kylinaudio/`, and the local
+`build/<platform>/<config>/{bin,stage/lib,lib}` tree for contributors. There is
+no environment lookup and no system-library fallback; a missing module fails
+with the searched bundle paths in the error message.
 
 ## Build & test
 

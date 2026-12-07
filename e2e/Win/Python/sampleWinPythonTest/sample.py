@@ -55,20 +55,40 @@ def repo_root() -> Path:
 
 sys.path.insert(0, str(repo_root() / "wrappers" / "python"))
 _LOAD_ERROR = ""
+
+
+class _UnavailableCore:
+    """Surface the real load error from every case that touches the core."""
+
+    def __getattr__(self, name):
+        raise RuntimeError("core library not loaded: %s" % _LOAD_ERROR)
+
+
+def _mark_unavailable(exc):
+    global _LOAD_ERROR, kylin_audio, impl
+    _LOAD_ERROR = "%s: %s" % (type(exc).__name__, exc)
+    kylin_audio = None
+    impl = _UnavailableCore()
+
+
 try:
     import kylin_audio  # noqa: E402
     import kylin_audio.kylin_audio as impl  # noqa: E402
 except Exception as exc:  # noqa: BLE001 - a load failure is the ABI-01 case failure
-    _LOAD_ERROR = "%s: %s" % (type(exc).__name__, exc)
-    kylin_audio = None
+    _mark_unavailable(exc)
 
-    class _UnavailableCore:
-        """Surface the real load error from every case that touches the core."""
+def _library_argument() -> str:
+    if "--library" in sys.argv:
+        index = sys.argv.index("--library")
+        if index + 1 < len(sys.argv):
+            return sys.argv[index + 1]
+    return ""
 
-        def __getattr__(self, name):
-            raise RuntimeError("core library not loaded: %s" % _LOAD_ERROR)
-
-    impl = _UnavailableCore()
+if _library_argument():
+    try:
+        kylin_audio.configure(library_path=_library_argument())
+    except Exception as exc:  # noqa: BLE001 - a bad explicit path is ABI-01 failure
+        _mark_unavailable(exc)
 
 
 def fixture_pcm() -> list:

@@ -243,3 +243,27 @@ def test_run_helper_reports_unresolved_published_bytes_as_environment_failure():
                      "--app", "sampleWinGoTest"]) == RUN.EXIT_ENVIRONMENT
     # A pin that disagrees with the committed lock is a setup failure, never a pass.
     assert RUN.main(["--version", "v9.9.9"]) == RUN.EXIT_ENVIRONMENT
+
+
+def test_module_contract_is_complete_and_env_free():
+    spec = importlib.util.spec_from_file_location(
+        "module_contract", REPO_ROOT / "scripts" / "module_contract.py")
+    modules = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modules)
+    doc = modules.load_contract()
+    required = [
+        "id", "version_pin", "platform_slices", "binding", "native_file",
+        "dev_materialization_path", "build_stage_path", "install_path",
+        "runtime_resolver", "integrity_proof",
+    ]
+    assert doc["modules"]
+    for entry in doc["modules"]:
+        for field in required:
+            assert entry.get(field) not in (None, "", []), (entry.get("id"), field)
+        for slug in entry.get("platform_slices", []):
+            assert modules.native_file(slug, entry["id"]), (entry.get("id"), slug)
+        assert not re.search(r"/usr/lib|/usr/local/lib|System32|system linker",
+                             " ".join(str(entry.get(f)) for f in required), re.I)
+    assert {"KYLINAUDIO_DIR", "KYLINAUDIO_LIB", "KYLINAUDIO_LIB_DIR",
+            "DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH", "NODE_PATH"} <= set(
+        doc["environment_policy"]["forbidden_module_locators"])

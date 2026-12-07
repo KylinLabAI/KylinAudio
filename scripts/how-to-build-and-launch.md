@@ -28,7 +28,8 @@ Steps performed:
 1. `cargo build --profile release --target <triple>` with `CARGO_TARGET_DIR` redirected into `build/<platform>/release/obj`
 2. C header + shared/static library staged into `build/<platform>/release/{lib,stage}`
 3. Python wheel built by `pip wheel` into `build/<platform>/release/pkg/`
-4. The script prints `KYLINAUDIO_LIB=<path to the built library file>`
+4. The script prints the staged native module path under
+   `build/<platform>/<config>/{bin,stage/lib,lib}`
 
 Key parameters:
 
@@ -109,7 +110,10 @@ Then point `KYLINAUDIO_WHISPER_MODEL` at the absolute path of that file.
 
 `WhisperASR` also resolves `<repo>/models/whisper/ggml-{size}.bin` by convention, or accepts `model_path=` explicitly.
 
-Library resolution order in the wrappers: `KYLINAUDIO_LIB` (a file) → the assembled store slot `<version>/lib/<slug>/` next to the published wrapper → `KYLINAUDIO_DIR` (package root) → `<repo>/vendor/kylinaudio/` → `wrappers/python/vendor/` → `build/<platform>/<config>/{bin,stage/lib,lib}` → system linker.
+Wrappers resolve native modules only from app-owned bundle paths: an explicit
+call-site path where supported, the package slot `<version>/lib/<slug/>`,
+`<repo>/vendor/kylinaudio/`, and `build/<platform>/<config>/{bin,stage/lib,lib}`.
+No module-location environment variable is read and no system fallback is used.
 
 ### C example (direct C ABI, no wrapper)
 
@@ -170,7 +174,7 @@ Consumers do not build from source; they pull the published artifact:
 python3 scripts/pull-kylinaudio.py
 ```
 
-Then point `KYLINAUDIO_DIR` at `vendor/kylinaudio`.
+The pull stages the native module under `vendor/kylinaudio`; no environment setup is needed.
 
 `kylinaudio@v0.1.0` is published in KylinArtifacts with two assets (`python-any` and `windows-x64`). The pull therefore resolves on `windows-x64`; on other host slugs (e.g. `darwin-arm64`) it finds no matching asset and you build from source instead. `kylinartifacts.lock` is created by the pull and gitignored — never committed.
 
@@ -181,7 +185,9 @@ Then point `KYLINAUDIO_DIR` at `vendor/kylinaudio`.
 - **`dev` is the `sdk` form, build-only.** It builds the core (debug); `python3 scripts/build.py dev --dry-run` prints the plan with zero side effects. A cheaper daily check for the release gates remains `python3 scripts/build.py test --dry-run`.
 - **`build/` is the only artifact root.** `build/<platform>/<config>/{gen,obj,lib,bin,stage,test,pkg}` plus `build/dist/`; never `target/`, never a second `dist/`. Do not `git add` build output.
 - **Version source** is `kylin_audio.version` (`v0.1.0`), with `Cargo.toml` as the manifest fallback.
-- **Environment variables**: `KYLINAUDIO_LIB` (library file), `KYLINAUDIO_DIR` (pulled package root), `KYLINAUDIO_WHISPER_MODEL` (real-model test gate). There are no ports, daemons, config files or credentials involved.
+- **Environment variables**: `KYLINAUDIO_WHISPER_MODEL` (real-model test gate) only.
+  Native modules are never located through environment variables. There are no ports,
+  daemons, config files or credentials involved.
 - **Runtime files** must go to the system temp directory, never into the repository tree.
 - **Caveats found while writing this doc**:
   - `README.md` tells you to run `cd wrappers/python && python3 examples/python_example/main.py`, but that file lives under `examples/python_example/`; use the `PYTHONPATH` invocation in §3.

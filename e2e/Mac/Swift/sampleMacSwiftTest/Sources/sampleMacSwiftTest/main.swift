@@ -16,7 +16,7 @@
 //  The 20-case cross-language E2E set (projects/plan/sdk-wrapper-e2e-plan.md
 //  §5.2) for macOS. The `CKylinAudio` system-library target exposes
 //  `kylin_audio.h`; the executable links the shipped `libkylin_audio.dylib`
-//  (`KYLINAUDIO_LIB_DIR` supplies `-L` and the rpath), so an undefined export is
+//  (the bundle-relative lib/ directory supplies `-L` and the rpath), so an undefined export is
 //  a link error, not a silent runtime miss.
 //
 //  Output: one JSON object per case on stdout, then the terminal summary. The

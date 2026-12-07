@@ -178,8 +178,8 @@ def main() -> int:
     gradle_env["ANDROID_HOME"] = str(sdk)
     gradle_env["ANDROID_SDK_ROOT"] = str(sdk)
     gradle_env["KYLIN_SAMPLE_BUILD_DIR"] = str(build_dir)
-    gradle_env["KYLINAUDIO_JNILIBS"] = str(jnilibs)
-    code = run([gradle, "-p", str(PROJECT), ":assembleDebug", "--no-daemon"],
+    code = run([gradle, "-p", str(PROJECT),
+                "-PkylinJniLibs=%s" % jnilibs, ":assembleDebug", "--no-daemon"],
                cwd=PROJECT, env=gradle_env).returncode
     if code != 0:
         raise SystemExit("gradle assembleDebug failed")

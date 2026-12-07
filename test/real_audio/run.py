@@ -28,8 +28,8 @@ with a per-case reason and counted separately. The summary always prints
 ``passed / skipped / failed`` as three distinct numbers, and a run with skips
 says so explicitly. Skipped cases are not passes.
 
-CI hosts must set ``KYLINAUDIO_AUDIO_DATA`` and ``KYLINAUDIO_LIB``; locally, an
-unprovisioned checkout is expected to show skips.
+CI hosts must set ``KYLINAUDIO_AUDIO_DATA`` and stage the built library in the
+app-owned bundle; locally, an unprovisioned checkout is expected to show skips.
 
 Usage
 -----
@@ -55,9 +55,12 @@ import wave
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPTS = REPO_ROOT / "scripts"
+if str(_SCRIPTS) not in __import__("sys").path:
+    __import__("sys").path.insert(0, str(_SCRIPTS))
+import module_contract as modules  # noqa: E402
 
 CORPUS_ENV = "KYLINAUDIO_AUDIO_DATA"
-LIB_ENV = "KYLINAUDIO_LIB"
 
 ENCODING_PCM_S16LE = 0
 ENCODING_WAV = 1
@@ -129,22 +132,13 @@ def _platform_slug() -> str:
 
 
 def resolve_library() -> Path:
-    """Resolve the built cdylib: explicit `KYLINAUDIO_LIB`, else `build/<p>/<c>/`."""
-    explicit = os.environ.get(LIB_ENV, "").strip()
-    if explicit:
-        path = Path(explicit)
-        if not path.is_file():
-            raise EnvironmentFailure("%s=%s is not a file" % (LIB_ENV, explicit))
-        return path
-    slug = _platform_slug()
-    for sub in ("lib", "bin", "stage/lib"):
-        candidate = REPO_ROOT / "build" / slug / "release" / sub / _lib_name()
-        if candidate.is_file():
-            return candidate
-    raise EnvironmentFailure(
-        "no built library found under build/%s/release/; build it "
-        "(`python scripts/build.py build ...`) or set %s" % (slug, LIB_ENV)
-    )
+    """Resolve the built cdylib from the app-owned bundle only."""
+    try:
+        return modules.resolve_library(root=REPO_ROOT)
+    except modules.ContractError as exc:
+        raise EnvironmentFailure(str(exc)) from exc
+
+
 
 
 class Library:

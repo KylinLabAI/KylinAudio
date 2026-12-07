@@ -4,7 +4,7 @@
 Run after building the core:
 
     python scripts/build.py build --lang rust --platform <host-slug>
-    KYLINAUDIO_LIB=<path-to-kylin_audio.dll> python examples/tts_example/main.py "你好，世界"
+    python examples/tts_example/main.py "你好，世界"
 
 The output file is written under the system temp folder (never the repo).
 """

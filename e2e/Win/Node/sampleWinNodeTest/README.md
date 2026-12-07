@@ -9,22 +9,22 @@ contract from `e2e/contract.json`.
 ```bash
 cd e2e/Win/Node/sampleWinNodeTest
 npm install koffi@2.9.0   # no lockfile committed
-KYLINAUDIO_LIB=../../../../build/windows-x64/release/bin/kylin_audio.dll \
   node index.js
 ```
 
-The conformance harness installs `koffi` into the temp folder and injects
-`NODE_PATH`, so no build artifacts or `node_modules` land in the repo.
+The conformance harness installs `koffi` into the app-owned temp bundle and
+resolves it from the calling JavaScript module; no build artifacts or
+`node_modules` land in the repo and no module-location variable is injected.
 
-## Library resolution
+## Native module resolution
 
-`kylin_audio` is loaded at runtime in the architecture §8 order:
-
-1. `KYLINAUDIO_LIB` — file, or a directory containing the platform library.
-2. `KYLINAUDIO_DIR` — package root (`<dir>/<lib>`, `<dir>/lib/<lib>`,
-   `<dir>/lib/<platform>/<lib>`).
-3. `<repo>/build/<platform>/release/{bin,stage/lib,lib}/<lib>`.
-4. The platform loader path (bare library name).
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.
 
 ## Output
 

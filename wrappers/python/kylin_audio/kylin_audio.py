@@ -17,7 +17,6 @@ logic — all computation must live in the core).
 """
 import abc
 import ctypes
-import ctypes.util
 import json
 import logging
 import os
@@ -60,146 +59,134 @@ BACKEND_UNAVAILABLE = 1
 _KYLIN_SEGMENT_TEXT_CAP = 256
 
 
+_EXPLICIT_LIBRARY_PATH = ""
+
+
+def configure(*, library_path=""):
+    """Select an explicit native module path before the first FFI call.
+
+    This is a call-site argument, not an environment contract. A wrong path is
+    authoritative and fails closed; there is no fallback to another bundle.
+    """
+    global _EXPLICIT_LIBRARY_PATH
+    if not library_path:
+        _EXPLICIT_LIBRARY_PATH = ""
+        return
+    resolved = os.path.abspath(library_path)
+    if not os.path.isfile(resolved):
+        raise RuntimeError("explicit native module path does not exist: %s" % resolved)
+    _EXPLICIT_LIBRARY_PATH = resolved
+
+
 def _find_library():
     name = _LIB_BASENAME.get(sys.platform)
     if name is None:
         raise RuntimeError("Unsupported platform: %s" % sys.platform)
     here = os.path.dirname(os.path.abspath(__file__))
-    # here == <repo>/wrappers/python/kylin_audio ; repo root is three levels up.
-    #
-    # Resolution order (consume-kylin-sdk skill — env contract first, then the
-    # published binary, and only then a local source build):
-    #   KYLINAUDIO_LIB  -> explicit native lib file (override)
-    #   KYLINAUDIO_DIR  -> published package root (exported by scripts/pull-kylinaudio.py)
-    #   <repo>/vendor/<product>/        -> artifact-cli pull (DEFAULT_LINK_DIR)
-    #   <repo>/wrappers/python/vendor/  -> legacy wrapper-local pull location
-    #   <repo>/build/...                -> local dev build (contributor-only)
-    #   system linker search path
-    # `dist/` was the pre-migration root and is intentionally NOT probed.
-    override = os.environ.get("KYLINAUDIO_LIB")
-    if override and not os.path.exists(override):
-        # An explicitly configured library is authoritative: never fall back to a
-        # different build (a wrong deployment path must fail loudly, not report
-        # green against an unrelated artifact).
-        raise FileNotFoundError(
-            "KYLINAUDIO_LIB does not exist: %s" % override)
+    repo_root = os.path.normpath(os.path.join(here, "..", "..", ".."))
     candidates = []
-    if override:
-        candidates.append(override)
-    # ASSEMBLED version root (layered model / A'): this binding is published at
-    # <version>/python/, and the store assembles the core slice for THIS host at
-    # <version>/lib/<slug>/ — two levels up from here. This is the primary
-    # location now that the wrapper is thin.
+    if _EXPLICIT_LIBRARY_PATH:
+        candidates.append(_EXPLICIT_LIBRARY_PATH)
+    # App-owned package slots. No environment variable participates in lookup.
     slug = _store_slug()
     if slug:
         candidates.append(os.path.normpath(
             os.path.join(here, "..", "..", "lib", slug, name)))
-    repo_root = os.path.join(here, "..", "..", "..")
-    # 1) Explicit package-root dir (skill contract var, printed by the pull script).
-    pkg_dir = os.environ.get("KYLINAUDIO_DIR")
-    if pkg_dir:
-        candidates.append(os.path.join(pkg_dir, name))
-        if os.path.isdir(pkg_dir):
-            for entry in sorted(os.listdir(pkg_dir)):
-                if entry.startswith("."):
-                    continue
-                candidates.append(os.path.join(pkg_dir, entry, name))
-    # 2) Repo-root vendor — where `kyart install` links the package
-    #    (DEFAULT_LINK_DIR = "vendor"); takes priority over the local dev tree.
     vendor_root = os.path.join(repo_root, "vendor")
     if os.path.isdir(vendor_root):
         for entry in sorted(os.listdir(vendor_root)):
             if entry.startswith("."):
                 continue
-            candidates.append(os.path.join(vendor_root, entry, name))
             entry_dir = os.path.join(vendor_root, entry)
-            if os.path.isdir(entry_dir):
-                for sub in sorted(os.listdir(entry_dir)):
-                    if sub.startswith("."):
-                        continue
-                    candidates.append(os.path.join(entry_dir, sub, name))
-                    # A' layout: the core slice sits one level deeper, under
-                    # lib/<os>-<arch>/ inside the version directory.
-                    if sub == "lib":
-                        for plat in sorted(os.listdir(os.path.join(entry_dir, sub))):
-                            if plat.startswith("."):
-                                continue
-                            candidates.append(
-                                os.path.join(entry_dir, sub, plat, name))
-    # 3) Wrapper-local vendor (legacy location) for published consumers.
-    vendor_dir = os.path.join(here, "..", "vendor")
+            candidates.extend([
+                os.path.join(entry_dir, name),
+                os.path.join(entry_dir, "lib", name),
+                os.path.join(entry_dir, "bin", name),
+            ])
+            if slug:
+                candidates.append(os.path.join(entry_dir, "lib", slug, name))
+    vendor_dir = os.path.normpath(os.path.join(here, "..", "vendor"))
     if os.path.isdir(vendor_dir):
         for entry in sorted(os.listdir(vendor_dir)):
-            if entry.startswith("."):
-                continue
-            candidates.append(os.path.join(vendor_dir, entry, name))
-    # 4) Local dev build tree (OutputFolder §0): contributor-only fallback.
+            if not entry.startswith("."):
+                candidates.append(os.path.join(vendor_dir, entry, name))
     build_root = os.path.join(repo_root, "build")
-    candidates.extend([os.path.join(build_root, sub, name)
-                       for sub in (os.path.join("darwin-arm64", "release"),
-                                   os.path.join("darwin-x64", "release"),
-                                   os.path.join("linux-x64", "release"),
-                                   os.path.join("linux-arm64", "release"),
-                                   os.path.join("windows-x64", "release"))])
     if os.path.isdir(build_root):
-        for entry in sorted(os.listdir(build_root)):
-            if entry.startswith("."):
-                continue
+        entries = [slug] if slug else []
+        entries += [entry for entry in sorted(os.listdir(build_root))
+                    if not entry.startswith(".") and entry not in entries]
+        for entry in entries:
             for config in ("release", "debug"):
-                for sub in ("bin", "stage/lib", "lib"):
+                for sub in ("bin", os.path.join("stage", "lib"), "lib"):
                     candidates.append(
                         os.path.join(build_root, entry, config, sub, name))
-    candidates.append(name)  # system search path
-    for c in candidates:
-        if c and os.path.exists(c):
-            return c
-    # System dirs (e.g. /usr/local/lib) are invisible to os.path.exists — ask
-    # the dynamic linker (ldconfig cache) before giving up.
-    found = ctypes.util.find_library("kylin_audio")
-    if found:
-        return found
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate):
+            return os.path.abspath(candidate)
+    searched = "\n  ".join(candidates)
     raise RuntimeError(
-        "Could not find %s. Pull the published SDK: `python3 scripts/pull-kylinaudio.py` "
-        "(or build locally: `python3 scripts/build.py build --lang rust --version <v> --strict`)."
-        % name
+        "Could not find the app-owned native module %s. Stage it with "
+        "`python3 scripts/build.py build --lang rust ...` or "
+        "`python3 scripts/pull-kylinaudio.py`, or pass an explicit path via "
+        "kylin_audio.configure(library_path=...). Searched:\n  %s" % (name, searched)
     )
 
 
-_LIB = ctypes.CDLL(_find_library())
+_SIGNATURES = {}
 
-_LIB.kylin_audio_vad_create.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
-_LIB.kylin_audio_vad_create.restype = ctypes.c_void_p
-_LIB.kylin_audio_vad_destroy.argtypes = [ctypes.c_void_p]
-_LIB.kylin_audio_vad_destroy.restype = None
-_LIB.kylin_audio_vad_detect.argtypes = [
+
+class _LazyLibrary:
+    """Defer CDLL loading until the first FFI call so configure() can be used."""
+
+    def __init__(self):
+        self._handle = None
+
+    def __getattr__(self, name):
+        if self._handle is None:
+            self._handle = ctypes.CDLL(_find_library())
+            for func_name, signature in _SIGNATURES.items():
+                func = getattr(self._handle, func_name, None)
+                if func is not None:
+                    for field, value in signature.items():
+                        setattr(func, field, value)
+        return getattr(self._handle, name)
+
+
+_LIB = _LazyLibrary()
+
+_SIGNATURES.setdefault("kylin_audio_vad_create", {})["argtypes"] = [ctypes.c_char_p, ctypes.c_char_p]
+_SIGNATURES.setdefault("kylin_audio_vad_create", {})["restype"] = ctypes.c_void_p
+_SIGNATURES.setdefault("kylin_audio_vad_destroy", {})["argtypes"] = [ctypes.c_void_p]
+_SIGNATURES.setdefault("kylin_audio_vad_destroy", {})["restype"] = None
+_SIGNATURES.setdefault("kylin_audio_vad_detect", {})["argtypes"] = [
     ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_int, ctypes.c_int,
     ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64), ctypes.c_int,
 ]
-_LIB.kylin_audio_vad_detect.restype = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_vad_detect", {})["restype"] = ctypes.c_int
 
-_LIB.kylin_audio_asr_create.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
-_LIB.kylin_audio_asr_create.restype = ctypes.c_void_p
-_LIB.kylin_audio_asr_destroy.argtypes = [ctypes.c_void_p]
-_LIB.kylin_audio_asr_destroy.restype = None
-_LIB.kylin_audio_asr_recognize.argtypes = [
+_SIGNATURES.setdefault("kylin_audio_asr_create", {})["argtypes"] = [ctypes.c_char_p, ctypes.c_char_p]
+_SIGNATURES.setdefault("kylin_audio_asr_create", {})["restype"] = ctypes.c_void_p
+_SIGNATURES.setdefault("kylin_audio_asr_destroy", {})["argtypes"] = [ctypes.c_void_p]
+_SIGNATURES.setdefault("kylin_audio_asr_destroy", {})["restype"] = None
+_SIGNATURES.setdefault("kylin_audio_asr_recognize", {})["argtypes"] = [
     ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_int, ctypes.c_int,
     ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(ctypes.c_float),
 ]
-_LIB.kylin_audio_asr_recognize.restype = ctypes.c_int
-_LIB.kylin_audio_asr_recognize_stream.argtypes = [
+_SIGNATURES.setdefault("kylin_audio_asr_recognize", {})["restype"] = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_asr_recognize_stream", {})["argtypes"] = [
     ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_int, ctypes.c_int,
     ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int64), ctypes.c_int,
     ctypes.POINTER(ctypes.c_float),
 ]
-_LIB.kylin_audio_asr_recognize_stream.restype = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_asr_recognize_stream", {})["restype"] = ctypes.c_int
 
-_LIB.kylin_audio_asr_probe.argtypes = [ctypes.c_int]
-_LIB.kylin_audio_asr_probe.restype = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_asr_probe", {})["argtypes"] = [ctypes.c_int]
+_SIGNATURES.setdefault("kylin_audio_asr_probe", {})["restype"] = ctypes.c_int
 
 # Detailed-error interface (kylin-sdk-architecture.md §2.2): read the last core
 # error after any function returns an error code.
-_LIB.kylin_audio_last_error.argtypes = [ctypes.c_char_p, ctypes.c_int]
-_LIB.kylin_audio_last_error.restype = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_last_error", {})["argtypes"] = [ctypes.c_char_p, ctypes.c_int]
+_SIGNATURES.setdefault("kylin_audio_last_error", {})["restype"] = ctypes.c_int
 
 
 class _C_KylinSegment(ctypes.Structure):
@@ -211,40 +198,40 @@ class _C_KylinSegment(ctypes.Structure):
     ]
 
 
-_LIB.kylin_audio_asr_recognize_v2.argtypes = [
+_SIGNATURES.setdefault("kylin_audio_asr_recognize_v2", {})["argtypes"] = [
     ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_int, ctypes.c_int,
     ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int64),
     ctypes.POINTER(_C_KylinSegment), ctypes.c_int,
 ]
-_LIB.kylin_audio_asr_recognize_v2.restype = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_asr_recognize_v2", {})["restype"] = ctypes.c_int
 
 # Streaming API (P4: true streaming / incremental recognition).
-_LIB.kylin_audio_vad_stream_create.argtypes = [ctypes.c_char_p]
-_LIB.kylin_audio_vad_stream_create.restype = ctypes.c_void_p
-_LIB.kylin_audio_vad_stream_destroy.argtypes = [ctypes.c_void_p]
-_LIB.kylin_audio_vad_stream_destroy.restype = None
-_LIB.kylin_audio_vad_stream_feed.argtypes = [
+_SIGNATURES.setdefault("kylin_audio_vad_stream_create", {})["argtypes"] = [ctypes.c_char_p]
+_SIGNATURES.setdefault("kylin_audio_vad_stream_create", {})["restype"] = ctypes.c_void_p
+_SIGNATURES.setdefault("kylin_audio_vad_stream_destroy", {})["argtypes"] = [ctypes.c_void_p]
+_SIGNATURES.setdefault("kylin_audio_vad_stream_destroy", {})["restype"] = None
+_SIGNATURES.setdefault("kylin_audio_vad_stream_feed", {})["argtypes"] = [
     ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_int, ctypes.c_int,
     ctypes.POINTER(ctypes.c_int64), ctypes.POINTER(ctypes.c_int64), ctypes.c_int,
 ]
-_LIB.kylin_audio_vad_stream_feed.restype = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_vad_stream_feed", {})["restype"] = ctypes.c_int
 
-_LIB.kylin_audio_asr_stream_create.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
-_LIB.kylin_audio_asr_stream_create.restype = ctypes.c_void_p
-_LIB.kylin_audio_asr_stream_destroy.argtypes = [ctypes.c_void_p]
-_LIB.kylin_audio_asr_stream_destroy.restype = None
-_LIB.kylin_audio_asr_stream_feed.argtypes = [
+_SIGNATURES.setdefault("kylin_audio_asr_stream_create", {})["argtypes"] = [ctypes.c_char_p, ctypes.c_char_p]
+_SIGNATURES.setdefault("kylin_audio_asr_stream_create", {})["restype"] = ctypes.c_void_p
+_SIGNATURES.setdefault("kylin_audio_asr_stream_destroy", {})["argtypes"] = [ctypes.c_void_p]
+_SIGNATURES.setdefault("kylin_audio_asr_stream_destroy", {})["restype"] = None
+_SIGNATURES.setdefault("kylin_audio_asr_stream_feed", {})["argtypes"] = [
     ctypes.c_void_p, ctypes.POINTER(ctypes.c_int16), ctypes.c_int, ctypes.c_int,
     ctypes.c_char_p, ctypes.c_int,
 ]
-_LIB.kylin_audio_asr_stream_feed.restype = ctypes.c_int
-_LIB.kylin_audio_asr_stream_partial.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
-_LIB.kylin_audio_asr_stream_partial.restype = ctypes.c_int
-_LIB.kylin_audio_asr_stream_finalize.argtypes = [
+_SIGNATURES.setdefault("kylin_audio_asr_stream_feed", {})["restype"] = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_asr_stream_partial", {})["argtypes"] = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+_SIGNATURES.setdefault("kylin_audio_asr_stream_partial", {})["restype"] = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_asr_stream_finalize", {})["argtypes"] = [
     ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int64),
     ctypes.POINTER(_C_KylinSegment), ctypes.c_int,
 ]
-_LIB.kylin_audio_asr_stream_finalize.restype = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_asr_stream_finalize", {})["restype"] = ctypes.c_int
 
 # --------------------- Unified capability ABI (VAD/ASR/TTS) ------------------
 # One handle / buffer / result contract for every capability. Values map 1:1
@@ -277,51 +264,51 @@ class _C_AudioResult(ctypes.Structure):
     ]
 
 
-_LIB.kylin_audio_capabilities.argtypes = []
-_LIB.kylin_audio_capabilities.restype = ctypes.c_char_p
-_LIB.kylin_audio_probe.argtypes = [ctypes.c_char_p]
-_LIB.kylin_audio_probe.restype = ctypes.c_int
-_LIB.kylin_audio_create.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
-_LIB.kylin_audio_create.restype = ctypes.c_void_p
-_LIB.kylin_audio_destroy.argtypes = [ctypes.c_void_p]
-_LIB.kylin_audio_destroy.restype = None
-_LIB.kylin_audio_process.argtypes = [
+_SIGNATURES.setdefault("kylin_audio_capabilities", {})["argtypes"] = []
+_SIGNATURES.setdefault("kylin_audio_capabilities", {})["restype"] = ctypes.c_char_p
+_SIGNATURES.setdefault("kylin_audio_probe", {})["argtypes"] = [ctypes.c_char_p]
+_SIGNATURES.setdefault("kylin_audio_probe", {})["restype"] = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_create", {})["argtypes"] = [ctypes.c_char_p, ctypes.c_char_p]
+_SIGNATURES.setdefault("kylin_audio_create", {})["restype"] = ctypes.c_void_p
+_SIGNATURES.setdefault("kylin_audio_destroy", {})["argtypes"] = [ctypes.c_void_p]
+_SIGNATURES.setdefault("kylin_audio_destroy", {})["restype"] = None
+_SIGNATURES.setdefault("kylin_audio_process", {})["argtypes"] = [
     ctypes.c_void_p,
     ctypes.POINTER(_C_AudioBuffer),
     ctypes.POINTER(_C_AudioResult),
 ]
-_LIB.kylin_audio_process.restype = ctypes.c_int
-_LIB.kylin_audio_process_text.argtypes = [
+_SIGNATURES.setdefault("kylin_audio_process", {})["restype"] = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_process_text", {})["argtypes"] = [
     ctypes.c_void_p,
     ctypes.c_char_p,
     ctypes.POINTER(_C_AudioResult),
 ]
-_LIB.kylin_audio_process_text.restype = ctypes.c_int
-_LIB.kylin_audio_result_free.argtypes = [ctypes.POINTER(_C_AudioResult)]
-_LIB.kylin_audio_result_free.restype = None
-_LIB.kylin_audio_tts_create.argtypes = [ctypes.c_char_p]
-_LIB.kylin_audio_tts_create.restype = ctypes.c_void_p
-_LIB.kylin_audio_stream_create.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
-_LIB.kylin_audio_stream_create.restype = ctypes.c_void_p
-_LIB.kylin_audio_stream_destroy.argtypes = [ctypes.c_void_p]
-_LIB.kylin_audio_stream_destroy.restype = None
-_LIB.kylin_audio_stream_feed.argtypes = [
+_SIGNATURES.setdefault("kylin_audio_process_text", {})["restype"] = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_result_free", {})["argtypes"] = [ctypes.POINTER(_C_AudioResult)]
+_SIGNATURES.setdefault("kylin_audio_result_free", {})["restype"] = None
+_SIGNATURES.setdefault("kylin_audio_tts_create", {})["argtypes"] = [ctypes.c_char_p]
+_SIGNATURES.setdefault("kylin_audio_tts_create", {})["restype"] = ctypes.c_void_p
+_SIGNATURES.setdefault("kylin_audio_stream_create", {})["argtypes"] = [ctypes.c_char_p, ctypes.c_char_p]
+_SIGNATURES.setdefault("kylin_audio_stream_create", {})["restype"] = ctypes.c_void_p
+_SIGNATURES.setdefault("kylin_audio_stream_destroy", {})["argtypes"] = [ctypes.c_void_p]
+_SIGNATURES.setdefault("kylin_audio_stream_destroy", {})["restype"] = None
+_SIGNATURES.setdefault("kylin_audio_stream_feed", {})["argtypes"] = [
     ctypes.c_void_p,
     ctypes.POINTER(_C_AudioBuffer),
     ctypes.POINTER(_C_AudioResult),
 ]
-_LIB.kylin_audio_stream_feed.restype = ctypes.c_int
-_LIB.kylin_audio_stream_feed_text.argtypes = [
+_SIGNATURES.setdefault("kylin_audio_stream_feed", {})["restype"] = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_stream_feed_text", {})["argtypes"] = [
     ctypes.c_void_p,
     ctypes.c_char_p,
     ctypes.POINTER(_C_AudioResult),
 ]
-_LIB.kylin_audio_stream_feed_text.restype = ctypes.c_int
-_LIB.kylin_audio_stream_finalize.argtypes = [
+_SIGNATURES.setdefault("kylin_audio_stream_feed_text", {})["restype"] = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_stream_finalize", {})["argtypes"] = [
     ctypes.c_void_p,
     ctypes.POINTER(_C_AudioResult),
 ]
-_LIB.kylin_audio_stream_finalize.restype = ctypes.c_int
+_SIGNATURES.setdefault("kylin_audio_stream_finalize", {})["restype"] = ctypes.c_int
 
 
 @dataclass

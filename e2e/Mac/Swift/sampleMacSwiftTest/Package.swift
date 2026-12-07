@@ -1,15 +1,16 @@
 // swift-tools-version:5.9
 //
-// The macOS Swift cell (plan §3/§6.1, G-18). The executable links the shipped
-// libkylin_audio.dylib: KYLINAUDIO_LIB_DIR, set by the conformance runner from
-// KYLINAUDIO_LIB, supplies both -L and the rpath, so the binary loads that same
-// dylib at run time. Without it the source still type-checks but cannot link.
+// The macOS Swift cell links the dylib staged in the app-owned bundle at lib/
+// relative to this package. No module-location environment variable is used.
 import PackageDescription
 import Foundation
 
-let libDir = ProcessInfo.processInfo.environment["KYLINAUDIO_LIB_DIR"] ?? ""
-let linkFlags: [LinkerSetting] = libDir.isEmpty ? [] : [
-    .unsafeFlags(["-L", libDir, "-Xlinker", "-rpath", "-Xlinker", libDir]),
+let libDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .appendingPathComponent("lib").path
+let linkFlags: [LinkerSetting] = [
+    // The binary lives in .build/release and the staged module in ../../lib.
+    .unsafeFlags(["-L", libDir, "-Xlinker", "-rpath",
+                  "-Xlinker", "@loader_path/../../lib"]),
 ]
 
 let package = Package(

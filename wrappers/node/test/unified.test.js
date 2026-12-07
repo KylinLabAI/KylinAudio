@@ -4,10 +4,23 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 
-// Point the binding at a staged binary; skip when none is available.
-const libPath = process.env.KYLINAUDIO_LIB;
-const staged = Boolean(libPath && fs.existsSync(libPath));
-const skip = staged ? false : 'libkylin_audio not staged (set KYLINAUDIO_LIB)';
+// Skip only when no app-owned staged binary exists; no env locator is read.
+const path = require('node:path');
+const repo = path.resolve(__dirname, '..', '..', '..');
+const candidates = [];
+const buildDir = path.join(repo, 'build');
+if (fs.existsSync(buildDir)) {
+  for (const entry of fs.readdirSync(buildDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    for (const stage of ['bin', path.join('stage', 'lib'), 'lib']) {
+      candidates.push(path.join(buildDir, entry.name, 'release', stage,
+        process.platform === 'win32' ? 'kylin_audio.dll'
+          : process.platform === 'darwin' ? 'libkylin_audio.dylib' : 'libkylin_audio.so'));
+    }
+  }
+}
+const staged = candidates.some((candidate) => fs.existsSync(candidate));
+const skip = staged ? false : 'libkylin_audio not staged in the app-owned build bundle';
 
 test('capabilities advertise tts with its engines', { skip }, () => {
   const { capabilities, probe } = require('../index.js');

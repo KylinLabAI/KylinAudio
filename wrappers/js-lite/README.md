@@ -10,7 +10,7 @@ footnote).
 
 ```sh
 npm install
-KYLINAUDIO_WASM=vendor/kylin_audio.js npm test
+# In application code: await init('vendor/kylin_audio.js') with an app-owned path.
 ```
 
 The WASM artifact is pulled into `vendor/` via KylinArtifacts (§8).

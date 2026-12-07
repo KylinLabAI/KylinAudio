@@ -9,17 +9,20 @@ contract from `e2e/contract.json`. ABI and error-path cases also touch the raw
 
 ```bash
 PYTHONPATH=wrappers/python \
-KYLINAUDIO_LIB=build/linux-x64/release/bin/libkylin_audio.so \
   python3 e2e/Linux/Python/sampleLinuxPythonTest/sample.py
 ```
 
 No build step and no generated files.
 
-## Library resolution
+## Native module resolution
 
-`wrappers/python` resolves the core in the architecture §8 order: `KYLINAUDIO_LIB`
-→ packaged `vendor/` directory → repo `build/<platform>/release/{bin,stage/lib,lib}`
-→ system loader.
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.
 
 ## Output
 

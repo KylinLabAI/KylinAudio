@@ -141,13 +141,11 @@ class LocalAiAsrProvider implements AsrProvider {
   /// by [dispose].
   Pointer<KylinAudioHandle>? _handle;
 
-  /// Resolve the core binary (kylin-sdk-architecture §8 consumption order):
-  /// explicit `libraryPath` -> $KYLINAUDIO_LIB -> published `vendor/` dir -> null.
+  /// Resolve the core binary from an explicit call-site path or the app-owned
+  /// bundle. No module-location environment variable is consulted.
   String? _tryResolveLibraryPath() {
     final explicit = libraryPath;
     if (explicit != null && explicit.isNotEmpty) return explicit;
-    final env = Platform.environment['KYLINAUDIO_LIB'];
-    if (env != null && env.isNotEmpty) return env;
     final vendor = File('vendor/${_libBase()}');
     if (vendor.existsSync()) return vendor.path;
     return null;
@@ -156,8 +154,8 @@ class LocalAiAsrProvider implements AsrProvider {
   String _resolvedLibraryPath() =>
       _tryResolveLibraryPath() ??
       (throw StateError(
-          'LocalAiAsrProvider: libraryPath is required (set it, or KYLINAUDIO_LIB, '
-          'or drop libkylin_audio into vendor/)'));
+          'LocalAiAsrProvider: native module not found; pass libraryPath or '
+          'stage the binary in the app-owned vendor/ bundle'));
 
   static String _libBase() {
     if (Platform.isWindows) return 'kylin_audio.dll';

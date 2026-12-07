@@ -11,7 +11,6 @@ cd e2e/Win/Go/sampleWinGoTest
 CGO_ENABLED=1 \
 CGO_CFLAGS="-I$(git rev-parse --show-toplevel)/core/local/include" \
 go build -o ../../../../build/e2e/win/go/sampleWinGoTest .
-KYLINAUDIO_LIB=../../../../build/windows-x64/release/bin/kylin_audio.dll \
   ../../../../build/e2e/win/go/sampleWinGoTest
 ```
 
@@ -19,18 +18,15 @@ The binary goes under the repo artifact root `build/`, never into the sample
 directory or a `target/` tree. `#cgo CFLAGS` already points at
 `${SRCDIR}/../../../../core/local/include`, so the explicit `CGO_CFLAGS` is optional.
 
-## Library resolution
+## Native module resolution
 
-Symbols are resolved at runtime in the architecture §8 order:
-
-1. `KYLINAUDIO_LIB` — file, or a directory containing the platform library.
-2. `KYLINAUDIO_DIR` — package root (`<dir>/<lib>`, `<dir>/lib/<lib>`,
-   `<dir>/lib/<platform>/<lib>`).
-3. `<repo>/build/<platform>/release/{bin,stage/lib,lib}/<lib>`.
-4. The platform loader path (bare library name).
-
-The repo root is discovered at runtime by walking up from the sample source
-until `core/local/include/kylin_audio.h` is found — no hard-coded absolute path.
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.
 
 ## Output
 

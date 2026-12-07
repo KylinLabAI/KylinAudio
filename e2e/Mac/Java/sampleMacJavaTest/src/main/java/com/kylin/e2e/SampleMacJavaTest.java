@@ -658,21 +658,15 @@ public final class SampleMacJavaTest {
     }
 
     private static String resolvedLibraryPath() {
-        String configured = System.getenv("KYLINAUDIO_LIB");
-        if (configured != null && !configured.isEmpty()) {
-            File file = new File(configured);
-            if (file.isDirectory()) {
-                for (String name : new String[]{"kylin_audio.dll", "libkylin_audio.dylib",
-                        "libkylin_audio.so"}) {
-                    File candidate = new File(file, name);
-                    if (candidate.isFile()) {
-                        return candidate.getAbsolutePath();
-                    }
-                }
+        for (String name : new String[]{"kylin_audio.dll", "libkylin_audio.dylib",
+                "libkylin_audio.so"}) {
+            for (String path : new String[]{name, "lib/" + name, "bin/" + name}) {
+                File candidate = new File(path);
+                if (candidate.isFile()) return candidate.getAbsolutePath();
             }
-            return file.getAbsolutePath();
         }
-        return "kylin_audio";
+        throw new IllegalStateException(
+                "native module not found in the app-owned bundle");
     }
 
     private static List<String> parseCapabilities(String manifest) {

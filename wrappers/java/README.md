@@ -8,14 +8,14 @@ module; the Kotlin facade shares the same C ABI, not this module's internals.
 ## Build & test
 
 ```sh
-export KYLINAUDIO_LIB=<path/to/libkylin_audio>   # or its directory
 ./gradlew build
 ./gradlew test
 ```
 
-The published binary is pulled into `vendor/` via KylinArtifacts (§8). A smoke
-test skips (JUnit assumption) when `KYLINAUDIO_LIB` is not set, so plain
-`./gradlew build` never reports a green pass without a native core.
+The published binary is pulled into the app-owned `vendor/` bundle via
+KylinArtifacts (§8). A smoke test skips when no native module is staged in
+that bundle, so plain `./gradlew build` never reports a green pass without a
+native core.
 
 ## Status
 

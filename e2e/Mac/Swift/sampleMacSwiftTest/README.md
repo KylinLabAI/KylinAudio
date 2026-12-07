@@ -16,16 +16,14 @@ says so. Only a green `e2e-sample-matrix` macOS run may change that.
 ## Run
 
 ```
-KYLINAUDIO_LIB=/path/to/libkylin_audio.dylib \
-KYLINAUDIO_LIB_DIR=/path/to \
 swift run -c release
 ```
 
 The conformance runner does this from a `$TEMP` copy, builds with
 `swift build -c release --quiet`, and then executes
 `.build/release/sampleMacSwiftTest` directly so SwiftPM's build output cannot
-pollute the JSON-lines contract stream. `KYLINAUDIO_LIB` is exclusive when set,
-like every other cell.
+pollute the JSON-lines contract stream. The native module is resolved from the
+app-owned bundle only, like every other cell.
 
 ## Layout
 
@@ -33,3 +31,13 @@ like every other cell.
   C header, copied from `core/local/include/kylin_audio.h`. A unit test asserts
   the two files stay byte-identical, so the copy cannot drift.
 - `Sources/sampleMacSwiftTest/main.swift` — the 20 cases.
+
+## Native module resolution
+
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.

@@ -19,7 +19,6 @@ python scripts/build.py build --platform wasm32 --lang rust --config release --a
 
 ```sh
 node runner.mjs --library build/wasm32/release/bin/kylin_audio.wasm
-# or: KYLINAUDIO_LIB=<wasm> node runner.mjs
 ```
 
 The runner loads the sibling `kylin_audio.js` glue through
@@ -36,3 +35,13 @@ ABI-02 reports the capability list **read from the artifact** at runtime
 (`kylin_audio_capabilities()`), and ABI-04 asserts every bound C symbol actually
 resolves in the exported module — the sample never assumes a capability or an
 export the build did not produce.
+
+## Native module resolution
+
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.

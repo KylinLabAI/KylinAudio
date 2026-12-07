@@ -8,7 +8,6 @@ reimplemented (kylin-sdk-architecture §4). Java consumers share this module
 ## Build & test
 
 ```sh
-export KYLINAUDIO_LIB=<path/to/libkylin_audio>
 ./gradlew build
 ./gradlew test
 ```

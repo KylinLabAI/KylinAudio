@@ -1,14 +1,13 @@
 // Thin Node binding for libkylin_audio (KylinAudio C ABI) via koffi.
 // No recognition logic is reimplemented — every call delegates to the core
-// (kylin-sdk-architecture.md §4). The binary is resolved at runtime from
-// $KYLINAUDIO_LIB -> wrappers/node/vendor/<platform>/ -> system (§8).
+// (kylin-sdk-architecture.md §4). The binary is resolved only from the
+// app-owned package/build bundle; no module-location variable is read.
 'use strict';
 const koffi = require('koffi');
 const fs = require('fs');
 const path = require('path');
 
 function resolveLib() {
-  if (process.env.KYLINAUDIO_LIB) return process.env.KYLINAUDIO_LIB;
   const vendorDir = path.join(__dirname, 'vendor');
   if (fs.existsSync(vendorDir)) {
     for (const p of fs.readdirSync(vendorDir)) {
@@ -25,7 +24,10 @@ function resolveLib() {
       }
     }
   }
-  return libBase(); // system linker
+  throw new Error(
+    `Could not find app-owned native module ${libBase()}. Stage it with ` +
+    'scripts/build.py or scripts/pull-kylinaudio.py; no system fallback is used.'
+  );
 }
 
 function libBase() {

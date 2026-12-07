@@ -2,7 +2,7 @@
 //
 // Implements every case in sdk-wrapper-e2e-plan.md §5.2 and prints the JSON-lines
 // contract from e2e/contract.json. JNA maps the C signatures directly; the core
-// binary is resolved at runtime from KYLINAUDIO_LIB, then the platform loader.
+// binary is resolved at runtime from the app-owned bundle.
 package com.kylin.e2e
 
 import com.sun.jna.Library
@@ -128,16 +128,13 @@ private fun libraryName(): String = when {
 }
 
 private fun resolveLibrary(): String {
-    val configured = System.getenv("KYLINAUDIO_LIB")
-    if (!configured.isNullOrEmpty()) {
-        val file = File(configured)
-        if (file.isDirectory) {
-            val candidate = File(file, libraryName())
+    for (name in listOf("kylin_audio.dll", "libkylin_audio.dylib", "libkylin_audio.so")) {
+        for (path in listOf(name, "lib/$name", "bin/$name")) {
+            val candidate = File(path)
             if (candidate.isFile) return candidate.absolutePath
         }
-        return file.absolutePath
     }
-    return "kylin_audio"
+    error("native module not found in the app-owned bundle")
 }
 
 private val lib: KylinLib = Native.load(resolveLibrary(), KylinLib::class.java)

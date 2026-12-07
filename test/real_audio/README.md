@@ -22,7 +22,7 @@ Provision it out-of-tree and point the suite at it:
 | Variable | Meaning |
 |---|---|
 | `KYLINAUDIO_AUDIO_DATA` | corpus root: the directory that contains `manifest.json` and the `<capability>/` group folders |
-| `KYLINAUDIO_LIB` | optional explicit path to the built cdylib; when unset the runner searches `build/<platform>-<arch>/release/{lib,bin,stage/lib}` |
+| native bundle | the runner resolves the built cdylib from `build/<platform>-<arch>/release/{lib,bin,stage/lib}` through `ci/module-contract.json` |
 
 The suite **never downloads anything**. Obtain the corpus from its upstream
 sources (or from your internal mirror) under the terms below; the deterministic
@@ -89,7 +89,7 @@ A case is **skipped** (counted and listed individually with its reason) when:
 - `KYLINAUDIO_AUDIO_DATA` is unset, or the corpus directory / `manifest.json`
   is missing;
 - a corpus file is absent or fails its manifest `sha256`;
-- no built library is found (and `KYLINAUDIO_LIB` is not set);
+- no built library is found in the app-owned bundle;
 - the selected capability is not advertised by the built library (e.g. ASR on a
   host where the ASR backend cannot be built).
 
@@ -113,9 +113,9 @@ That is a real assertion, not a skip.
 
 ## CI
 
-CI hosts must export both `KYLINAUDIO_AUDIO_DATA` (corpus root) and
-`KYLINAUDIO_LIB` (built cdylib) before running the gate; provisioning the corpus
-is the CI engineer's responsibility. The suite is an explicit gate like
+CI hosts must export `KYLINAUDIO_AUDIO_DATA` (corpus root) and stage the built
+cdylib under `build/` before running the gate; provisioning the corpus is the
+CI engineer's responsibility. The suite is an explicit gate like
 `test --e2e`, not part of the default offline PR gate.
 
 On a developer machine without the corpus, seeing every case **skipped** is the
@@ -170,7 +170,6 @@ On Windows (PowerShell):
 
 ```powershell
 $env:KYLINAUDIO_AUDIO_DATA = "C:\path\to\audio-data"
-$env:KYLINAUDIO_LIB = "C:\path\to\kylin_audio.dll"
 python scripts/build.py test --real-audio
 ```
 

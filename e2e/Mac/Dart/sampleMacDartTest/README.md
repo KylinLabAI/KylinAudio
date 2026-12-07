@@ -8,23 +8,21 @@ case in `sdk-wrapper-e2e-plan.md` §5.2 and emits the JSON-lines contract from
 
 ```bash
 cd e2e/Mac/Dart/sampleMacDartTest
-KYLINAUDIO_LIB=../../../../build/darwin-x64/release/bin/libkylin_audio.dylib \
   dart run bin/main.dart
 ```
 
 Use `darwin-arm64` on Apple Silicon. `dart pub get --offline` is enough to
 resolve the package; nothing is downloaded.
 
-## Library resolution
+## Native module resolution
 
-`libkylin_audio.dylib` is loaded at runtime in the architecture §8 order:
-
-1. `KYLINAUDIO_LIB` — file, or a directory containing the dylib. When set, this
-   path is exclusive: a wrong value fails ABI-01 instead of falling back to
-   another copy.
-2. `KYLINAUDIO_DIR` — package root (`<dir>/<lib>`, `<dir>/lib/<lib>`,
-   `<dir>/lib/<platform>/<lib>`).
-3. `<repo>/build/<platform>/release/{bin,stage/lib,lib}/<lib>`.
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.
 
 ## Output
 

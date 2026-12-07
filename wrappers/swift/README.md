@@ -1,16 +1,16 @@
 # Swift wrapper
 
 Thin Swift package over `libkylin_audio` (C ABI, `core/local/include/kylin_audio.h`).
-The dylib is loaded with `dlopen` at runtime (`KYLINAUDIO_LIB` or the default loader
-path), so no recognition logic and no C module map live here
+The dylib is loaded with `dlopen` from the app-owned bundle at runtime, so no
+recognition logic and no C module map live here
 (kylin-sdk-architecture §4).
 
 ## Build path (macOS)
 
 ```sh
-export KYLINAUDIO_LIB=$PWD/../../build/macos-arm64/release/lib/libkylin_audio.dylib
+# The dylib is staged under build/darwin-arm64/release/lib/ (no env setup).
 swift build            # typecheck + build the source package
-swift test             # (no tests yet; add native smoke with KYLINAUDIO_LIB)
+swift test             # (no tests yet; add native smoke against the staged bundle)
 ```
 
 The publishable asset is a pure source bundle (`swift-any`): the SwiftPM package

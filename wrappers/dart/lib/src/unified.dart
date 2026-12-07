@@ -169,11 +169,9 @@ class KylinAudioException implements Exception {
   String toString() => 'KylinAudioException: $operation failed ($code): $detail';
 }
 
-/// Sane library path: explicit -> `$KYLINAUDIO_LIB` -> local `vendor/`.
+/// Sane library path: explicit call-site path -> app-owned bundle `vendor/`.
 String? resolveKylinAudioLibraryPath([String? explicit]) {
   if (explicit != null && explicit.isNotEmpty) return explicit;
-  final env = Platform.environment['KYLINAUDIO_LIB'];
-  if (env != null && env.isNotEmpty) return env;
   final vendor = File('vendor/${_libBase()}');
   return vendor.existsSync() ? vendor.path : null;
 }
@@ -234,12 +232,12 @@ class _UnifiedNative {
   static _UnifiedNative load(String libraryPath) =>
       _cache.putIfAbsent(libraryPath, () => _UnifiedNative(DynamicLibrary.open(libraryPath)));
 
-  /// Open the first resolvable library (explicit -> env -> vendor).
+  /// Open the first resolvable library (explicit call-site path -> bundle).
   static _UnifiedNative resolve([String? libraryPath]) {
     final path = resolveKylinAudioLibraryPath(libraryPath);
     if (path == null) {
-      throw StateError('KylinAudio: libraryPath is required '
-          '(pass it, or set KYLINAUDIO_LIB, or drop the binary into vendor/)');
+      throw StateError('KylinAudio: native module not found; pass libraryPath '
+          'or stage the binary in the app-owned vendor/ bundle');
     }
     return load(path);
   }

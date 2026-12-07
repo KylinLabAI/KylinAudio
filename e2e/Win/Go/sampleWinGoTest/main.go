@@ -2,7 +2,7 @@
 //
 // Implements every case in sdk-wrapper-e2e-plan.md §5.2 and prints the JSON-lines
 // contract from e2e/contract.json. The core library is resolved at runtime
-// (KYLINAUDIO_LIB -> KYLINAUDIO_DIR -> local build/ -> system loader); the public
+// Resolved from the app-owned bundle (staged sample -> local build/); the public
 // header is included for the ABI types only, symbols are resolved dynamically.
 package main
 
@@ -15,7 +15,7 @@ package main
 //
 // This sample must not link against the SDK: it resolves every symbol at
 // runtime so it can run against the build tree, a packaged driver, or a vendor
-// checkout (KYLINAUDIO_LIB). A C function pointer cannot be called from Go
+// checkout. A C function pointer cannot be called from Go
 // directly — cgo gives it no callable Go type — and storing the address in a Go
 // func value makes the compiler emit a Go-ABI indirect call. On windows/amd64
 // the Go internal ABI passes arguments in AX/BX/CX/DI/SI/R8.., not the Win64
@@ -404,20 +404,9 @@ func isFile(path string) bool {
 
 func candidatePaths() []string {
 	name := libraryName()
-	var candidates []string
-	if value := os.Getenv("KYLINAUDIO_LIB"); value != "" {
-		// An explicit library is exclusive: a wrong path must fail loudly here
-		// instead of quietly loading a build-tree copy (e2e/README.md).
-		if isFile(value) {
-			return []string{value}
-		}
-		return []string{filepath.Join(value, name)}
-	}
-	if root := os.Getenv("KYLINAUDIO_DIR"); root != "" {
-		candidates = append(candidates,
-			filepath.Join(root, name),
-			filepath.Join(root, "lib", name),
-			filepath.Join(root, "lib", platformDir(), name))
+	candidates := []string{
+		filepath.Join(".", name),
+		filepath.Join("lib", name),
 	}
 	if root := repoRoot(); root != "" {
 		for _, stage := range []string{"bin", filepath.Join("stage", "lib"), "lib"} {
@@ -425,7 +414,7 @@ func candidatePaths() []string {
 				filepath.Join(root, "build", platformDir(), "release", stage, name))
 		}
 	}
-	return append(candidates, name)
+	return candidates
 }
 
 func loadLibrary() (*api, error) {
@@ -438,7 +427,7 @@ func loadLibrary() (*api, error) {
 		}
 	}
 	if loaded == nil {
-		return nil, fmt.Errorf("could not load %s (attempted: %v) — build the SDK or set KYLINAUDIO_LIB",
+		return nil, fmt.Errorf("could not load %s (attempted: %v) — build or stage the SDK in the app-owned bundle",
 			libraryName(), candidatePaths())
 	}
 	a := &api{lib: loaded, path: path}

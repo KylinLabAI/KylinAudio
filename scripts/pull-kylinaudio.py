@@ -17,7 +17,8 @@ never `kyart` flags by hand. It:
      install resolves the whole dependency CLOSURE: each package declares its own
      runtime requirements in its in-package `<product>.json` (`dependencies`), and
      `kylinartifacts.lock` records the closure (each entry direct / transitive).
-  4. Prints the env contract (e.g. `export KYLINAUDIO_DIR=...`) for the loader.
+  4. Prints the app-owned bundle path for the loader; no environment contract
+     is needed or emitted.
 
 Verification (sha256, fail-closed) is built into kyart; the consumer never
 re-implements it. Deterministic and cross-platform (Python 3 stdlib only).
@@ -122,11 +123,6 @@ def ensure_manifest(repo_root, product, version):
     log("declared %s in %s" % (product, path))
 
 
-def env_var_for(product):
-    """KYLINAUDIO_DIR-style contract name from a product slug."""
-    return (product.replace("-", "").upper() + "_DIR")
-
-
 def main():
     ap = argparse.ArgumentParser(description="Consume the kylinaudio Kylin SDK binary via kyart.")
     ap.add_argument("--product", default=PRODUCT)
@@ -161,10 +157,9 @@ def main():
         log("ERROR: kyart failed (exit %d)" % r.returncode)
         return r.returncode
 
-    contract = env_var_for(args.product)
     link = Path(LINK_DIR)
-    log("binary ready at %s — load it via: export %s=%s" % (link, contract, link))
-    print("export %s=%s" % (contract, link.resolve()))
+    log("binary ready at %s — load it from this app-owned bundle" % link)
+    print(str(link.resolve()))
     return 0
 
 

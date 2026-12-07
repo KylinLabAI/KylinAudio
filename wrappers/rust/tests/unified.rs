@@ -1,7 +1,7 @@
 //! Unified capability API smoke tests (`capabilities` / `probe` / `Tts`).
 //!
 //! Run against a staged binary:
-//! `KYLINAUDIO_LIB=<repo>/build/darwin-x64/release/bin/libkylin_audio.dylib cargo test`
+//! `cargo test` (after staging the native module in the app-owned bundle)
 
 use kylin_audio::{capabilities, probe, Audio, AudioStream, Tts, ENCODING_WAV};
 

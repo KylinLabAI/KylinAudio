@@ -12,13 +12,14 @@ small RAII class.
 
 ```sh
 cc example.c -lkylin_audio -o kylin_audio_example        # requires libkylin_audio on the linker path
-# or point at the staged binary:
-cc example.c "$(KYLINAUDIO_LIB)" -o kylin_audio_example
-g++ example.cpp "$(KYLINAUDIO_LIB)" -o kylin_audio_example_cpp
+# or point at the staged app-owned binary:
+cc example.c build/<platform>/<config>/bin/libkylin_audio.so -o kylin_audio_example
+g++ example.cpp build/<platform>/<config>/bin/libkylin_audio.so -o kylin_audio_example_cpp
 ```
 
-Set `KYLINAUDIO_LIB` to the staged `build/<platform>/<config>/bin/libkylin_audio.*`
-(or a `vendor/`-pulled binary), or install the cdylib system-wide.
+Stage the native module under `build/<platform>/<config>/bin/` or in a
+`vendor/`-pulled bundle. No module-location environment variable is read and
+there is no system-library fallback.
 
 ## Layout (kylin-sdk-architecture §4 / §9)
 

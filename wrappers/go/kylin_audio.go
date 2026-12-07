@@ -1,13 +1,19 @@
 // Thin Go binding for libkylin_audio (KylinAudio C ABI) via cgo.
 //
 // kylin-sdk-architecture.md §4: a language wrapper contains ZERO recognition
-// logic — this package only declares the C ABI and forwards calls. The cdylib
-// is linked at build time from $KYLINAUDIO_LIB / the staged build tree / the
-// system linker (set CGO_LDFLAGS accordingly, see README.md).
+// logic — this package only declares the C ABI and forwards calls. Each target
+// links the exact app-owned module file from the staged build tree; there is no
+// bare `-l` name, no system-linker fallback, no single-architecture assumption,
+// and no module-location environment variable.
 package kylinaudio
 
 /*
-#cgo LDFLAGS: -lkylin_audio
+#cgo CFLAGS: -I${SRCDIR}/../../core/local/include
+#cgo linux,amd64 LDFLAGS: ${SRCDIR}/../../build/linux-x64/release/lib/libkylin_audio.so -Wl,-rpath,$ORIGIN -Wl,-rpath,$ORIGIN/../lib
+#cgo linux,arm64 LDFLAGS: ${SRCDIR}/../../build/linux-arm64/release/lib/libkylin_audio.so -Wl,-rpath,$ORIGIN -Wl,-rpath,$ORIGIN/../lib
+#cgo darwin,amd64 LDFLAGS: ${SRCDIR}/../../build/darwin-x64/release/lib/libkylin_audio.dylib -Wl,-rpath,@loader_path -Wl,-rpath,@loader_path/../lib
+#cgo darwin,arm64 LDFLAGS: ${SRCDIR}/../../build/darwin-arm64/release/lib/libkylin_audio.dylib -Wl,-rpath,@loader_path -Wl,-rpath,@loader_path/../lib
+#cgo windows,amd64 LDFLAGS: ${SRCDIR}/../../build/windows-x64/release/lib/kylin_audio.dll.lib
 #include <kylin_audio.h>
 #include <stdlib.h>
 #include <string.h>
