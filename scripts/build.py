@@ -1669,12 +1669,14 @@ def python_test(root, platform_slug, config, version):
     env = {ENVVAR: str(lib)}
     # test/ is the centralized test tree (AGENTS.md); include the build-contract guard
     # (platform selection + publish slot derivation), the E2E output-contract/fixture
-    # guard and the Phase 1 sample-layout/parity guard so they are actually EXERCISED
-    # by CI instead of only being runnable by hand.
+    # guard, the Phase 1 sample-layout/parity guard, and the hermetic server Dockerfile
+    # guard (COPY/MSRV) so they are actually EXERCISED by CI instead of only being
+    # runnable by hand.
     run([sys.executable, "-m", "pytest", "test/test_infra.py",
          "test/test_build_targets.py", "test/test_symbol_contract.py",
          "test/test_e2e_contract.py", "test/test_tts_fixture.py",
-         "test/test_e2e_samples.py", "-q"],
+         "test/test_e2e_samples.py",
+         "tools/server/tests/test_dockerfile_context.py", "-q"],
         cwd=REPO_ROOT, env=env)
     run([sys.executable, "test/run_test.py", "regression"], cwd=REPO_ROOT, env=env)
     run([sys.executable, "test/run_test.py", "benchmark",
