@@ -1,6 +1,6 @@
 # Docker build context excludes (build context = repo root).
-# The server Dockerfile only COPYs: Cargo.toml, core/, examples/,
-# tools/server/, wrappers/python/ — everything else is kept out of the
+# The server Dockerfile only COPYs: Cargo.toml, Cargo.lock, third_party/, core/,
+# examples/, tools/server/, wrappers/python/ — everything else is kept out of the
 # context to keep builds fast and images leak-free.
 .git
 # Single artifact root (OutputFolder §0 / §9) — never part of a build context.

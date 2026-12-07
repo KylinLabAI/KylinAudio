@@ -22,20 +22,39 @@
 #     kylin-audio-server-gpu
 
 ARG GPU=0
-ARG BUILDER_BASE=rust:1.85
+# rust:1.88 is the floor: the vendored whisper-rs-sys 0.15.0 declares
+# rust-version = "1.88.0", so an older builder image fails at dependency
+# resolution before compiling anything.
+ARG BUILDER_BASE=rust:1.88
 # GPU=1 -> a CUDA devel base so nvcc is present (rust image has no CUDA toolkit).
 FROM ${BUILDER_BASE} AS builder
 ARG GPU
-RUN apt-get update && apt-get install -y --no-install-recommends cmake build-essential libclang-dev \
-    && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    ok=0; \
+    for i in 1 2 3 4 5; do \
+      apt-get -o Acquire::Retries=5 update \
+        && apt-get -o Acquire::Retries=5 install -y --no-install-recommends cmake build-essential libclang-dev \
+        && { ok=1; break; }; \
+      echo "apt attempt $i failed; retrying"; sleep 5; \
+    done; \
+    [ "$ok" = "1" ]; \
+    rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY Cargo.toml ./
+# The committed lock keeps the image's dependency graph reproducible; without
+# it Cargo resolves the newest compatible crates at build time.
+COPY Cargo.lock ./
+# Root Cargo.toml patches whisper-rs-sys to this committed vendored copy
+# (`[patch.crates-io] whisper-rs-sys = { path = "third_party/whisper-rs-sys" }`).
+# Cargo resolves the patch during metadata, before any source compiles, so the
+# directory must be present in the builder image.
+COPY third_party/ ./third_party/
 COPY core/ ./core/
 COPY examples/ ./examples/
 RUN if [ "$GPU" = "1" ]; then \
-      cargo build --release -p kylin-audio-core --features cuda; \
+      cargo build --locked --release -p kylin-audio-core --features cuda; \
     else \
-      cargo build --release -p kylin-audio-core; \
+      cargo build --locked --release -p kylin-audio-core; \
     fi
 RUN mkdir -p /out && cp target/release/*kylin_audio* /out/
 
@@ -44,8 +63,16 @@ FROM python:3.11-slim AS runtime
 # whisper.cpp C++ cdylib. (GPU serving additionally needs CUDA runtime libs in the
 # container filesystem / mounted via the GPU driver — no python+cuda base exists,
 # so that is left to the deployment host.)
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libstdc++6 \
-    && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    ok=0; \
+    for i in 1 2 3 4 5; do \
+      apt-get -o Acquire::Retries=5 update \
+        && apt-get -o Acquire::Retries=5 install -y --no-install-recommends ffmpeg libstdc++6 \
+        && { ok=1; break; }; \
+      echo "apt attempt $i failed; retrying"; sleep 5; \
+    done; \
+    [ "$ok" = "1" ]; \
+    rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=builder /out/libkylin_audio.so* /usr/local/lib/
 # Refresh the ldconfig cache — dlopen("libkylin_audio.so") in the Python wrapper
