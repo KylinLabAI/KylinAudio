@@ -35,6 +35,9 @@ fn main() {
             // DLL's import library next to the binary instead.
             if env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("unix") {
                 let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+                // The resolved app-owned directory is authoritative for this
+                // build; the relative tokens also cover a bin/+lib/ copy.
+                println!("cargo:rustc-link-arg=-Wl,-rpath,{}", dir.display());
                 let rpaths: &[&str] = if target_os == "macos" || target_os == "ios" {
                     &["@loader_path", "@loader_path/../lib"]
                 } else {

@@ -424,7 +424,11 @@ def test_real_suite_node_bundle_is_app_owned(monkeypatch, tmp_path):
     assert os.path.isfile(adapter)
     assert os.path.isfile(os.path.join(root, "wrappers", "node", "index.js"))
     assert os.path.isfile(os.path.join(root, "wrappers", "node", "package.json"))
-    assert os.path.isfile(os.path.join(root, "build", slug, "release", "lib", native))
+    # Reproduce wrappers/node/index.js: __dirname/../../.. is <T>, so buildRoot
+    # is <T>/build. The staged module must be there or the cell fails closed.
+    wrapper_dir = os.path.join(root, "wrappers", "node")
+    build_root = os.path.normpath(os.path.join(wrapper_dir, "..", "..", "..", "build"))
+    assert os.path.isfile(os.path.join(build_root, slug, "release", "lib", native))
 
     installer = inspect.getsource(harness._install_node_conformance)
     assert "koffi@2.9.0" in installer

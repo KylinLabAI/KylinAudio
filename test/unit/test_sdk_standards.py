@@ -235,10 +235,20 @@ def test_module_locator_env_is_ignored_and_explicit_path_is_exclusive(monkeypatc
     assert str(missing) in str(exc.value)
 
 
-def test_e2e_app_rpath_covers_staged_and_adjacent_layouts():
+def test_e2e_app_rpath_covers_resolved_staged_and_adjacent_layouts():
     source = (REPO_ROOT / "examples" / "e2e_app" / "build.rs").read_text(encoding="utf-8")
+    assert "let dir = lib.parent()" in source
+    assert '-Wl,-rpath,{}", dir.display()' in source, \
+        "resolved app-owned dir is not an rpath"
     assert '"$ORIGIN"' in source and '"$ORIGIN/../lib"' in source
     assert '"@loader_path"' in source and '"@loader_path/../lib"' in source
+
+
+def test_cpp_example_rpath_matches_resolved_module_directory():
+    source = (REPO_ROOT / "scripts" / "build.py").read_text(encoding="utf-8")
+    assert '"-Wl,-rpath," + str(lib.parent)' in source, \
+        "cpp example lost the resolved app-owned rpath"
+    assert '"$ORIGIN/../lib"' in source and '"@loader_path/../lib"' in source
 
 
 def test_ios_native_file_matches_xcframework_install_path():
@@ -258,3 +268,8 @@ def test_go_wrapper_links_exact_app_owned_module_paths():
                       "#cgo darwin,amd64 LDFLAGS:", "#cgo darwin,arm64 LDFLAGS:",
                       "#cgo windows,amd64 LDFLAGS:"):
         assert directive in source
+    # cdylibs are staged in stage/lib; lib/ only holds static libraries.
+    assert "release/stage/lib/libkylin_audio.so" in source
+    assert "release/stage/lib/libkylin_audio.dylib" in source
+    assert "release/lib/libkylin_audio.so" not in source
+    assert "release/lib/libkylin_audio.dylib" not in source

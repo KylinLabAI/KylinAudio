@@ -740,10 +740,11 @@ def _stage_module(staged, library):
 def _stage_node_conformance(library):
     """Build an app-owned Node bundle for the real conformance suite.
 
-    The adapter and wrapper are copied into the system temp folder together with
-    the native module, so `require('koffi')` resolves from that package's own
-    node_modules and the wrapper resolves the module from its staged build tree.
-    No global install, NODE_PATH, or repository-tree install is involved.
+    The adapter and wrapper are copied into the system temp folder; the native
+    module goes into the sibling app-owned build tree that the copied wrapper
+    actually resolves (`<T>/build`). `require('koffi')` resolves from that
+    package's own node_modules. No global install, NODE_PATH, or repository-tree
+    install is involved.
     """
     root = os.path.join(_temp_root(), "node-real")
     if os.path.isdir(root):
@@ -761,7 +762,10 @@ def _stage_node_conformance(library):
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copy2(source, target)
     if library and os.path.isfile(library):
-        native_dir = os.path.join(root, "build", _platform_slug(), "release", "lib")
+        # wrappers/node/index.js resolves `<wrapper>/../../..` as the build root;
+        # with the wrapper at <T>/node-real/wrappers/node that is <T>/build.
+        native_dir = os.path.join(os.path.dirname(root), "build",
+                                  _platform_slug(), "release", "lib")
         os.makedirs(native_dir, exist_ok=True)
         shutil.copy2(library, os.path.join(native_dir, os.path.basename(library)))
     return root, staged_adapter

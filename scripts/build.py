@@ -1706,10 +1706,13 @@ def cpp_build(root, platform_slug, config, version):
          str(REPO_ROOT / "examples" / "c_example" / "main.c"),
          "-o", str(out),
          "-L", str(lib.parent), "-lkylin_audio",
-         # Executable-relative loader path (OutputFolder §5): the binary in bin/
-         # finds the module staged in ../lib without any environment variable.
+         # The resolved app-owned directory is authoritative; the relative tokens
+         # also cover a copied bin/+lib/ bundle (OutputFolder §5).
+         "-Wl,-rpath," + str(lib.parent),
          "-Wl,-rpath," + ("@loader_path" if platform_slug.startswith("darwin")
-                          else "$ORIGIN")])
+                          else "$ORIGIN"),
+         "-Wl,-rpath," + ("@loader_path/../lib" if platform_slug.startswith("darwin")
+                          else "$ORIGIN/../lib")])
     log("  -> %s" % out.relative_to(BUILD_ROOT))
     return out
 

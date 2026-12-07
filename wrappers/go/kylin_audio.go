@@ -9,10 +9,10 @@ package kylinaudio
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../core/local/include
-#cgo linux,amd64 LDFLAGS: ${SRCDIR}/../../build/linux-x64/release/lib/libkylin_audio.so -Wl,-rpath,$ORIGIN -Wl,-rpath,$ORIGIN/../lib
-#cgo linux,arm64 LDFLAGS: ${SRCDIR}/../../build/linux-arm64/release/lib/libkylin_audio.so -Wl,-rpath,$ORIGIN -Wl,-rpath,$ORIGIN/../lib
-#cgo darwin,amd64 LDFLAGS: ${SRCDIR}/../../build/darwin-x64/release/lib/libkylin_audio.dylib -Wl,-rpath,@loader_path -Wl,-rpath,@loader_path/../lib
-#cgo darwin,arm64 LDFLAGS: ${SRCDIR}/../../build/darwin-arm64/release/lib/libkylin_audio.dylib -Wl,-rpath,@loader_path -Wl,-rpath,@loader_path/../lib
+#cgo linux,amd64 LDFLAGS: ${SRCDIR}/../../build/linux-x64/release/stage/lib/libkylin_audio.so -Wl,-rpath,${SRCDIR}/../../build/linux-x64/release/stage/lib -Wl,-rpath,$ORIGIN -Wl,-rpath,$ORIGIN/../lib
+#cgo linux,arm64 LDFLAGS: ${SRCDIR}/../../build/linux-arm64/release/stage/lib/libkylin_audio.so -Wl,-rpath,${SRCDIR}/../../build/linux-arm64/release/stage/lib -Wl,-rpath,$ORIGIN -Wl,-rpath,$ORIGIN/../lib
+#cgo darwin,amd64 LDFLAGS: ${SRCDIR}/../../build/darwin-x64/release/stage/lib/libkylin_audio.dylib -Wl,-rpath,${SRCDIR}/../../build/darwin-x64/release/stage/lib -Wl,-rpath,@loader_path -Wl,-rpath,@loader_path/../lib
+#cgo darwin,arm64 LDFLAGS: ${SRCDIR}/../../build/darwin-arm64/release/stage/lib/libkylin_audio.dylib -Wl,-rpath,${SRCDIR}/../../build/darwin-arm64/release/stage/lib -Wl,-rpath,@loader_path -Wl,-rpath,@loader_path/../lib
 #cgo windows,amd64 LDFLAGS: ${SRCDIR}/../../build/windows-x64/release/lib/kylin_audio.dll.lib
 #include <kylin_audio.h>
 #include <stdlib.h>

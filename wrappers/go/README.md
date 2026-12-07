@@ -7,9 +7,9 @@ reimplemented — all computation stays in the core (kylin-sdk-architecture §4)
 
 ```sh
 # Stage the module in the app-owned build tree for the host slice:
-#   build/<platform>/release/lib/libkylin_audio.so        (linux)
-#   build/<platform>/release/lib/libkylin_audio.dylib     (macOS)
-#   build/windows-x64/release/lib/kylin_audio.dll.lib    (Windows import library)
+#   build/<platform>/release/stage/lib/libkylin_audio.so    (linux)
+#   build/<platform>/release/stage/lib/libkylin_audio.dylib (macOS)
+#   build/windows-x64/release/lib/kylin_audio.dll.lib      (Windows import library)
 go build ./...
 go test ./...
 ```
