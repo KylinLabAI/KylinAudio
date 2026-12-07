@@ -2,7 +2,7 @@
 //
 // Implements every case in sdk-wrapper-e2e-plan.md §5.2 and prints the JSON-lines
 // contract from e2e/contract.json. The shared library is resolved at runtime
-// (KYLINAUDIO_LIB -> KYLINAUDIO_DIR -> local build/ -> system loader) so the
+// Resolved from the app-owned bundle (staged sample -> local build/) so the
 // sample works against a built or pulled artifact without hard-coded paths.
 // The public header is included for the ABI structs only; symbols are resolved
 // dynamically, which is also what ABI-01/ABI-04 assert.
@@ -246,27 +246,15 @@ void* load_symbol(void* lib, const char* name) {
 std::vector<std::string> candidate_paths() {
     std::vector<std::string> candidates;
     const std::string name = library_name();
-    const char* explicit_lib = std::getenv("KYLINAUDIO_LIB");
-    if (explicit_lib && *explicit_lib) {
-        // An explicit library is exclusive: a wrong path must fail loudly here
-        // instead of quietly loading a build-tree copy (e2e/README.md).
-        std::string value = explicit_lib;
-        candidates.push_back(file_exists(value) ? value : join_path(value, name));
-        return candidates;
-    }
-    const char* package_dir = std::getenv("KYLINAUDIO_DIR");
-    if (package_dir && *package_dir) {
-        std::string root = package_dir;
-        candidates.push_back(join_path(root, name));
-        candidates.push_back(join_path(join_path(root, "lib"), name));
-        candidates.push_back(join_path(join_path(join_path(root, "lib"), platform_dir()), name));
-    }
+    // The harness stages the module beside the sample. Relative paths force
+    // bundle-local resolution; no system loader path is used.
+    candidates.push_back(join_path(".", name));
+    candidates.push_back(join_path("lib", name));
     const std::string build_root = join_path(join_path(KYLIN_REPO_ROOT, "build"), platform_dir());
     for (const char* stage : {"bin", "stage/lib", "lib"}) {
         candidates.push_back(
             join_path(join_path(join_path(build_root, "release"), stage), name));
     }
-    candidates.push_back(name);
     return candidates;
 }
 
@@ -341,7 +329,7 @@ bool load_api(Api& api, std::string& error) {
             attempted += "\n  " + candidate;
         }
         error = std::string("could not load ") + library_name() + " (attempted:" + attempted +
-                ") — build the SDK or set KYLINAUDIO_LIB";
+                ") — build or stage the SDK in the app-owned bundle";
         return false;
     }
     BIND_SYMBOL(api, kylin_audio_capabilities);

@@ -6,15 +6,19 @@ reimplemented — all computation stays in the core (kylin-sdk-architecture §4)
 ## Build
 
 ```sh
-# Point cgo at the staged cdylib (or install it system-wide):
-export CGO_LDFLAGS="-L$(dirname "$KYLINAUDIO_LIB") -lkylin_audio"
-export LD_LIBRARY_PATH="$(dirname "$KYLINAUDIO_LIB"):$LD_LIBRARY_PATH"
+# Stage the module in the app-owned build tree for the host slice:
+#   build/<platform>/release/stage/lib/libkylin_audio.so    (linux)
+#   build/<platform>/release/stage/lib/libkylin_audio.dylib (macOS)
+#   build/windows-x64/release/lib/kylin_audio.dll.lib      (Windows import library)
 go build ./...
 go test ./...
 ```
 
-`KYLINAUDIO_LIB` (set by `scripts/build.py`) selects the binary; the published
-binary is pulled into `vendor/` via KylinArtifacts (kylin-sdk-architecture §8).
+The cgo directives name the exact per-architecture module file, so there is no
+bare `-lkylin_audio` lookup and no system-linker fallback. `scripts/build.py`
+stages that app-owned path; the published binary is pulled into `vendor/` via
+KylinArtifacts (kylin-sdk-architecture §8). No module-location environment
+variable or `CGO_LDFLAGS` is required.
 
 ## Status
 

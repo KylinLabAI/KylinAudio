@@ -9,6 +9,7 @@ import com.sun.jna.Native
 import com.sun.jna.NativeLong
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
+import java.io.File
 
 /** One recognized segment (KylinAudio AsrSegment). */
 @Structure.FieldOrder("text", "start_ms", "end_ms", "confidence")
@@ -68,9 +69,50 @@ interface KylinAudioLib : Library {
     fun kylin_audio_tts_synthesize(handle: Pointer?, text: String?, out: KylinAudioResultStruct?): Int
 
     companion object {
-        val INSTANCE: KylinAudioLib = Native.load(
-            System.getenv("KYLINAUDIO_LIB") ?: "kylin_audio", KylinAudioLib::class.java
-        )
+        private fun bundleLibrary(): String {
+            val module = findNativeModule()
+                ?: error("native module not found under the app-owned bundle; "
+                    + "stage it with scripts/build.py or scripts/pull-kylinaudio.py")
+            return module.absolutePath
+        }
+
+        /** The same bundle-only candidates used by the loader. */
+        fun findNativeModule(): File? {
+            val source = File(KylinAudioLib::class.java.protectionDomain.codeSource.location.toURI())
+            val bundle = if (source.isFile) source.parentFile else source
+            val cwd = File(".").absoluteFile
+            var repoRoot: File? = source
+            while (repoRoot != null && !File(repoRoot, "wrappers").isDirectory
+                && !File(repoRoot, "build").isDirectory) {
+                repoRoot = repoRoot.parentFile
+            }
+            val root = repoRoot ?: cwd
+            for (name in listOf("kylin_audio.dll", "libkylin_audio.dylib", "libkylin_audio.so")) {
+                val candidates = listOf(
+                    File(bundle, name),
+                    File(bundle, "lib/$name"),
+                    File(bundle, "bin/$name"),
+                    File(bundle.parentFile, "lib/$name"),
+                    File(cwd, name),
+                    File(cwd, "lib/$name"),
+                    File(cwd, "bin/$name"),
+                    File(cwd, "vendor/kylinaudio/$name"),
+                    File(cwd, "vendor/kylinaudio/lib/$name"),
+                    File(root, "vendor/kylinaudio/$name"),
+                    File(root, "vendor/kylinaudio/lib/$name"),
+                ) + listOf("windows-x64", "darwin-arm64", "darwin-x64", "linux-x64").flatMap { slug ->
+                    listOf("bin", "lib", "stage/lib").map { sub ->
+                        File(root, "build/$slug/release/$sub/$name")
+                    }
+                }
+                for (candidate in candidates) {
+                    if (candidate.isFile) return candidate
+                }
+            }
+            return null
+        }
+
+        val INSTANCE: KylinAudioLib = Native.load(bundleLibrary(), KylinAudioLib::class.java)
     }
 }
 

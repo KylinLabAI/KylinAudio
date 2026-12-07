@@ -1,16 +1,12 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kylin_audio/kylin_audio.dart';
 
 /// Exercises the unified capability API (`capabilities` / `probe` / `Tts`)
 /// against a real `libkylin_audio`. Skipped when no binary can be resolved.
 void main() {
-  final libraryPath = resolveKylinAudioLibraryPath(
-    Platform.environment['KYLINAUDIO_TEST_LIB'],
-  );
+  final libraryPath = resolveKylinAudioLibraryPath();
   final skip = libraryPath == null
-      ? 'libkylin_audio not found (set KYLINAUDIO_LIB or vendor/ the binary)'
+      ? 'libkylin_audio not found in the app-owned bundle'
       : false;
 
   test('capabilities advertise tts and its engines', () {

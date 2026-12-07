@@ -203,12 +203,15 @@ def host_smoke(out_dir: Path) -> int:
     if not compiler:
         raise SystemExit("no host C compiler (set CC, or install gcc/clang)")
     out_dir.mkdir(parents=True, exist_ok=True)
+    staged_lib = out_dir / "lib"
+    staged_lib.mkdir(exist_ok=True)
+    shutil.copy2(str(shared), str(staged_lib / shared.name))
     binary = out_dir / ("sample_ios_cpp_smoke" + (".exe" if os.name == "nt" else ""))
     command = [compiler, "-std=c11", "-O2", "-Wall", "-Wextra",
                "-I", str(REPO_ROOT / "core" / "local" / "include"),
                str(PLATFORMS["cpp"]), str(linkable), "-o", str(binary)]
     if host_platform() == "linux":
-        command[5:5] = ["-Wl,-rpath," + str(shared.parent)]
+        command[5:5] = ["-Wl,-rpath,$ORIGIN/lib"]
     if run(command).returncode != 0:
         raise SystemExit("host smoke failed to compile")
     if os.name == "nt":

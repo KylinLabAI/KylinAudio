@@ -9,7 +9,6 @@ from `e2e/contract.json`.
 ```bash
 cd e2e/Mac/Java/sampleMacJavaTest
 gradle installDist
-KYLINAUDIO_LIB=../../../../build/darwin-arm64/release/bin/libkylin_audio.dylib \
   build/install/sampleMacJavaTest/bin/sampleMacJavaTest
 ```
 
@@ -25,11 +24,15 @@ java -cp "build/classes:../../../../wrappers/java/src/main/java:$JNA_JAR" \
 The Gradle build output lives in the sample's own `build/` directory (ignored by
 the repo `.gitignore`); no `target/` is created.
 
-## Library resolution
+## Native module resolution
 
-`wrappers/java` loads `kylin_audio` from `KYLINAUDIO_LIB` (file or directory) and
-falls back to the platform loader path. `ABI-04` resolves all 32 symbols through
-`NativeLibrary.getFunction`.
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.
 
 ## Output
 

@@ -4,8 +4,8 @@
 //! walkthrough. Everything runs offline.
 //!
 //! The package has no Rust dependency on `core/`: `build.rs` resolves a
-//! `libkylin_audio` binary (KYLINAUDIO_LIB → vendor/ → kylinartifacts.json →
-//! build/) and links it through the stable C surface.
+//! `libkylin_audio` binary (vendor/ → kylinartifacts.json → build/) and links it
+//! through the stable C surface.
 //!
 //!     cargo run --manifest-path examples/e2e_app/Cargo.toml
 //!
@@ -276,7 +276,7 @@ fn main() {
     eprintln!(
         "libkylin_audio not found. Build the core first:\n  \
          python3 scripts/build.py build --lang rust --version v0.1.0\n\
-         or set KYLINAUDIO_LIB to a published library."
+         or stage the published library in the app-owned vendor/ bundle."
     );
 }
 

@@ -21,5 +21,16 @@ device/emulator, launches it, pulls `files/e2e.jsonl`, and validates the
 stream against `e2e/contract.json`. Nothing is written into the repository
 tree and no binary is committed.
 
-`KYLINAUDIO_JNILIBS` redirects `jniLibs.srcDir` at assemble time — see
-`android/app/build.gradle.kts`.
+The runner passes the Gradle property `kylinJniLibs` (via the standard
+`ORG_GRADLE_PROJECT_kylinJniLibs` environment bridge) to redirect
+`jniLibs.srcDir` at assemble time — see `android/app/build.gradle.kts`.
+
+## Native module resolution
+
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.

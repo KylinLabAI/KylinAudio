@@ -240,7 +240,7 @@ def main() -> int:
     build_env["ANDROID_HOME"] = str(sdk)
     build_env["ANDROID_SDK_ROOT"] = str(sdk)
     build_env["ANDROID_NDK_HOME"] = str(ndk)
-    build_env["KYLINAUDIO_JNILIBS"] = str(jnilibs)
+    build_env["ORG_GRADLE_PROJECT_kylinJniLibs"] = str(jnilibs)
     # Release is the default: it is the shape the SDK actually ships, and its
     # AOT engine artifacts are the ones present in a normal Flutter cache.
     mode = "debug" if args.debug else "release"

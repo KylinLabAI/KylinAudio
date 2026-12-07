@@ -1,0 +1,147 @@
+{
+  "schema_version": "1.0.0",
+  "product": "kylinaudio",
+  "version": "v0.1.0",
+  "environment_policy": {
+    "forbidden_module_locators": [
+      "KYLINAUDIO_DIR",
+      "KYLINAUDIO_LIB",
+      "KYLINAUDIO_LIB_DIR",
+      "DYLD_LIBRARY_PATH",
+      "LD_LIBRARY_PATH",
+      "NODE_PATH"
+    ],
+    "rule": "The installed bundle owns every module. Resolve only from explicit call-site paths or executable/package-relative bundle paths; never read a module-location environment variable."
+  },
+  "modules": [
+    {
+      "id": "kylinaudio-core",
+      "version_pin": "v0.1.0",
+      "kind": "published-native-module",
+      "platform_slices": [
+        "windows-x64",
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64",
+        "android-arm64",
+        "ios-arm64",
+        "ohos-arm64",
+        "wasm32"
+      ],
+      "binding": "C ABI; consumed through ctypes, libloading, cgo/koffi, JNI, N-API, FFI and dlopen thin bindings",
+      "native_file": {
+        "windows-x64": "kylin_audio.dll",
+        "darwin-*": "libkylin_audio.dylib",
+        "ios-*": "libkylin_audio.a",
+        "linux-*": "libkylin_audio.so",
+        "android-*": "libkylin_audio.so",
+        "ohos-*": "libkylin_audio.so",
+        "wasm32": "kylin_audio.wasm"
+      },
+      "dev_materialization_path": "build/3rd/<platform>/<config>/lib/ and build/<platform>/<config>/{bin,stage/lib,lib}/",
+      "build_stage_path": "build/<platform>/<config>/{bin,stage/lib,lib}/",
+      "install_path": "<bundle>/bin/<native_file> on Windows; <bundle>/lib/<native_file> on Unix; <bundle>/jni/<abi>/<native_file> on Android; <bundle>/Frameworks/KylinAudio.xcframework/ios-arm64/libkylin_audio.a on iOS; <bundle>/libs/<abi>/<native_file> on OHOS",
+      "runtime_resolver": "Windows: absolute app-owned bundle path passed to LoadLibrary/ctypes/JNA, no bare-name or system-directory fallback; macOS: @loader_path/@rpath; iOS: static link from KylinAudio.xcframework (no runtime loader); Linux/Android/OHOS: $ORIGIN/../lib or package nativeLibraryDir; wasm32: module-relative JS glue",
+      "integrity_proof": "test/e2e/kylinartifacts.lock records sha256 for the published python-any wheel and windows-x64 zip; scripts/build.py package metadata records sha256 for every staged asset"
+    },
+    {
+      "id": "whisper-rs-sys",
+      "version_pin": "0.15.0",
+      "kind": "vendored-static-native-source",
+      "platform_slices": [
+        "windows-x64",
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64",
+        "android-arm64",
+        "ios-arm64",
+        "ohos-arm64"
+      ],
+      "binding": "Rust -sys crate with CXX/C bindings and CMake build",
+      "native_file": "static whisper/ggml objects linked into libkylin_audio; no runtime file",
+      "dev_materialization_path": "third_party/whisper-rs-sys/whisper.cpp/",
+      "build_stage_path": "build/<platform>/<config>/obj/<triple>/<profile>/build/whisper-rs-sys-*/out/",
+      "install_path": "linked into <bundle>/{bin,lib}/<native_file>; no separate install file",
+      "runtime_resolver": "static link at build time; no runtime lookup",
+      "integrity_proof": "third_party/whisper-rs-sys/.cargo_vcs_info.json records upstream commit 7558e1b72f54f2f22a53589afb77e65681834c36; Cargo.lock records the package version"
+    },
+    {
+      "id": "whisper-rs",
+      "version_pin": "0.16.0",
+      "kind": "language-binding",
+      "platform_slices": [
+        "windows-x64",
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64",
+        "android-arm64",
+        "ios-arm64",
+        "ohos-arm64"
+      ],
+      "binding": "Rust safe wrapper over whisper-rs-sys",
+      "native_file": "not applicable; binding source only",
+      "dev_materialization_path": "~/.cargo/registry/src/<registry>/whisper-rs-0.16.0/",
+      "build_stage_path": "build/<platform>/<config>/obj/<triple>/<profile>/deps/",
+      "install_path": "compiled into the core library; no separate runtime file",
+      "runtime_resolver": "Rust crate linkage through whisper-rs-sys",
+      "integrity_proof": "Cargo.lock registry checksum for whisper-rs 0.16.0"
+    },
+    {
+      "id": "libloading",
+      "version_pin": "0.8",
+      "kind": "language-binding",
+      "platform_slices": [
+        "windows-x64",
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64",
+        "android-arm64",
+        "ios-arm64",
+        "ohos-arm64"
+      ],
+      "binding": "Rust dynamic loader used by wrappers/rust",
+      "native_file": "not applicable; binding source only",
+      "dev_materialization_path": "~/.cargo/registry/src/<registry>/libloading-0.8.*/",
+      "build_stage_path": "build/<platform>/<config>/obj/<triple>/<profile>/deps/",
+      "install_path": "compiled into the Rust wrapper; no separate runtime file",
+      "runtime_resolver": "libloading::Library::new(bundle-relative absolute path)",
+      "integrity_proof": "Cargo.lock registry checksum for the resolved libloading version"
+    },
+    {
+      "id": "koffi",
+      "version_pin": "2.9.0",
+      "kind": "language-binding",
+      "platform_slices": [
+        "windows-x64",
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64"
+      ],
+      "binding": "Node.js FFI addon used by wrappers/node",
+      "native_file": "koffi.node from the installed package",
+      "dev_materialization_path": "wrappers/node/node_modules/koffi/ or the sample package node_modules/",
+      "build_stage_path": "the package-local node_modules directory, never a NODE_PATH assignment",
+      "install_path": "<bundle>/node_modules/koffi/",
+      "runtime_resolver": "require('koffi') resolved from the calling JavaScript module",
+      "integrity_proof": "wrappers/node/package.json pin ^2.9.0 plus exact 2.9.0 pins in E2E sample manifests and CI install commands"
+    },
+    {
+      "id": "jna",
+      "version_pin": "5.14.0",
+      "kind": "language-binding",
+      "platform_slices": [
+        "windows-x64",
+        "darwin-arm64",
+        "darwin-x64",
+        "linux-x64"
+      ],
+      "binding": "JNA used by wrappers/java and wrappers/kotlin",
+      "native_file": "not applicable; JNA jar plus the bundle-provided kylin_audio native file",
+      "dev_materialization_path": "the declared Gradle dependency cache",
+      "build_stage_path": "the language package classpath",
+      "install_path": "<bundle>/lib/jna-5.14.0.jar and the bundle native module",
+      "runtime_resolver": "Native.load with an absolute bundle-relative path derived from the code source or package resource",
+      "integrity_proof": "wrappers/java/build.gradle.kts and wrappers/kotlin/build.gradle.kts pin net.java.dev.jna:jna:5.14.0"
+    }
+  ]
+}

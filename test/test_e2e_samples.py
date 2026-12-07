@@ -9,11 +9,12 @@ The parity computation lives in `test/conformance/run.py` and is unit-tested her
 with synthetic per-language details so divergence detection is verified without
 needing every language toolchain on the host. Phase 2 also covers the two
 artifact-consumption modes (local build tree vs `kyart pull`) and proves that a
-wrong `KYLINAUDIO_LIB` fails loudly instead of reporting green.
+a wrong explicit library path fails loudly instead of reporting green.
 """
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import os
 import subprocess
 import sys
@@ -28,6 +29,10 @@ if str(E2E_DIR) not in sys.path:
     sys.path.insert(0, str(E2E_DIR))
 
 import e2e_contract  # noqa: E402
+_SCRIPTS = REPO_ROOT / "scripts"
+if str(_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS))
+import module_contract as modules  # noqa: E402
 
 CASES = [
     "ABI-01", "ABI-02", "ABI-03", "ABI-04", "ABI-05",
@@ -347,18 +352,12 @@ def _host_platform():
 
 
 def _find_staged_library():
-    value = os.environ.get("KYLINAUDIO_LIB", "")
-    if value:
-        return value
-    name = _host_library_name()
-    build = REPO_ROOT / "build"
-    if build.is_dir():
-        for entry in sorted(build.iterdir()):
-            for sub in ("bin", os.path.join("stage", "lib"), "lib"):
-                candidate = entry / "release" / sub / name
-                if candidate.is_file():
-                    return str(candidate)
-    return ""
+    try:
+        return str(modules.resolve_library(root=REPO_ROOT))
+    except modules.ContractError:
+        return ""
+
+
 
 
 @pytest.mark.parametrize("platform", sorted(PLATFORMS))
@@ -370,11 +369,11 @@ def test_python_sample_stream_matches_contract(platform):
         pytest.skip("cell runs only on its own platform (%s)" % platform)
     library = _find_staged_library()
     if not library:
-        pytest.skip("no staged libkylin_audio (set KYLINAUDIO_LIB or build first)")
+        pytest.skip("no staged libkylin_audio (build or pull the SDK first)")
     sample = _sample_dir(platform, "python") / "sample.py"
-    env = dict(os.environ, KYLINAUDIO_LIB=library)
-    result = subprocess.run([sys.executable, str(sample)], cwd=str(sample.parent),
-                            env=env, capture_output=True, text=True, timeout=300,
+    result = subprocess.run([sys.executable, str(sample), "--library", library],
+                            cwd=str(sample.parent), env=modules.clean_environment(),
+                            capture_output=True, text=True, timeout=300,
                             check=False)
     records, summary, problems = e2e_contract.validate_stream(result.stdout)
     diagnostics = result.stderr.strip().splitlines()[-6:]
@@ -389,65 +388,85 @@ def test_python_sample_stream_matches_contract(platform):
 
 def test_pulled_artifact_mode_resolves_vendor_checkout(monkeypatch, tmp_path):
     harness = _load_harness()
-    monkeypatch.delenv("KYLINAUDIO_LIB", raising=False)
-    # The fallback `vendor/kylinaudio` checkout lives under the repo root; point it
-    # at an empty dir so a real pull on a developer machine cannot mask the assertions.
     monkeypatch.setattr(harness, "REPO_ROOT", str(tmp_path / "repo"))
-    monkeypatch.setenv("KYLINAUDIO_DIR", str(tmp_path))
-    assert harness._resolve_library("win", artifact="pulled") == ""
-    (tmp_path / "lib").mkdir()
-    pulled = tmp_path / "lib" / "kylin_audio.dll"
+    vendor = tmp_path / "repo" / "vendor" / "kylinaudio" / "lib"
+    vendor.mkdir(parents=True)
+    pulled = vendor / "kylin_audio.dll"
     pulled.write_bytes(b"")
     assert harness._resolve_library("win", artifact="pulled") == str(pulled)
 
 
 def test_pulled_artifact_mode_does_not_fall_back_to_build_tree(monkeypatch, tmp_path):
     harness = _load_harness()
-    monkeypatch.delenv("KYLINAUDIO_LIB", raising=False)
-    monkeypatch.delenv("KYLINAUDIO_DIR", raising=False)
-    # The pulled mode only inspects vendor/kylinaudio; with an empty vendor dir
-    # it must report "missing" instead of silently using build/.
     monkeypatch.setattr(harness, "REPO_ROOT", str(tmp_path))
     assert harness._resolve_library("win", artifact="pulled") == ""
+    assert harness._resolve_library("win", artifact="build") == ""
 
 
-def test_explicit_library_wins(monkeypatch, tmp_path):
+def test_explicit_library_is_exclusive(monkeypatch, tmp_path):
     harness = _load_harness()
-    monkeypatch.delenv("KYLINAUDIO_LIB", raising=False)
     package = tmp_path / "kylin_audio.dll"
     package.write_bytes(b"")
     assert harness._resolve_library("win", artifact="pulled", library=str(package)) == str(package)
+    bogus = tmp_path / "missing.dll"
+    assert harness._resolve_library("win", artifact="pulled", library=str(bogus)) == ""
 
 
-def test_wrong_library_path_fails_loudly():
+def test_real_suite_node_bundle_is_app_owned(monkeypatch, tmp_path):
+    harness = _load_harness()
+    monkeypatch.setattr(harness, "_TEMP_ROOT", str(tmp_path))
+    slug = harness._platform_slug()
+    native = harness.modules.native_file(slug)
+    library = tmp_path / native
+    library.write_bytes(b"")
+
+    root, adapter = harness._stage_node_conformance(str(library))
+    assert os.path.isfile(adapter)
+    assert os.path.isfile(os.path.join(root, "wrappers", "node", "index.js"))
+    assert os.path.isfile(os.path.join(root, "wrappers", "node", "package.json"))
+    # Reproduce wrappers/node/index.js: __dirname/../../.. is <T>, so buildRoot
+    # is <T>/build. The staged module must be there or the cell fails closed.
+    wrapper_dir = os.path.join(root, "wrappers", "node")
+    build_root = os.path.normpath(os.path.join(wrapper_dir, "..", "..", "..", "build"))
+    assert os.path.isfile(os.path.join(build_root, slug, "release", "lib", native))
+
+    installer = inspect.getsource(harness._install_node_conformance)
+    assert "koffi@2.9.0" in installer
+    assert "NODE_PATH" not in installer
+
+
+def test_wrong_explicit_library_path_fails_loudly():
     sample = _sample_dir("win", "python") / "sample.py"
     bogus = REPO_ROOT / "build" / "does-not-exist" / "kylin_audio.dll"
-    env = dict(os.environ, KYLINAUDIO_LIB=str(bogus))
-    result = subprocess.run([sys.executable, str(sample)], cwd=str(sample.parent),
-                            env=env, capture_output=True, text=True, timeout=300,
-                            check=False)
+    result = subprocess.run([sys.executable, str(sample), "--library", str(bogus)],
+                            cwd=str(sample.parent), env=modules.clean_environment(),
+                            capture_output=True, text=True, timeout=300, check=False)
     records, summary, problems = e2e_contract.validate_stream(result.stdout)
-    assert problems == [], "a wrong library must still emit a valid contract stream"
+    assert problems == [], "a wrong path must still emit a valid contract stream"
     assert summary is not None and summary["ok"] is False
     assert summary["failed"] >= 1, summary
     abi01 = next(record for record in records if record["case"] == "ABI-01")
     assert abi01["status"] == "fail"
-    assert result.returncode != 0, "a wrong KYLINAUDIO_LIB must exit non-zero"
+    assert result.returncode != 0
     assert str(bogus) in (abi01["detail"].get("error") or "")
 
 
 @pytest.mark.parametrize("platform", sorted(PLATFORMS))
 @pytest.mark.parametrize("lang", ["cpp", "rust", "go", "node", "dart"])
-def test_native_samples_treat_explicit_library_as_exclusive(platform, lang):
-    """A wrong KYLINAUDIO_LIB must never fall through to the build tree.
-
-    Harness-level resolution already refuses to fall back, but each sample
-    resolves the library itself; a sample that kept the build-tree candidates
-    after an explicit path could load a stale library and report a green run
-    for the wrong artifact. The exclusive branch is the invariant this guards.
-    """
+def test_native_samples_are_bundle_relative(platform, lang):
     if not _applies(platform, lang):
         pytest.skip("%s is not a %s cell" % (lang, platform))
     source = (_sample_dir(platform, lang) / _entry(platform, lang)).read_text(encoding="utf-8")
-    marker = "explicit library is exclusive"
-    assert marker in source, "%s/%s lost the exclusive KYLINAUDIO_LIB branch" % (platform, lang)
+    for forbidden in modules.FORBIDDEN_LOCATORS:
+        assert forbidden not in source, "%s/%s still reads %s" % (platform, lang, forbidden)
+    for bare_name_load in (
+        "find_library(",
+        'Native.load("kylin_audio"',
+        "Native.load('kylin_audio'",
+        'dlopen("libkylin_audio"',
+        'Library::new("libkylin_audio"',
+    ):
+        assert bare_name_load not in source, \
+            "%s/%s still loads a bare system library name" % (platform, lang)
+    assert "app-owned" in source, \
+        "%s/%s lost its app-owned bundle resolution comment" % (platform, lang)

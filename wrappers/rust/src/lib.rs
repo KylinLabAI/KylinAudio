@@ -2,9 +2,8 @@
 //!
 //! kylin-sdk-architecture.md §4: a language wrapper contains ZERO recognition
 //! logic — it only binds the prebuilt cdylib. There is no dependency on the core
-//! source; the binary is resolved at runtime from `KYLINAUDIO_LIB` -> the local
-//! `build/` tree -> the published `vendor/` dir -> the system linker (same order
-//! as the other wrappers).
+//! source; the binary is resolved at runtime only from the app-owned bundle,
+//! the local `build/` tree or the published `vendor/` dir. No system fallback.
 
 use libloading::{Error as LibError, Library, Symbol};
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -55,18 +54,14 @@ fn lib_name() -> &'static str {
     }
 }
 
-/// Resolve the core binary (kylin-sdk-architecture.md §8 consumption order).
+/// Resolve the core binary from the app-owned bundle only.
 fn resolve_library() -> Result<Library, String> {
     let name = lib_name();
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..");
     let build_root = repo.join("build");
-
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(ov) = std::env::var("KYLINAUDIO_LIB") {
-        candidates.push(PathBuf::from(ov));
-    }
     for entry in [
         "darwin-arm64/release",
         "darwin-x64/release",
@@ -78,7 +73,6 @@ fn resolve_library() -> Result<Library, String> {
             candidates.push(build_root.join(entry).join(sub).join(name));
         }
     }
-    // Published, artifact-cli-pulled binary (Phase 5 / §8).
     let vendor = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("vendor");
@@ -86,20 +80,28 @@ fn resolve_library() -> Result<Library, String> {
         if let Ok(entries) = std::fs::read_dir(&vendor) {
             for e in entries.flatten() {
                 candidates.push(e.path().join(name));
+                candidates.push(e.path().join("lib").join(name));
+                candidates.push(e.path().join("bin").join(name));
             }
         }
     }
-    candidates.push(PathBuf::from(name)); // system linker path
-
-    for c in candidates {
-        if let Ok(lib) = unsafe { Library::new(&c) } {
-            return Ok(lib);
+    for c in &candidates {
+        if c.is_file() {
+            if let Ok(lib) = unsafe { Library::new(c) } {
+                return Ok(lib);
+            }
         }
     }
+    let searched = candidates.iter()
+        .map(|c| c.display().to_string())
+        .collect::<Vec<_>>()
+        .join("\n  ");
     Err(format!(
-        "Could not find {} — build the SDK first \
-         (`python3 scripts/build.py build --lang rust --strict`) or set KYLINAUDIO_LIB",
-        name
+        "Could not load app-owned native module {}. Stage it with \
+         `python3 scripts/build.py build --lang rust --strict` or \
+         `python3 scripts/pull-kylinaudio.py`. Searched:\n  {}\n\
+         no system-library fallback is used.",
+        name, searched
     ))
 }
 

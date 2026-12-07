@@ -6,6 +6,8 @@
 // the ASR provider chain, so this sample binds the C ABI directly, like the
 // other desktop language cells.
 //
+// The native module is resolved from the app-owned bundle only.
+//
 // No third-party packages are used: JSON, UTF-8, SHA-256 and the native
 // allocator are provided by the Dart SDK or implemented here.
 import 'dart:convert';
@@ -385,31 +387,17 @@ String _repoRoot() {
   return directory.path;
 }
 
-/// Architecture §8 order: `KYLINAUDIO_LIB` -> `KYLINAUDIO_DIR` -> `build/`.
+/// App-owned bundle order: staged sample directory -> build tree.
 List<String> _candidates() {
   final name = _libraryFileName();
-  final explicit = Platform.environment['KYLINAUDIO_LIB'] ?? '';
-  if (explicit.isNotEmpty) {
-    // An explicit library is exclusive: a wrong path must fail loudly here
-    // instead of quietly loading a build-tree copy (e2e/README.md).
-    final asFile = File(explicit);
-    if (asFile.existsSync()) return <String>[asFile.path];
-    final asDirectory = Directory(explicit);
-    if (asDirectory.existsSync()) return <String>[_join(asDirectory.path, name)];
-    return <String>[explicit];
-  }
-  final candidates = <String>[];
-  final directory = Platform.environment['KYLINAUDIO_DIR'] ?? '';
-  if (directory.isNotEmpty) {
-    candidates.add(_join(directory, name));
-    candidates.add(_join(_join(directory, 'lib'), name));
-    candidates.add(_join(_join(_join(directory, 'lib'), _platformDir()), name));
-  }
-  final build = _join(_join(_join(_repoRoot(), 'build'), _platformDir()), 'release');
-  candidates.add(_join(_join(build, 'bin'), name));
-  candidates.add(_join(_join(_join(build, 'stage'), 'lib'), name));
-  candidates.add(_join(_join(build, 'lib'), name));
-  return candidates;
+  return <String>[
+    _join('.', name),
+    _join('lib', name),
+    _join(_join(_join(_join(_repoRoot(), 'build'), _platformDir()), 'release'), 'bin'),
+    _join(_join(_join(_join(_repoRoot(), 'build'), _platformDir()), 'release'),
+        _join('stage', 'lib')),
+    _join(_join(_join(_join(_repoRoot(), 'build'), _platformDir()), 'release'), 'lib'),
+  ].map((path) => path.endsWith(name) ? path : _join(path, name)).toList();
 }
 
 bool _loadLibrary() {

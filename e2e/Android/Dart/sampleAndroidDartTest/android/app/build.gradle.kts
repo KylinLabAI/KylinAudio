@@ -32,7 +32,8 @@ android {
     // The core .so is built by scripts/build.py for the target ABI and staged
     // into a $TEMP jniLibs directory by the runner; no binary is committed.
     sourceSets.getByName("main").jniLibs.srcDir(
-        System.getenv("KYLINAUDIO_JNILIBS") ?: layout.buildDirectory.dir("jniLibs").get().asFile
+        (project.findProperty("kylinJniLibs") as String?)
+            ?: layout.buildDirectory.dir("jniLibs").get().asFile
     )
 
     buildTypes {

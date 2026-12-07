@@ -6,13 +6,14 @@ import com.sun.jna.Pointer;
 import com.sun.jna.Structure;
 
 import java.io.File;
+import java.net.URISyntaxException;
 
 /**
  * JNA mirror of the KylinAudio C ABI ({@code core/local/include/kylin_audio.h}).
  *
  * <p>This type contains no recognition logic: it only maps C signatures to Java types
- * (kylin-sdk-architecture.md §4). The core library is resolved from
- * {@code KYLINAUDIO_LIB} first, then from the platform loader path.</p>
+ * (kylin-sdk-architecture.md §4). The core library is resolved only from the
+ * app-owned bundle relative to this class's code source.</p>
  */
 public interface KylinAudioLibrary extends Library {
 
@@ -135,21 +136,61 @@ public interface KylinAudioLibrary extends Library {
         }
     }
 
-    private static KylinAudioLibrary load() {
-        String configured = System.getenv("KYLINAUDIO_LIB");
-        if (configured == null || configured.isEmpty()) {
-            return Native.load("kylin_audio", KylinAudioLibrary.class);
+    static KylinAudioLibrary load() {
+        File module = findNativeModule();
+        if (module == null) {
+            throw new IllegalStateException(
+                    "native module not found under the app-owned bundle; "
+                            + "stage it with scripts/build.py or scripts/pull-kylinaudio.py; "
+                            + "no system-library fallback is used");
         }
-        File path = new File(configured);
-        if (path.isDirectory()) {
-            for (String name : new String[]{
-                    "kylin_audio.dll", "libkylin_audio.dylib", "libkylin_audio.so"}) {
-                File candidate = new File(path, name);
-                if (candidate.isFile()) {
-                    return Native.load(candidate.getAbsolutePath(), KylinAudioLibrary.class);
+        return Native.load(module.getAbsolutePath(), KylinAudioLibrary.class);
+    }
+
+    /** The same bundle-only candidates used by smoke tests and the loader. */
+    static File findNativeModule() {
+        File source;
+        try {
+            source = new File(KylinAudioLibrary.class.getProtectionDomain()
+                    .getCodeSource().getLocation().toURI()).getAbsoluteFile();
+        } catch (URISyntaxException exc) {
+            throw new IllegalStateException("cannot locate the app-owned bundle", exc);
+        }
+        File bundleDir = source.isFile() ? source.getParentFile() : source;
+        File cwd = new File(".").getAbsoluteFile();
+        File repoRoot = source;
+        while (repoRoot != null && !new File(repoRoot, "wrappers").isDirectory()
+                && !new File(repoRoot, "build").isDirectory()) {
+            repoRoot = repoRoot.getParentFile();
+        }
+        if (repoRoot == null) repoRoot = cwd;
+        for (String name : new String[]{
+                "kylin_audio.dll", "libkylin_audio.dylib", "libkylin_audio.so"}) {
+            File[] candidates = new File[]{
+                    new File(bundleDir, name),
+                    new File(new File(bundleDir, "lib"), name),
+                    new File(new File(bundleDir, "bin"), name),
+                    new File(new File(bundleDir.getParentFile(), "lib"), name),
+                    new File(cwd, name),
+                    new File(new File(cwd, "lib"), name),
+                    new File(new File(cwd, "bin"), name),
+                    new File(new File(cwd, "vendor/kylinaudio"), name),
+                    new File(new File(cwd, "vendor/kylinaudio/lib"), name),
+                    new File(new File(repoRoot, "vendor/kylinaudio"), name),
+                    new File(new File(repoRoot, "vendor/kylinaudio/lib"), name),
+            };
+            for (File candidate : candidates) {
+                if (candidate.isFile()) return candidate;
+            }
+            for (String slug : new String[]{
+                    "windows-x64", "darwin-arm64", "darwin-x64", "linux-x64"}) {
+                for (String sub : new String[]{"bin", "lib", "stage/lib"}) {
+                    File candidate = new File(repoRoot,
+                            "build/" + slug + "/release/" + sub + "/" + name);
+                    if (candidate.isFile()) return candidate;
                 }
             }
         }
-        return Native.load(path.getAbsolutePath(), KylinAudioLibrary.class);
+        return null;
     }
 }

@@ -8,8 +8,6 @@
 // Implements every case in sdk-plan §5.2 and prints the JSON-lines contract from
 // `e2e/contract.json`. The module is resolved at runtime:
 //   --library <kylin_audio.wasm>  -> sibling `kylin_audio.js`
-//   KYLINAUDIO_WASM               -> the `.js` glue (or the `.wasm`)
-//   KYLINAUDIO_LIB                -> the `.wasm` the harness resolved
 //
 // Nothing above the C ABI is reimplemented here: every call goes through
 // `wrappers/js-lite/index.mjs`, which marshals raw linear memory.
@@ -46,10 +44,8 @@ function argument(name) {
 }
 
 function resolveModule() {
-  const explicit = argument('--library');
-  const fromEnv = process.env.KYLINAUDIO_WASM || process.env.KYLINAUDIO_LIB || '';
-  const target = explicit || fromEnv;
-  if (!target) throw new Error('no wasm module: pass --library <kylin_audio.wasm> or set KYLINAUDIO_WASM');
+  const target = argument('--library');
+  if (!target) throw new Error('no wasm module: pass --library <kylin_audio.wasm>');
   if (!fs.existsSync(target)) throw new Error('wasm module not found: ' + target);
   libraryPath = target;
   const glue = target.endsWith('.js') ? target : target.replace(/\.wasm$/, '.js');

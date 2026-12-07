@@ -9,7 +9,8 @@ binding lives in `../js-lite`.
 
 ```sh
 npm install          # pulls koffi
-KYLINAUDIO_LIB=<path/to/libkylin_audio> npm test
+# The native module is resolved from the app-owned local bundle.
+npm test
 ```
 
 The published binary is pulled into `vendor/` via KylinArtifacts (§8); published

@@ -10,18 +10,21 @@ case in `sdk-wrapper-e2e-plan.md` §5.2 and emits the JSON-lines contract from
 ```bash
 cd e2e/Win/Rust/sampleWinRustTest
 CARGO_TARGET_DIR=../../../../build/e2e/win/rust cargo build --release
-KYLINAUDIO_LIB=../../../../build/windows-x64/release/bin/kylin_audio.dll \
   ../../../../build/e2e/win/rust/release/sampleWinRustTest
 ```
 
 `CARGO_TARGET_DIR` points at the repo artifact root `build/`; the sample never
 creates a `target/` directory inside the source tree.
 
-## Library resolution
+## Native module resolution
 
-`wrappers/rust` resolves the core at runtime: `KYLINAUDIO_LIB` → repo
-`build/<platform>/release/{bin,stage/lib,lib}` → packaged `vendor/` → system
-loader.
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.
 
 ## Output
 

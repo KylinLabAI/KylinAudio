@@ -1,5 +1,7 @@
 package com.kylin.audio;
 
+import java.io.File;
+
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -8,13 +10,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Native smoke test: requires KYLINAUDIO_LIB, otherwise skipped (never a green no-op). */
+/** Native smoke test: requires a staged app-owned bundle, otherwise skipped. */
 class KylinAudioSmokeTest {
 
     @BeforeAll
     static void requireNativeCore() {
-        Assumptions.assumeTrue(System.getenv("KYLINAUDIO_LIB") != null,
-                "KYLINAUDIO_LIB is not set; native smoke test skipped");
+        Assumptions.assumeTrue(KylinAudioLibrary.findNativeModule() != null,
+                "no app-owned native module; native smoke test skipped");
     }
 
     @Test

@@ -12,9 +12,8 @@
 // the wasm32 layouts of the C structs in `core/local/include/kylin_audio.h`
 // (4-byte pointers, `long long` aligned to 8).
 //
-// Resolution: `init(factory | module | url)` — the harness and the sample pass
-// the already-imported ES module factory; `KYLINAUDIO_WASM` is honored when no
-// target is given.
+// Resolution: `init(factory | module | url)` — the caller always passes the
+// app-owned artifact target; no environment variable participates.
 
 let mod;
 
@@ -49,7 +48,7 @@ const C_SYMBOLS = [
 ];
 
 export async function init(target) {
-  const resolved = target || globalThis.KYLINAUDIO_WASM;
+  const resolved = target;
   if (typeof resolved === 'function') {
     mod = await resolved();
   } else if (resolved && typeof resolved.default === 'function') {

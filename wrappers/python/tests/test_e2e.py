@@ -3,7 +3,7 @@
 These are the QA-owned E2E cases (see kylin_app draft ta_plan.md). They require
 a compiled cdylib — build one with `python3 scripts/build.py build --lang rust …`
 (staged at build/<platform>/<config>/{bin,lib,stage/lib}) or point the loader at a
-published one through the `KYLINAUDIO_DIR` / `KYLINAUDIO_LIB` env contract
+published one through app-owned bundle paths
 (see kylin_audio.kylin_audio._find_library).
 """
 import math

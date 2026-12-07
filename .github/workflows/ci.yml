@@ -352,14 +352,6 @@ jobs:
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: 'stable'
-      - name: Install Node sample dependency (koffi)
-        shell: bash
-        run: |
-          set -euo pipefail
-          # run.py injects NODE_PATH from Python's tempfile.gettempdir()/kylin-e2e;
-          # $RUNNER_TEMP is a different directory on the hosted images.
-          NODE_MODULES_DIR="$(python3 -c 'import os, tempfile; print(os.path.join(tempfile.gettempdir(), "kylin-e2e"))')"
-          npm install koffi@2.9.0 --prefix "$NODE_MODULES_DIR" --no-audit --no-fund
       - name: Download staged native package
         uses: actions/download-artifact@v4
         with:

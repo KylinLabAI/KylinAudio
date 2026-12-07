@@ -1,23 +1,20 @@
 //! Locate `libkylin_audio` for the end-to-end demo and link it through the C ABI.
 //!
-//! Resolution order (first hit wins), matching the wrapper loader chain:
-//!   1. `KYLINAUDIO_LIB` (the library file) / `KYLINAUDIO_LIB_DIR` (its folder)
-//!   2. `vendor/kylinaudio/` (the artifact-cli pull: `lib/<slug>/` or `lib/`)
-//!   3. the `kylinartifacts.json` declaration (`"link"`, default `vendor/kylinaudio`)
-//!   4. this repo's `build/<platform>/release/{lib,stage/lib,bin}` (contributor build)
+//! Resolution uses only app-owned bundle paths:
+//!   1. `vendor/kylinaudio/` (the artifact-cli pull: `lib/<slug>/` or `lib/`)
+//!   2. the `kylinartifacts.json` declaration (`"link"`, default `vendor/kylinaudio`)
+//!   3. this repo's `build/<platform>/release/{lib,stage/lib,bin}` (contributor build)
 //!
 //! When nothing is found the build still succeeds, but the C-ABI modules are
 //! compiled out (`cfg(has_kylinaudio_lib)`) so `cargo check` / `cargo test` work
 //! on a clean checkout. Build the core first
-//! (`python3 scripts/build.py build --lang rust ...`) or point
-//! `KYLINAUDIO_LIB` at a published library to enable the demo and its tests.
+//! (`python3 scripts/build.py build --lang rust ...`) or stage a published library
+//! in the app-owned bundle to enable the demo and its tests.
 
 use std::env;
 use std::path::{Path, PathBuf};
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=KYLINAUDIO_LIB");
-    println!("cargo:rerun-if-env-changed=KYLINAUDIO_LIB_DIR");
     println!("cargo:rustc-check-cfg=cfg(has_kylinaudio_lib)");
 
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
@@ -28,20 +25,27 @@ fn main() {
     println!("cargo:rerun-if-changed={}", repo.join("kylinartifacts.json").display());
     println!("cargo:rerun-if-changed={}", repo.join("vendor").display());
     println!("cargo:rerun-if-changed={}", repo.join("build").join(platform_slug()).display());
-    if let Ok(file) = env::var("KYLINAUDIO_LIB") {
-        println!("cargo:rerun-if-changed={file}");
-    }
-
     match resolve(&repo) {
         Some(lib) => {
             let dir = lib.parent().expect("library has a parent directory");
             println!("cargo:rustc-link-search=native={}", dir.display());
             println!("cargo:rustc-link-lib=dylib=kylin_audio");
-            // Let the built binary find a pulled/vendored dylib without
-            // DYLD_LIBRARY_PATH. Not valid for MSVC, which uses the DLL's
-            // import library next to the binary instead.
+            // Let the built binary find a pulled/vendored dylib through the
+            // executable-relative loader. Not valid for MSVC, which uses the
+            // DLL's import library next to the binary instead.
             if env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("unix") {
+                let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+                // The resolved app-owned directory is authoritative for this
+                // build; the relative tokens also cover a bin/+lib/ copy.
                 println!("cargo:rustc-link-arg=-Wl,-rpath,{}", dir.display());
+                let rpaths: &[&str] = if target_os == "macos" || target_os == "ios" {
+                    &["@loader_path", "@loader_path/../lib"]
+                } else {
+                    &["$ORIGIN", "$ORIGIN/../lib"]
+                };
+                for rpath in rpaths {
+                    println!("cargo:rustc-link-arg=-Wl,-rpath,{}", rpath);
+                }
             }
             println!("cargo:rustc-cfg=has_kylinaudio_lib");
             println!("cargo:rustc-env=KYLINAUDIO_E2E_LIB={}", lib.display());
@@ -50,28 +54,13 @@ fn main() {
             println!(
                 "cargo:warning=libkylin_audio not found; the e2e demo and its tests are \
                  compiled out. Build the core (`python3 scripts/build.py build --lang rust`) \
-                 or set KYLINAUDIO_LIB."
+                 or stage the published library in the app-owned bundle."
             );
         }
     }
 }
 
 fn resolve(repo: &Path) -> Option<PathBuf> {
-    if let Ok(file) = env::var("KYLINAUDIO_LIB") {
-        let path = PathBuf::from(file);
-        // The C ABI is linked dynamically; a static archive needs platform
-        // runtime/framework flags this demo does not provide, so it is ignored
-        // (the cfg-off warning then explains how to build a shared library).
-        if path.is_file() && is_dynamic(&path) {
-            return Some(path);
-        }
-    }
-    if let Ok(dir) = env::var("KYLINAUDIO_LIB_DIR") {
-        if let Some(hit) = find_in(&PathBuf::from(dir)) {
-            return Some(hit);
-        }
-    }
-
     let vendor = repo.join("vendor").join("kylinaudio");
     let slug = platform_slug();
     let mut vendor_dirs = vec![

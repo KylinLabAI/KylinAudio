@@ -51,3 +51,13 @@ green anywhere: the `NOT TYPE-CHECKED` banner at the top of the source, the CI
 job name (`E2E iOS simulator (Swift UNVERIFIED-unless-green-here + C)`) and a
 `::warning` annotation all say so. Only a passing `e2e-ios-sim` stream may
 remove that marking.
+
+## Native module resolution
+
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.

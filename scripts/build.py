@@ -33,6 +33,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_ROOT = REPO_ROOT / "build"
 CACHE_ROOT = BUILD_ROOT / ".cache"
 DIST_ROOT = BUILD_ROOT / "dist"
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+import module_contract as modules  # noqa: E402
 
 # ScriptContract §3.1: full set of --lang values (kylin-sdk-architecture §4 — the
 # rust core plus ten language wrappers: python, swift, cpp, dart, go, node,
@@ -264,12 +268,6 @@ LANG_TOOL_PROBES = {
     "java": ("javac", "java"),
 }
 
-ENVVAR = PRODUCT.upper().replace("-", "_") + "_LIB"
-# The package-root form of the same consumption variable (`KYLINAUDIO_DIR`): the
-# pull script and the Python facade both resolve it, so build.py must too.
-DIR_ENVVAR = PRODUCT.upper().replace("-", "_") + "_DIR"
-
-
 def log(msg):
     print(msg, flush=True)
 
@@ -315,15 +313,18 @@ def copy2(src, dst):
     shutil.copy2(str(src), str(dst))
 
 
-def run(cmd, cwd=None, check=True, env=None, display=None, capture=False):
+def run(cmd, cwd=None, check=True, env=None, display=None, capture=False,
+        replace_env=False):
     """Execute a command and stream its output. Command strings are written only in this script; YAML never inlines them.
 
-    `env` is MERGED onto `os.environ` (never replaces it). Every OutputFolder §5
+    `env` is MERGED onto `os.environ` by default, because every OutputFolder §5
     redirection switch is an environment variable — `CARGO_TARGET_DIR`, `GOOS` /
     `GOARCH`, `CMAKE_OSX_ARCHITECTURES`, `MACOSX_DEPLOYMENT_TARGET`,
     `IPHONEOS_DEPLOYMENT_TARGET`, `LIBCLANG_PATH`, … — so a build step that
     cannot pass one is a build step that cannot redirect its toolchain output
     into `build/`, which is exactly the multi-root violation §9 forbids.
+    Pass `replace_env=True` only for clean-environment proof gates, where the
+    point is to prove a full env has no module-location variables.
 
     `display` is what gets printed; it exists so a large or sensitive argument (the
     release note attached to every publish) can be SUMMARIZED in the log while the
@@ -348,9 +349,12 @@ def run(cmd, cwd=None, check=True, env=None, display=None, capture=False):
     if exe:
         argv[0] = exe
     child_env = None
-    if env:
-        child_env = dict(os.environ)
-        child_env.update({str(k): str(v) for k, v in env.items()})
+    if env is not None:
+        if replace_env:
+            child_env = {str(k): str(v) for k, v in env.items()}
+        else:
+            child_env = dict(os.environ)
+            child_env.update({str(k): str(v) for k, v in env.items()})
     shown = list(display) if display is not None else list(argv)
     log("  $ " + " ".join(shown))
     if DRY_RUN:
@@ -1223,52 +1227,22 @@ def cargo_out_dir(base, triple, config):
     return cargo_target_dir(base) / triple / profile
 
 
-def native_lib(root):
-    """The run-time native library the wrappers ctypes-load (None when absent).
+def native_lib(root, platform_slug=None):
+    """Return the staged module named by ci/module-contract.json, or None.
 
-    The local build tree wins, so `build` reports the artifact it just produced;
-    `KYLINAUDIO_LIB` / `KYLINAUDIO_DIR` is the FALLBACK for a consumer tree that
-    has no build output, mirroring the resolution order the Python facade and
-    README document instead of silently reporting "no native library" forever.
+    Only the app-owned build bundle is searched. Module-location environment
+    variables are deliberately not read.
     """
+    try:
+        name = modules.native_file(platform_slug)
+    except modules.ContractError:
+        return None
     base = artifact_root(root)
     for sub in ("bin", "stage/lib", "lib"):
-        directory = base / sub
-        if not directory.is_dir():
-            continue
-        for item in sorted(directory.iterdir()):
-            if item.is_file() and item.suffix in CDYLIB_EXTS:
-                return item
-    return env_native_lib()
-
-
-def env_native_lib():
-    """Resolve the native library from `KYLINAUDIO_LIB` then `KYLINAUDIO_DIR`.
-
-    `KYLINAUDIO_LIB` is the library FILE or its containing directory (the Java
-    README documents both); `KYLINAUDIO_DIR` is the package ROOT printed by the
-    pull script, whose library sits in `lib/`, `bin/` or the root. Returns None
-    when neither variable is set, and fails loudly when one is set but does not
-    point at a loadable library (a silent fallback would hide a typo).
-    """
-    for var in (ENVVAR, DIR_ENVVAR):
-        value = os.environ.get(var, "").strip()
-        if not value:
-            continue
-        base = Path(value)
-        if base.is_file():
-            return base
-        if not base.is_dir():
-            fail("%s is set but is neither a file nor a directory: %s" % (var, base))
-        for sub in ("lib", "bin", ""):
-            directory = base / sub if sub else base
-            if not directory.is_dir():
-                continue
-            for item in sorted(directory.iterdir()):
-                if item.is_file() and item.suffix in CDYLIB_EXTS:
-                    return item
-        fail("no native library (*%s) found under %s=%s"
-             % ("/".join(CDYLIB_EXTS), var, base))
+        candidate = base / sub / name
+        if candidate.is_file():
+            return candidate.resolve()
+    return None
 
 
 def stage_tree(root):
@@ -1651,14 +1625,14 @@ print("PYTHON E2E PASSED")
 def python_test(root, platform_slug, config, version):
     """Wrapper smoke + the centralized test/ harness (ScriptContract §2.2)."""
     base = artifact_root(root)
-    lib = native_lib(root)
+    lib = native_lib(root, platform_slug)
     if lib is None:
         # `test` depends on the native core; build it on demand so a standalone
         # `test --lang python` (or a CI job that only runs tests) still works.
         log("  native lib absent — building core first (ScriptContract §2.2: the "
             "Python wrapper ctypes-loads the native core)")
         rust_build(root, platform_slug, config, version)
-        lib = native_lib(root)
+        lib = native_lib(root, platform_slug)
     if lib is None:
         fail("no native library under %s/{bin,stage/lib,lib} after building — the "
              "core failed to produce an artifact (Engine §4.3)" % base)
@@ -1666,7 +1640,7 @@ def python_test(root, platform_slug, config, version):
     if subprocess.run([sys.executable, "-c", "import pytest"],
                       capture_output=True, check=False).returncode != 0:
         run([sys.executable, "-m", "pip", "install", "--quiet", "pytest"])
-    env = {ENVVAR: str(lib)}
+    env = modules.clean_environment()
     # test/ is the centralized test tree (AGENTS.md); include the build-contract guard
     # (platform selection + publish slot derivation), the E2E output-contract/fixture
     # guard, the Phase 1 sample-layout/parity guard, and the hermetic server Dockerfile
@@ -1677,14 +1651,15 @@ def python_test(root, platform_slug, config, version):
          "test/test_e2e_contract.py", "test/test_tts_fixture.py",
          "test/test_e2e_samples.py",
          "tools/server/tests/test_dockerfile_context.py", "-q"],
-        cwd=REPO_ROOT, env=env)
-    run([sys.executable, "test/run_test.py", "regression"], cwd=REPO_ROOT, env=env)
+        cwd=REPO_ROOT, env=env, replace_env=True)
+    run([sys.executable, "test/run_test.py", "regression"], cwd=REPO_ROOT, env=env,
+        replace_env=True)
     run([sys.executable, "test/run_test.py", "benchmark",
          "--out", str(artifact_root(root) / "test" / "kylin_bench.json")],
-        cwd=REPO_ROOT, env=env)
+        cwd=REPO_ROOT, env=env, replace_env=True)
     # E2E core gate: exercise the built core through the real wrapper.
     run([sys.executable, "-c", PYTHON_E2E], cwd=REPO_ROOT / "wrappers" / "python",
-        env=env)
+        env=env, replace_env=True)
 
 
 def swift_check(root, platform_slug, config, version):
@@ -1716,11 +1691,11 @@ def cpp_build(root, platform_slug, config, version):
     base = artifact_root(root)
     bin_dir = base / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
-    lib = native_lib(root)
+    lib = native_lib(root, platform_slug)
     if lib is None:
         log("  native lib absent — building core first (ScriptContract §2.2)")
         rust_build(root, platform_slug, config, version)
-        lib = native_lib(root)
+        lib = native_lib(root, platform_slug)
     if lib is None:
         fail("no native library under %s/{bin,stage/lib,lib} for the C/C++ example" % base)
     inc = REPO_ROOT / "core" / "local" / "include"
@@ -1731,9 +1706,13 @@ def cpp_build(root, platform_slug, config, version):
          str(REPO_ROOT / "examples" / "c_example" / "main.c"),
          "-o", str(out),
          "-L", str(lib.parent), "-lkylin_audio",
-         # Bake the lib search path into the binary (OutputFolder §5: resolve the
-         # dylib independent of DYLD_LIBRARY_PATH, which SIP/CI may strip).
-         "-Wl,-rpath," + str(lib.parent)])
+         # The resolved app-owned directory is authoritative; the relative tokens
+         # also cover a copied bin/+lib/ bundle (OutputFolder §5).
+         "-Wl,-rpath," + str(lib.parent),
+         "-Wl,-rpath," + ("@loader_path" if platform_slug.startswith("darwin")
+                          else "$ORIGIN"),
+         "-Wl,-rpath," + ("@loader_path/../lib" if platform_slug.startswith("darwin")
+                          else "$ORIGIN/../lib")])
     log("  -> %s" % out.relative_to(BUILD_ROOT))
     return out
 
@@ -1741,10 +1720,10 @@ def cpp_build(root, platform_slug, config, version):
 def cpp_test(root, platform_slug, config, version):
     """Run the compiled C/C++ example against the native core (Engine §3 E2E gate)."""
     base = artifact_root(root)
-    lib = native_lib(root)
+    lib = native_lib(root, platform_slug)
     if lib is None:
         rust_build(root, platform_slug, config, version)
-        lib = native_lib(root)
+        lib = native_lib(root, platform_slug)
     if lib is None:
         fail("no native library under %s/{bin,stage/lib,lib} after building — the "
              "core failed to produce an artifact (Engine §4.3)" % base)
@@ -1752,23 +1731,10 @@ def cpp_test(root, platform_slug, config, version):
     if not exe.is_file():
         cpp_build(root, platform_slug, config, version)
         exe = base / "bin" / "c_example"
-    env = {}
-    if host_key() == "darwin":
-        # scope: requirement=DYLD_LIBRARY_PATH (and LD_LIBRARY_PATH for the same dylib)
-        # scope: owning-branch=darwin-arm64
-        # scope: supplying-host=macOS agent
-        # scope: fail-without-it=dyld cannot resolve the staged libkylin_audio.dylib
-        # scope: ("Library not loaded") and the example exits before its assertions
-        env["DYLD_LIBRARY_PATH"] = str(lib.parent)
-        env["LD_LIBRARY_PATH"] = str(lib.parent)
-    elif host_key() == "linux":
-        # scope: requirement=LD_LIBRARY_PATH for the staged shared object
-        # scope: owning-branch=linux-x64
-        # scope: supplying-host=the Linux agent that runs the C example
-        # scope: fail-without-it=the dynamic loader cannot find libkylin_audio.so and
-        # scope: the example exits before its assertions
-        env["LD_LIBRARY_PATH"] = str(lib.parent)
-    run([str(exe)], cwd=REPO_ROOT, env=env)
+    env = modules.clean_environment()
+    # cpp_build bakes an executable-relative rpath into the example; no
+    # module-location variable is needed (or allowed) at run time.
+    run([str(exe)], cwd=REPO_ROOT, env=env, replace_env=True)
 
 
 def dart_build(root, platform_slug, config, version):
@@ -1981,16 +1947,16 @@ def cmd_build(args):
     log("build %s %s %s (%s)" % (PRODUCT, version, platform_slug, args.config))
     for lang in langs:
         run_step(lang, "build", root, platform_slug, args.config, version)
-    # after build, must print the local direct-connect environment variable hint
-    # (ScriptContract §2.1 / Consumption §3). The wrapper ctypes-loads KYLINAUDIO_LIB
-    # as a FILE, so point it at the built cdylib, not the containing directory.
+    # Report the staged module path for humans. This is information only; the
+    # wrappers resolve the same path from the app-owned bundle and no environment
+    # variable is required (or accepted) as a module locator.
     # wasm32's loadable artifact is the wasm payload (the `.js` is its glue), not
     # a native cdylib, so `native_lib` would miss it and print an empty `lib/`.
     if platform_slug == "wasm32":
         lib = root / "bin" / "kylin_audio.wasm"
     else:
-        lib = native_lib(root) or (root / "lib")
-    log("%s=%s" % (ENVVAR, lib))
+        lib = native_lib(root, platform_slug) or (root / "lib")
+    log("native module: %s" % lib)
     return 0
 
 

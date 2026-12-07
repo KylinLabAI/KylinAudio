@@ -23,8 +23,8 @@ Build path (OHOS NDK / DevEco):
 export OHOS_NDK=/path/to/ohos-sdk/native
 cmake -B build \
   -DCMAKE_TOOLCHAIN_FILE=$OHOS_NDK/build/cmake/ohos.toolchain.cmake \
-  -DOHOS_ARCH=arm64-v8a \
-  -DKYLINAUDIO_LIB=/path/to/vendor/ohos-arm64-v8a/libkylin_audio.so
+  -DOHOS_ARCH=arm64-v8a
+# native module is staged at vendor/ohos-arm64-v8a/libkylin_audio.so
 cmake --build build --target kylin_native_asr
 ```
 

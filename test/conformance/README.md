@@ -61,8 +61,8 @@ Host prerequisites (checked by `_discover_runners()`, never assumed):
 |----------|-----------|----------------------|
 | rust | `cargo` | built cdylib |
 | go | `go` | cgo + built cdylib |
-| node | `node` | `koffi` resolvable (`NODE_PATH` or local install) |
-| js-lite | `node` | `KYLINAUDIO_WASM` points at an emscripten build |
+| node | `node` + `npm` | `koffi@2.9.0` installed in the app-owned temp bundle (real and sample suites) |
+| js-lite | `node` | a staged emscripten build is passed as an explicit adapter argument |
 | kotlin | `kotlinc` + `java` | JNA jar in the Gradle/Maven cache |
 | cpp | `c++` | C ABI header + built cdylib |
 | dart | `dart` | `ffi` package in the pub cache |
@@ -81,8 +81,8 @@ cross-language coverage.
 
 Runners are built by `_discover_runners()` (a callable
 `(wav_path, model_path) -> AsrResult`). Each adapter registration is guarded by
-`shutil.which(<tool>)` plus an optional prerequisite (resolvable `koffi`, a
-`KYLINAUDIO_WASM` build, a JNA jar, a pub-cache `ffi` package). A language with no
+`shutil.which(<tool>)` plus an optional prerequisite (a Node bundle with `koffi` installed by the harness, a staged wasm32 build,
+a JNA jar, a pub-cache `ffi` package). A language with no
 registered runner is simply not exercised — it does not fail the run, so
 `--lang all` stays green when a toolchain is absent. Add a language by dropping an
 adapter under `adapters/<lang>/` and registering it the same way. A language with

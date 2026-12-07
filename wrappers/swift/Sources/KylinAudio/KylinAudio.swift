@@ -7,8 +7,8 @@ import Glibc
 
 /// Thin Swift binding over `libkylin_audio` (C ABI, `core/local/include/kylin_audio.h`).
 ///
-/// The library is loaded with `dlopen` at runtime (`KYLINAUDIO_LIB`, or the default
-/// dylib search path), so this package contains no recognition logic and no C module
+/// The library is loaded with `dlopen` from the app-owned bundle at runtime, so
+/// this package contains no recognition logic and no C module
 /// map — the wrapper is a pure source bundle that is thin by construction
 /// (kylin-sdk-architecture.md §4). iOS static linking is tracked separately (§ Phase 3).
 public enum KylinAudioError: Error, CustomStringConvertible {
@@ -137,18 +137,27 @@ public final class KylinAudio {
     private static let textCapacity = 4096
 
     private init() {
-        let configured = ProcessInfo.processInfo.environment["KYLINAUDIO_LIB"]
-        let candidates = configured.map { [$0] } ?? [
-            "libkylin_audio.dylib", "kylin_audio.dylib",
-            "kylin_audio",
-        ]
+        var roots: [URL] = [Bundle.main.bundleURL]
+        roots.append(URL(fileURLWithPath: CommandLine.arguments.first ?? "")
+            .deletingLastPathComponent())
+        var candidates: [String] = []
+        for root in roots {
+            for name in ["libkylin_audio.dylib", "kylin_audio.dylib"] {
+                candidates.append(root.appendingPathComponent("lib/\(name)").path)
+                candidates.append(root.appendingPathComponent("Frameworks/\(name)").path)
+                candidates.append(root.appendingPathComponent(name).path)
+            }
+        }
         var opened: UnsafeMutableRawPointer?
         for candidate in candidates {
             opened = dlopen(candidate, RTLD_NOW | RTLD_LOCAL)
             if opened != nil { break }
         }
         guard let handle = opened else {
-            fatalError(KylinAudioError.libraryNotFound(configured ?? "libkylin_audio.dylib").description)
+            let searched = candidates.joined(separator: "\n  ")
+            fatalError(KylinAudioError.libraryNotFound(
+                "libkylin_audio.dylib. Stage it in the app-owned bundle with scripts/build.py or scripts/pull-kylinaudio.py. Searched:\n  " + searched
+            ).description)
         }
         lib = handle
 

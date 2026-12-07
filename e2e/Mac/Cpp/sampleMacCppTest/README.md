@@ -9,26 +9,21 @@ C++ E2E sample for the KylinAudio C ABI. It implements every case in
 ```bash
 cmake -S e2e/Mac/Cpp/sampleMacCppTest -B build/e2e/mac/cpp
 cmake --build build/e2e/mac/cpp
-KYLINAUDIO_LIB=build/darwin-arm64/release/bin/libkylin_audio.dylib \
   build/e2e/mac/cpp/sampleMacCppTest
 ```
 
 The build output goes under the repo artifact root `build/` — never a `target/`
 or other stray directory in the source tree.
 
-## Library resolution
+## Native module resolution
 
-The sample links no core binary at build time. It resolves the shared library at
-runtime, in the architecture §8 order:
-
-1. `KYLINAUDIO_LIB` — file, or a directory containing the platform library.
-2. `KYLINAUDIO_DIR` — package root (`<dir>/<lib>`, `<dir>/lib/<lib>`,
-   `<dir>/lib/<platform>/<lib>`).
-3. `<repo>/build/<platform>/release/{bin,stage/lib,lib}/<lib>`.
-4. The platform loader path (bare library name).
-
-`KYLIN_REPO_ROOT` is computed from the sample's source directory at configure
-time; it is not a hard-coded absolute path.
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.
 
 ## Output
 

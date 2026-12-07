@@ -32,9 +32,9 @@ Usage:
     python test/conformance/run.py --suite sample --lang python,rust,java
     python test/conformance/run.py --suite sample --lang all --strict
 
-Gate: needs a built `libkylin_audio` (KYLINAUDIO_LIB) and, for the real suite, a
-downloaded ggml model (KYLINAUDIO_WHISPER_MODEL); otherwise the
-run is skipped.
+Gate: needs a built/staged `libkylin_audio` from the app-owned bundle and, for
+the real suite, a downloaded ggml model (KYLINAUDIO_WHISPER_MODEL); otherwise
+the run is skipped. No module-location environment variable is read.
 """
 import argparse
 import glob
@@ -55,6 +55,11 @@ _E2E_DIR = os.path.join(REPO_ROOT, "e2e")
 if _E2E_DIR not in sys.path:
     sys.path.insert(0, _E2E_DIR)
 import e2e_contract  # noqa: E402
+_SCRIPTS_DIR = os.path.join(REPO_ROOT, "scripts")
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import module_contract as modules  # noqa: E402
+
 FIXTURE_MANIFEST = os.path.join(REPO_ROOT, "test", "fixtures", "real_manifest.json")
 ADAPTER_DIR = os.path.join(REPO_ROOT, "test", "conformance", "adapters")
 
@@ -136,49 +141,25 @@ def _platform_slug():
 
 
 def _resolve_lib():
-    """Resolve the built cdylib so every adapter points at the same binary."""
-    override = os.environ.get("KYLINAUDIO_LIB")
-    if override:
-        # An explicit override is authoritative: if it is wrong, skip loudly
-        # instead of silently falling back to a different binary.
-        if os.path.exists(override):
-            return override
-        sys.stderr.write("warning: KYLINAUDIO_LIB=%s does not exist; "
-                         "no subprocess adapter will run\n" % override)
+    """Resolve the built cdylib from the app-owned bundle only."""
+    try:
+        return str(modules.resolve_library(root=REPO_ROOT,
+                                           platform_slug=_platform_slug()))
+    except modules.ContractError:
         return None
-    build_root = os.path.join(REPO_ROOT, "build")
-    if not os.path.isdir(build_root):
-        return None
-    entries = [_platform_slug()] + sorted(os.listdir(build_root))
-    for entry in entries:
-        for sub in ("lib", "stage/lib", "bin"):
-            candidate = os.path.join(build_root, entry, "release", sub, _lib_name())
-            if os.path.exists(candidate):
-                return candidate
-    return None
 
 
 def _adapter_env(lib_path):
-    """Environment shared by every adapter (binary path + cgo link flags)."""
-    env = dict(os.environ)
+    """Environment shared by every adapter; never a module locator."""
+    env = modules.clean_environment()
     # Keep compiled-adapter output out of the repo tree (build/ is the only
     # artifact root; a stray adapters/*/target/ must never appear in git status).
     env["CARGO_TARGET_DIR"] = os.path.join(_temp_root(), "cargo-target")
-    if lib_path:
-        env["KYLINAUDIO_LIB"] = lib_path
-        lib_dir = os.path.dirname(lib_path)
-        header_dir = os.path.join(REPO_ROOT, "core", "local", "include")
-        # Our flags go FIRST so an inherited value cannot shadow the resolved
-        # library or include directory.
-        env["CGO_CFLAGS"] = ("-I" + header_dir + " "
-                             + env.get("CGO_CFLAGS", "")).strip()
-        env["CGO_LDFLAGS"] = ("-L%s -Wl,-rpath,%s " % (lib_dir, lib_dir)
-                              + env.get("CGO_LDFLAGS", "")).strip()
     return env
 
 
 def _subprocess_runner(argv, cwd=None, tool=None, requires=None, lib_path=None,
-                       prepare=None, timeout=300):
+                       prepare=None, timeout=300, extra_args=None):
     """Adapter runner: `(wav_path, model_path) -> AsrResult` via a subprocess.
 
     `tool` / `requires` guard discovery so an absent toolchain degrades to a
@@ -206,6 +187,7 @@ def _subprocess_runner(argv, cwd=None, tool=None, requires=None, lib_path=None,
             prepare_state["done"] = True
         pcm_path, sample_rate = _decode_wav(wav_path)
         cmd = list(argv) + [wav_path, model_path, pcm_path, str(sample_rate)]
+        cmd += list(extra_args or [])
         proc = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True,
                               text=True, timeout=timeout)
         if proc.returncode != 0:
@@ -287,11 +269,15 @@ def _prepare_cpp(lib_path, output_bin):
     """Compile the C++ adapter against the C ABI header + built cdylib."""
     lib_dir = os.path.dirname(lib_path)
     os.makedirs(os.path.dirname(output_bin), exist_ok=True)
+    staged_lib = os.path.join(os.path.dirname(output_bin), "lib")
+    os.makedirs(staged_lib, exist_ok=True)
+    shutil.copy2(lib_path, os.path.join(staged_lib, os.path.basename(lib_path)))
+    rpath = "@loader_path/lib" if sys.platform == "darwin" else "$ORIGIN/lib"
     proc = subprocess.run(
         [shutil.which("c++"), "-std=c++17", "-O2",
          "-I", os.path.join(REPO_ROOT, "core", "local", "include"),
          os.path.join(ADAPTER_DIR, "cpp", "adapter.cpp"),
-         "-L", lib_dir, "-lkylin_audio", "-Wl,-rpath," + lib_dir,
+         "-L", lib_dir, "-lkylin_audio", "-Wl,-rpath," + rpath,
          "-o", output_bin],
         capture_output=True, text=True, timeout=300)
     if proc.returncode != 0:
@@ -360,24 +346,26 @@ def _discover_runners():
         ["go", "run", "."], cwd=os.path.join(ADAPTER_DIR, "go"),
         tool="go", requires=lambda: lib is not None, lib_path=lib, timeout=600))
 
-    # node — koffi loads the cdylib; guard on koffi resolving from the adapter's
-    # own directory, which is the resolution the adapter gets at run time.
+    # node — koffi loads the cdylib from an app-owned temp bundle. Both the real
+    # and sample suites install the pinned binding into the bundle they execute;
+    # no global install or NODE_PATH probe participates.
     node = shutil.which("node")
-    koffi_ok = False
-    if node is not None:
-        koffi_ok = subprocess.run(
-            [node, "-e", "require.resolve('koffi')"],
-            cwd=os.path.join(ADAPTER_DIR, "node"),
-            capture_output=True).returncode == 0
-    register("node", _subprocess_runner(
-        [node or "node", os.path.join(ADAPTER_DIR, "node", "adapter.js")],
-        tool="node", requires=lambda: koffi_ok and lib is not None, lib_path=lib))
+    if node is not None and shutil.which("npm") is not None and lib is not None:
+        node_bundle, node_adapter = _stage_node_conformance(lib)
+        register("node", _subprocess_runner(
+            [node, node_adapter], cwd=node_bundle, tool="node", lib_path=lib,
+            prepare=lambda: _install_node_conformance(node_bundle), timeout=600))
 
-    # js-lite — emscripten WASM build is fetched, not compiled here.
-    wasm = os.environ.get("KYLINAUDIO_WASM")
+    # js-lite — the wasm32 artifact is resolved from the app-owned bundle and
+    # passed explicitly to the adapter; no environment variable participates.
+    try:
+        wasm = str(modules.resolve_library(root=REPO_ROOT, platform_slug="wasm32"))
+    except modules.ContractError:
+        wasm = ""
     register("js-lite", _subprocess_runner(
         [node or "node", os.path.join(ADAPTER_DIR, "js-lite", "adapter.mjs")],
-        tool="node", requires=lambda: bool(wasm) and os.path.exists(wasm)))
+        tool="node", requires=lambda: bool(wasm) and os.path.exists(wasm),
+        extra_args=[wasm] if wasm else None))
 
     # kotlin — kotlinc compile (once) + java run with the JNA jar.
     jna = _find_jna()
@@ -553,10 +541,6 @@ DOCUMENTED_SKIP_CELLS = {}
 
 PARITY_MS_TOLERANCE = 1
 PARITY_CONF_TOLERANCE = 0.01
-ENVVAR_LIB = "KYLINAUDIO_LIB"
-# The wasm32 (js-lite) module is resolved independently of the native library
-# a platform run uses, because the cell is host-independent (see _execute_sample).
-ENVVAR_WASM = "KYLINAUDIO_WASM"
 EXPECTED_V2_KEYS = {"fullText", "language", "durationMs", "segments", "count"}
 EXPECTED_SEGMENT_KEYS = {"text", "start_ms", "end_ms", "confidence"}
 
@@ -607,49 +591,37 @@ def _find_lib_under(root, platform):
 
 
 def _pulled_library(platform):
-    """Resolve the library from a `kyart pull` checkout (`vendor/kylinaudio`)."""
-    roots = []
-    value = os.environ.get("KYLINAUDIO_DIR", "")
-    if value:
-        roots.append(value)
-    roots.append(os.path.join(REPO_ROOT, "vendor", "kylinaudio"))
-    for root in roots:
-        found = _find_lib_under(root, platform)
-        if found:
-            return found
-    return ""
+    """Resolve the library from the app-owned `vendor/kylinaudio` bundle."""
+    return _find_lib_under(os.path.join(REPO_ROOT, "vendor", "kylinaudio"), platform)
+
+
+def _module_slug(platform_key):
+    if platform_key == "win":
+        return "windows-x64"
+    if platform_key == "mac":
+        return "darwin-arm64" if platform.machine().lower() in ("arm64", "aarch64") else "darwin-x64"
+    if platform_key == "linux":
+        return "linux-x64"
+    if platform_key == "any":
+        return "wasm32"
+    return platform_key
 
 
 def _resolve_library(platform, artifact="build", library=""):
-    """Resolve the concrete library file.
+    """Resolve the concrete library file from explicit paths or app-owned bundles.
 
-    Resolution order: explicit --library > KYLINAUDIO_LIB > (artifact mode)
-    build tree or `kyart pull` checkout. "pulled" deliberately does NOT fall back
-    to the build tree: a pulled run must prove the *published* artifact works.
+    A pulled run deliberately does NOT fall back to the build tree: it must prove
+    the published artifact works. No environment variable participates.
     """
-    name = _lib_name(platform)
     if library:
-        return library
-    value = os.environ.get("KYLINAUDIO_LIB", "")
-    if value:
-        if os.path.isfile(value):
-            return value
-        if os.path.isdir(value):
-            for sub in ("", "lib", os.path.join("lib", platform)):
-                candidate = os.path.join(value, sub, name)
-                if os.path.isfile(candidate):
-                    return candidate
-        return value
+        return library if os.path.isfile(library) else ""
     if artifact == "pulled":
         return _pulled_library(platform)
-    build_root = os.path.join(REPO_ROOT, "build")
-    if os.path.isdir(build_root):
-        for entry in sorted(os.listdir(build_root)):
-            for sub in ("bin", os.path.join("stage", "lib"), "lib"):
-                candidate = os.path.join(build_root, entry, "release", sub, name)
-                if os.path.isfile(candidate):
-                    return candidate
-    return ""
+    try:
+        return str(modules.resolve_library(root=REPO_ROOT,
+                                           platform_slug=_module_slug(platform)))
+    except modules.ContractError:
+        return ""
 
 
 def _find_jna_jar():
@@ -670,20 +642,6 @@ def _find_jna_jar():
                 if entry.startswith("jna-") and entry.endswith(".jar"):
                     return os.path.join(root, entry)
     return ""
-
-
-def _node_modules_dir():
-    """Shared node_modules outside the repo (never write deps into the tree)."""
-    return os.path.join(tempfile.gettempdir(), "kylin-e2e", "node_modules")
-
-
-def _node_env(env):
-    """Expose the shared node_modules via NODE_PATH for koffi resolution."""
-    node_env = dict(env)
-    modules = _node_modules_dir()
-    existing = node_env.get("NODE_PATH", "")
-    node_env["NODE_PATH"] = modules + (os.pathsep + existing if existing else "")
-    return node_env
 
 
 def _skip_reason(lang, sample_path, platform=""):
@@ -714,10 +672,7 @@ def _skip_reason(lang, sample_path, platform=""):
     if lang == "node":
         if not shutil.which("node"):
             return "node not installed"
-        probe = subprocess.run([shutil.which("node"), "-e", "require.resolve('koffi')"],
-                               cwd=sample_path, capture_output=True, text=True, check=False,
-                               env=_node_env(dict(os.environ)))
-        return "" if probe.returncode == 0 else "koffi not installed (npm install koffi)"
+        return "" if shutil.which("npm") else "npm not installed (koffi is installed per staged sample)"
     if lang == "js-lite":
         # No native dependency: the sample binds the emscripten module directly.
         return "" if shutil.which("node") else "node not installed"
@@ -752,14 +707,14 @@ def _find_built(build_dir, name):
     return ""
 
 
-def _gradle_run(lang, sample_path, env):
-    """Run a Gradle sample without writing build/.gradle into the repo tree."""
+def _gradle_run(lang, sample_path, env, run_cwd=None):
+    """Run a Gradle sample with a temp build dir and a caller-chosen runtime cwd."""
     root = os.path.join(tempfile.gettempdir(), "kylin-e2e")
     gradle_env = dict(env, KYLIN_SAMPLE_BUILD_DIR=os.path.join(root, "gradle-%s" % lang))
     return _run_process([shutil.which("gradle"), "run", "--quiet", "--no-daemon",
-                         "--console=plain",
+                         "--console=plain", "--project-dir", sample_path,
                          "--project-cache-dir", os.path.join(root, "gradle-cache-%s" % lang)],
-                        sample_path, gradle_env)
+                        run_cwd or sample_path, gradle_env)
 
 
 def _stage_sample(sample_path, tag):
@@ -771,9 +726,81 @@ def _stage_sample(sample_path, tag):
     return dest
 
 
-def _dart_run(platform, sample_path, env):
+def _stage_module(staged, library):
+    """Copy the resolved module into the temp bundle; never into the repo."""
+    if not library or not os.path.isfile(library):
+        return
+    name = os.path.basename(library)
+    for relative in (name, os.path.join("lib", name), os.path.join("vendor", name)):
+        target = os.path.join(staged, relative)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copy2(library, target)
+
+
+def _stage_node_conformance(library):
+    """Build an app-owned Node bundle for the real conformance suite.
+
+    The adapter and wrapper are copied into the system temp folder; the native
+    module goes into the sibling app-owned build tree that the copied wrapper
+    actually resolves (`<T>/build`). `require('koffi')` resolves from that
+    package's own node_modules. No global install, NODE_PATH, or repository-tree
+    install is involved.
+    """
+    root = os.path.join(_temp_root(), "node-real")
+    if os.path.isdir(root):
+        shutil.rmtree(root)
+    adapter_rel = os.path.join("test", "conformance", "adapters", "node", "adapter.js")
+    wrapper_rel = os.path.join("wrappers", "node")
+    staged_adapter = os.path.join(root, adapter_rel)
+    os.makedirs(os.path.dirname(staged_adapter), exist_ok=True)
+    shutil.copy2(os.path.join(REPO_ROOT, adapter_rel), staged_adapter)
+    for name in ("index.js", "package.json"):
+        source = os.path.join(REPO_ROOT, wrapper_rel, name)
+        if not os.path.isfile(source):
+            raise RuntimeError("Node conformance bundle is missing %s" % source)
+        target = os.path.join(root, wrapper_rel, name)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copy2(source, target)
+    if library and os.path.isfile(library):
+        # wrappers/node/index.js resolves `<wrapper>/../../..` as the build root;
+        # with the wrapper at <T>/node-real/wrappers/node that is <T>/build.
+        native_dir = os.path.join(os.path.dirname(root), "build",
+                                  _platform_slug(), "release", "lib")
+        os.makedirs(native_dir, exist_ok=True)
+        shutil.copy2(library, os.path.join(native_dir, os.path.basename(library)))
+    return root, staged_adapter
+
+
+def _install_node_conformance(root):
+    """Install the pinned FFI binding inside the app-owned temp bundle."""
+    env = modules.clean_environment()
+    proc = subprocess.run(
+        [shutil.which("npm") or "npm", "install", "--no-save", "--no-package-lock",
+         "--no-audit", "--no-fund", "koffi@2.9.0"],
+        cwd=root, env=env, capture_output=True, text=True, timeout=600)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise RuntimeError("npm install koffi@2.9.0 failed in the app-owned Node "
+                           "bundle %s: %s" % (root, detail or "no output"))
+    if not os.path.isfile(os.path.join(root, "node_modules", "koffi", "package.json")):
+        raise RuntimeError("koffi@2.9.0 was not materialized in the app-owned Node "
+                           "bundle %s" % root)
+
+
+def _bundle_cwd(tag, library):
+    """Create a fresh temp working directory containing the staged module."""
+    bundle = os.path.join(tempfile.gettempdir(), "kylin-e2e", "bundle-%s" % tag)
+    if os.path.isdir(bundle):
+        shutil.rmtree(bundle)
+    os.makedirs(bundle, exist_ok=True)
+    _stage_module(bundle, library)
+    return bundle
+
+
+def _dart_run(platform, sample_path, env, library=""):
     """Resolve the package and run the CLI from a staged copy (no repo writes)."""
     staged = _stage_sample(sample_path, "dart-%s" % platform)
+    _stage_module(staged, library)
     resolve = _run_process([shutil.which("dart"), "pub", "get", "--offline"],
                            staged, env)
     if resolve["returncode"] != 0:
@@ -781,17 +808,16 @@ def _dart_run(platform, sample_path, env):
     return _run_process([shutil.which("dart"), "run", "bin/main.dart"], staged, env)
 
 
-def _swift_run(platform, sample_path, env):
+def _swift_run(platform, sample_path, env, library=""):
     """Build with SwiftPM in a staged copy, then run the executable directly.
 
     `swift run` is avoided on purpose: its build progress can reach stdout and
-    would be parsed as a non-JSON contract line. The manifest reads
-    KYLINAUDIO_LIB_DIR for `-L`/rpath, so the shipped dylib is what is loaded.
+    would be parsed as a non-JSON contract line. Package.swift links the dylib
+    copied into the staged bundle's `lib/` directory.
     """
     staged = _stage_sample(sample_path, "swift-%s" % platform)
+    _stage_module(staged, library)
     swift_env = dict(env)
-    library = env.get(ENVVAR_LIB, "")
-    swift_env["KYLINAUDIO_LIB_DIR"] = os.path.dirname(library) if library else ""
     build = _run_process([shutil.which("swift"), "build", "--package-path", staged,
                           "-c", "release", "--quiet"], staged, swift_env)
     if build["returncode"] != 0:
@@ -805,30 +831,52 @@ def _swift_run(platform, sample_path, env):
     return _run_process([executable], staged, swift_env)
 
 
-def _execute_sample(lang, platform, sample_path, env):
+def _execute_sample(lang, platform, sample_path, env, library="", wasm_library=""):
     """Build/start one sample. Returns {'skip': reason} or a process result."""
     platform_dir = PLATFORM_DIRS[platform]
     lang_dir = LANG_DIRS[lang]
     name = _sample_name(platform_dir, lang_dir)
     if lang == "python":
-        return _run_process([sys.executable, os.path.join(sample_path, "sample.py")],
-                            sample_path, env)
+        argv = [sys.executable, os.path.join(sample_path, "sample.py")]
+        if library:
+            argv += ["--library", library]
+        return _run_process(argv, sample_path, env)
     if lang == "dart":
-        return _dart_run(platform, sample_path, env)
+        return _dart_run(platform, sample_path, env, library)
     if lang == "swift":
-        return _swift_run(platform, sample_path, env)
+        return _swift_run(platform, sample_path, env, library)
     if lang == "rust":
         target = os.path.join(tempfile.gettempdir(), "kylin-e2e",
                               "rust-%s" % platform)
         rust_env = dict(env, CARGO_TARGET_DIR=target)
         manifest = os.path.join(sample_path, "Cargo.toml")
+        bundle = _bundle_cwd("rust-%s" % platform, library)
         return _run_process([shutil.which("cargo"), "run", "--release", "--quiet",
-                             "--manifest-path", manifest], sample_path, rust_env)
+                             "--manifest-path", manifest], bundle, rust_env)
     if lang == "go":
-        return _run_process([shutil.which("go"), "run", "."], sample_path, env)
+        bundle = _bundle_cwd("go-%s" % platform, library)
+        binary_dir = os.path.join(tempfile.gettempdir(), "kylin-e2e",
+                                  "go-bin-%s" % platform)
+        os.makedirs(binary_dir, exist_ok=True)
+        binary = os.path.join(binary_dir, name + (".exe" if platform == "win" else ""))
+        go_env = dict(env)
+        if library:
+            go_env["CGO_LDFLAGS"] = "%s -L%s" % (go_env.get("CGO_LDFLAGS", ""), bundle)
+        build = _run_process([shutil.which("go"), "build", "-o", binary, "."],
+                             sample_path, go_env)
+        if build["returncode"] != 0:
+            return build
+        return _run_process([binary], bundle, go_env)
     if lang == "node":
-        return _run_process([shutil.which("node"), os.path.join(sample_path, "index.js")],
-                            sample_path, _node_env(env))
+        staged = _stage_sample(sample_path, "node-%s" % platform)
+        _stage_module(staged, library)
+        install = _run_process([shutil.which("npm"), "install", "--no-save",
+                                "--no-package-lock", "--no-audit", "--no-fund",
+                                "koffi@2.9.0"], staged, env)
+        if install["returncode"] != 0:
+            return install
+        return _run_process([shutil.which("node"), os.path.join(staged, "index.js")],
+                            staged, env)
     if lang == "js-lite":
         runner = os.path.join(sample_path, "runner.mjs")
         if not os.path.isfile(runner):
@@ -839,12 +887,13 @@ def _execute_sample(lang, platform, sample_path, env):
         # library of the platform under test was built. `--library` points at the
         # wasm payload; the runner loads its sibling `kylin_audio.js` glue, so
         # both stay tied to the artifact the report hashes.
-        module = env.get(ENVVAR_WASM) or ""
+        module = wasm_library
         if not module:
             return {"skip": "no wasm32 module (build with --platform wasm32)"}
         return _run_process([shutil.which("node"), runner,
                              "--library", module], sample_path, env)
     if lang == "cpp":
+        bundle = _bundle_cwd("cpp-%s" % platform, library)
         build_dir = os.path.join(tempfile.gettempdir(), "kylin-e2e",
                                  "cpp-%s" % platform)
         os.makedirs(build_dir, exist_ok=True)
@@ -870,11 +919,12 @@ def _execute_sample(lang, platform, sample_path, env):
         if not executable:
             return {"returncode": 127, "stdout": "",
                     "stderr": "built executable %s not found under %s" % (name, build_dir)}
-        return _run_process([executable], sample_path, env)
+        return _run_process([executable], bundle, env)
     if lang == "java":
+        bundle = _bundle_cwd("java-%s" % platform, library)
         gradle = shutil.which("gradle")
         if gradle:
-            return _gradle_run(lang, sample_path, env)
+            return _gradle_run(lang, sample_path, env, run_cwd=bundle)
         jar = _find_jna_jar()
         classes = os.path.join(tempfile.gettempdir(), "kylin-e2e", "java")
         os.makedirs(classes, exist_ok=True)
@@ -891,9 +941,10 @@ def _execute_sample(lang, platform, sample_path, env):
             return compile_step
         main_class = "com.kylin.e2e.Sample%s%sTest" % (platform_dir, lang_dir)
         return _run_process([shutil.which("java"), "-cp", classes + os.pathsep + jar,
-                             main_class], sample_path, env)
+                             main_class], bundle, env)
     if lang == "kotlin":
-        return _gradle_run(lang, sample_path, env)
+        bundle = _bundle_cwd("kotlin-%s" % platform, library)
+        return _gradle_run(lang, sample_path, env, run_cwd=bundle)
     return {"skip": "no sample runner registered for this language"}
 
 
@@ -1295,25 +1346,21 @@ def _sample_main(args):
                                library=args.library)
     if not library:
         if args.artifact == "pulled":
-            print("ERROR: --artifact pulled found no %s under KYLINAUDIO_DIR or "
-                  "vendor/kylinaudio (run scripts/pull-kylinaudio.py first)"
+            print("ERROR: --artifact pulled found no %s under the app-owned "
+                  "vendor/kylinaudio bundle (run scripts/pull-kylinaudio.py first)"
                   % _lib_name(args.platform))
             return 1
-        print("SKIP: no libkylin_audio (set KYLINAUDIO_LIB or build first)")
+        print("SKIP: no staged libkylin_audio (build or pull the SDK first)")
         return 1 if args.strict else 0
     langs = [entry.strip() for entry in args.lang.split(",") if entry.strip()]
     if args.lang == "all":
         langs = list(PLATFORM_SAMPLE_LANGS.get(args.platform, SAMPLE_LANGS))
-    env = dict(os.environ)
-    env[ENVVAR_LIB] = library
+    env = modules.clean_environment()
     # js-lite is host-independent: its artifact is the wasm32 module, resolved
     # from the build-stage-only directory regardless of the platform under test.
     wasm_library = ""
     if "js-lite" in langs:
-        wasm_library = _resolve_library(
-            "any", artifact=args.artifact, library=os.environ.get(ENVVAR_WASM, ""))
-        if wasm_library:
-            env[ENVVAR_WASM] = wasm_library
+        wasm_library = _resolve_library("any", artifact=args.artifact)
     report_dir = args.report_dir or DEFAULT_REPORT_DIR
     version = args.version
     commit = args.commit or _git_commit()
@@ -1358,7 +1405,9 @@ def _sample_main(args):
             _write_cell_report(report_dir, cell_platform, lang, "not-executable",
                                reason, None, None, cell_library, version, commit)
             continue
-        outcome = _execute_sample(lang, args.platform, sample_path, env)
+        outcome = _execute_sample(lang, args.platform, sample_path, env,
+                                  library=cell_library,
+                                  wasm_library=wasm_library)
         if "skip" in outcome:
             print("[%s] skip (%s)" % (lang, outcome["skip"]))
             skipped += 1
@@ -1469,10 +1518,10 @@ def main():
 
     RUNNERS = _discover_runners()
 
-    if not os.environ.get("KYLINAUDIO_LIB") and not os.path.exists(
-        os.path.join(REPO_ROOT, "build")
-    ):
-        print("SKIP: no libkylin_audio (set KYLINAUDIO_LIB or build first)")
+    try:
+        modules.resolve_library(root=REPO_ROOT, platform_slug=_platform_slug())
+    except modules.ContractError:
+        print("SKIP: no staged libkylin_audio (build or pull the SDK first)")
         return 0
 
     fixtures = _load_fixtures(args.suite)

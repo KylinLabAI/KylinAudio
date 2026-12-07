@@ -84,7 +84,8 @@ launcher activity, wait for the JSON-lines log, and validate the stream with
   reads with `adb exec-out run-as`.
 - Dart copies the Flutter project into `$TEMP` and runs `flutter build apk
   --release`, pointing `jniLibs.srcDir` at the staged tree through
-  `KYLINAUDIO_JNILIBS`, then installs and launches it. Release is the default
+  the Gradle property `kylinJniLibs`, then installs and launches it.
+  Release is the default
   because it is the shape the SDK ships (AOT) and because the engine's debug
   jars are not part of a normal Flutter cache; `--debug` switches the driver
   back to a debug APK.
@@ -175,7 +176,7 @@ cell identity: `e2e/<Platform>/<Lang>/sample<Platform><Lang>Test`.
 | Rust | `src/main.rs` | `cargo run --release --manifest-path <dir>/Cargo.toml` |
 | Python | `sample.py` | `python <dir>/sample.py` |
 | Go | `main.go` | `CGO_ENABLED=1 go run .` (needs a C compiler for cgo) |
-| Node | `index.js` | `node index.js` (koffi ≥ 2.9 on `NODE_PATH` or installed locally) |
+| Node | `index.js` | `node index.js` (koffi ≥ 2.9 installed in the app-owned bundle) |
 | Java | `Sample<Platform>JavaTest.java` | `gradle run` (or `javac` + `java` with JNA 5.14.0) |
 | Kotlin | `Sample<Platform>KotlinTest.kt` | `gradle run` (Kotlin JVM, JNA 5.14.0) |
 | Dart | `bin/main.dart` | `dart run bin/main.dart` (no package dependencies) |
@@ -193,13 +194,13 @@ case logic against its own artifact, so a cell can be built/run on its own and a
 broken cell cannot hide behind a shared harness. `e2e/README.md` and
 `test/test_e2e_samples.py` pin the identical 20-case id set for every cell.
 
-Every sample resolves the core by the documented order and accepts
-`KYLINAUDIO_LIB` as a concrete file; `KYLINAUDIO_DIR` and the local `build/`
-tree are honored as well (the Java/Kotlin cells go through the JNA wrapper's
-resolver). A path that does not load is a hard failure, never a
-silently-skipped sample: cells with a guarded loader (Python, Java, Kotlin)
-emit `ABI-01` `fail` with the attempted path, the rest exit non-zero before the
-first record, which the harness reports as a failure (no terminal summary).
+Every sample resolves the core from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, a module beside the
+executable or under `lib/`, or the pulled `vendor/kylinaudio/` bundle. Python
+and JS-Lite additionally accept an explicit `--library` call-site path.
+A path that does not load is a hard failure, never a silently-skipped sample:/ncells with a guarded loader (Python, Java, Kotlin) emit `ABI-01` `fail` with
+the attempted path, the rest exit non-zero before the first record, which the
+harness reports as a failure (no terminal summary).
 
 ### Detail schemas used by parity
 
@@ -237,7 +238,6 @@ The harness compares the `detail` objects, so these keys are contractual:
 details:
 
 ```bash
-export KYLINAUDIO_LIB=/path/to/libkylin_audio        # concrete file
 python test/conformance/run.py --suite sample --platform win --lang all
 python test/conformance/run.py --suite sample --platform linux --lang python,rust,java
 python test/conformance/run.py --suite sample --platform mac --lang all --strict
@@ -262,13 +262,13 @@ python test/conformance/run.py --suite sample --platform linux --lang all \
   --strict --artifact pulled
 ```
 
-`--artifact pulled` resolves the library only from `KYLINAUDIO_DIR` /
-`vendor/kylinaudio`; it deliberately does not fall back to `build/`, so a
-missing pull fails instead of passing on a stale local build. `KYLINAUDIO_LIB`
-also takes precedence over both modes, which is what makes the negative test
-(`KYLINAUDIO_LIB` pointing at a wrong file) fail loudly: the sample reports
+`--artifact pulled` resolves the library only from the app-owned pulled bundle
+under `vendor/kylinaudio`; it deliberately does not fall back to `build/`, so a
+missing pull fails instead of passing on a stale local build. An explicit
+`--library` path is exclusive, which is what makes the negative test
+(`--library` pointing at a wrong file) fail loudly: the sample reports
 `ABI-01` `fail` with the attempted path and exits non-zero
-(`test/test_e2e_samples.py::test_wrong_library_path_fails_loudly`).
+(`test/test_e2e_samples.py::test_wrong_explicit_library_path_fails_loudly`).
 
 - A language whose toolchain is absent prints `skip (<reason>)`; it is a hard
   failure only with `--strict` (plan §6.3).
@@ -290,8 +290,9 @@ harness would have to invent the export/marshalling contract. It stays a visible
 skip, never a silent omission (plan §9 G-15).
 
 `test/test_e2e_samples.py` guards the static layout/case ids and executes the
-Python sample through the contract validator in CI (`build.py test` passes
-`KYLINAUDIO_LIB`); it skips cleanly when no core artifact is staged.
+Python sample through the contract validator in CI (the staged app-owned bundle
+is resolved without environment setup); it skips cleanly when no core artifact
+is staged.
 
 ## Release gate, per-cell baselines and provenance
 
@@ -396,10 +397,10 @@ python e2e/fixtures/gen_fixture.py --out "$TEMP/kylin-e2e-fixture.wav" --wav
 
 ## Rules for sample authors
 
-- Resolve the native core by the documented order (`KYLINAUDIO_LIB` →
-  `KYLINAUDIO_DIR`/`vendor/` → local `build/` → system), never by a hard-coded
-  repository path. An explicit `KYLINAUDIO_LIB` is exclusive: it must not fall
-  through to the remaining candidates.
+- Resolve the native core from the app-owned bundle (`vendor/` or the staged
+  local `build/` tree), never from a module-location environment variable or a
+  system library. An explicit call-site path (`--library`) is exclusive and
+  must not fall through to the remaining candidates.
 - A load failure is a hard `fail` (ABI-01, or no terminal summary), never a
   language-native fallback.
 - Do not add recognition/synthesis logic; delegate to the core C ABI.

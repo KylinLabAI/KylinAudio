@@ -49,3 +49,13 @@ DevEco Studio (SDK + `hvigorw` + `hdc`), a `libclang` for bindgen
 (`LIBCLANG_PATH`; `~/dev-tools/llvm-*` and `C:\Program Files\LLVM` are probed),
 and a short build root on Windows (e.g. `C:\kw`) because the whisper.cpp CMake
 scratch path already consumes ~185 characters.
+
+## Native module resolution
+
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.

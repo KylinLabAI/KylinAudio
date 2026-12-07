@@ -12,7 +12,7 @@ repositories {
 dependencies {
     // JNA binds the prebuilt cdylib at runtime — the wrapper contains no
     // recognition logic (kylin-sdk-architecture.md §4). The binary comes from
-    // $KYLINAUDIO_LIB / the staged build tree / vendor/ (§8).
+    // app-owned bundle / the staged build tree / vendor/ (§8).
     api("net.java.dev.jna:jna:5.14.0")
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

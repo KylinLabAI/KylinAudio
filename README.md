@@ -76,9 +76,7 @@ python3 scripts/build.py package --lang rust,python --platform "$PLATFORM" --ver
 # on an Intel Mac, ios-arm64 anywhere).
 
 # The Python wrapper auto-discovers the native lib under
-# build/<platform>/<config>/{bin,stage/lib,lib} — no env var needed.
-# For an explicit override, point KYLINAUDIO_LIB at the .dylib/.so/.dll FILE:
-#   export KYLINAUDIO_LIB="$(python3 scripts/build.py build --lang rust --platform darwin-arm64 --version v0.1.0 | tail -1 | cut -d= -f2-)"
+# build/<platform>/<config>/{bin,stage/lib,lib} — no env var and no setup step needed.
 
 # Rust (core_only example) — keep cargo's output inside the single artifact root
 # (`cargo run` on its own writes the forbidden `target/`).
@@ -139,8 +137,7 @@ consumer. Obtain it from the KylinArtifacts central repo through `kyart` (the
 ```bash
 # 1) Declares + pulls + links + locks kylinaudio@v0.1.0 into vendor/kylinaudio/
 python3 scripts/pull-kylinaudio.py
-# 2) Point the loader at the pulled package (printed by the script):
-export KYLINAUDIO_DIR="$(pwd)/vendor/kylinaudio"
+# 2) The pull stages the package under vendor/kylinaudio/; no loader setup is needed.
 ```
 
 `kylinaudio` is published: `KylinArtifacts/manifest.json` records the official
@@ -153,12 +150,12 @@ sha256-verified by `kyart`) is produced locally by the pull and is **gitignored*
 it is never committed, so run `scripts/pull-kylinaudio.py` to create it (`vendor/`
 is gitignored too).
 
-The wrappers resolve the binary in this order: `KYLINAUDIO_LIB` (explicit lib file) →
-the assembled store slot `<version>/lib/<slug>/` next to the published wrapper →
-`KYLINAUDIO_DIR` (package root printed by the pull script) → `<repo>/vendor/kylinaudio/`
-(artifact-cli pull, `DEFAULT_LINK_DIR`) → `wrappers/python/vendor/` (legacy) →
-`build/` (contributor-only local build) → system linker. When no pulled package is
-present the build uses the tree it just built.
+Wrappers resolve the binary only from app-owned bundle paths: an explicit
+call-site path where the wrapper exposes one, the package slot
+`<version>/lib/<slug>/` next to the published wrapper, `<repo>/vendor/kylinaudio/`,
+and the local `build/` tree for contributors. There is no system-library fallback
+and no module-location environment variable. When no pulled package is present
+the build uses the tree it just built.
 
 > Contributors building the core from source: `python3 scripts/build.py build ...`
 > populates `build/` and is for *publishing* `kylinaudio`, not for consumers.

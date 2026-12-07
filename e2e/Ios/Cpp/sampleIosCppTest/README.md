@@ -33,3 +33,13 @@ python e2e/Ios/run_ios_e2e.py --host-smoke
 This compiles the identical `main.c` against the host core and validates the
 20 cases. It proves the case logic and the ABI usage; it does **not** prove the
 iOS link/spawn path, which only `e2e-ios-sim` on a macOS runner can do.
+
+## Native module resolution
+
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.

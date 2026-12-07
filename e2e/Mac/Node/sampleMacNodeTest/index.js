@@ -2,7 +2,7 @@
 //
 // Implements every case in sdk-wrapper-e2e-plan.md §5.2 and prints the JSON-lines
 // contract from e2e/contract.json. The core library is resolved at runtime
-// (KYLINAUDIO_LIB -> KYLINAUDIO_DIR -> local build/ -> system loader).
+// Resolved from the app-owned bundle only.
 'use strict';
 
 const crypto = require('crypto');
@@ -68,25 +68,19 @@ function isFile(value) {
 
 function candidatePaths() {
   const name = libraryName();
-  const candidates = [];
-  if (process.env.KYLINAUDIO_LIB) {
-    // An explicit library is exclusive: a wrong path must fail loudly here
-    // instead of quietly loading a build-tree copy (e2e/README.md).
-    return [isFile(process.env.KYLINAUDIO_LIB)
-      ? process.env.KYLINAUDIO_LIB
-      : path.join(process.env.KYLINAUDIO_LIB, name)];
-  }
-  if (process.env.KYLINAUDIO_DIR) {
-    const root = process.env.KYLINAUDIO_DIR;
-    candidates.push(path.join(root, name));
-    candidates.push(path.join(root, 'lib', name));
-    candidates.push(path.join(root, 'lib', platformDir(), name));
-  }
+  return [
+    path.join('.', name),
+    path.join('lib', name),
+    ...buildCandidates(name),
+  ];
+}
+
+function buildCandidates(name) {
   const buildRoot = path.join(repoRoot(), 'build', platformDir(), 'release');
+  const candidates = [];
   for (const stage of ['bin', path.join('stage', 'lib'), 'lib']) {
     candidates.push(path.join(buildRoot, stage, name));
   }
-  candidates.push(name);
   return candidates;
 }
 
@@ -95,10 +89,10 @@ function resolveLibrary() {
   for (const candidate of candidates) {
     if (isFile(candidate)) return candidate;
   }
-  // With an explicit library the candidate list holds exactly that path; return
-  // it so the load failure names it instead of falling back to the system loader.
-  if (process.env.KYLINAUDIO_LIB) return candidates[0];
-  return libraryName();
+  throw new Error(
+    `could not load ${libraryName()} (attempted: ${candidates.join(', ')}) — ` +
+    'build or stage the SDK in the app-owned bundle'
+  );
 }
 
 const KylinAudioBuffer = koffi.struct('KylinAudioBuffer', {

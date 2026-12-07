@@ -9,7 +9,6 @@ Kotlin E2E sample for the KylinAudio C ABI using JNA. It implements every case i
 ```bash
 cd e2e/Linux/Kotlin/sampleLinuxKotlinTest
 gradle installDist
-KYLINAUDIO_LIB=../../../../build/linux-x64/release/bin/libkylin_audio.so \
   build/install/sampleLinuxKotlinTest/bin/sampleLinuxKotlinTest
 ```
 
@@ -17,14 +16,15 @@ KYLINAUDIO_LIB=../../../../build/linux-x64/release/bin/libkylin_audio.so \
 by the repo `.gitignore` (`build` / `**/build`). Nothing is written to a `target/`
 directory.
 
-## Library resolution
+## Native module resolution
 
-JNA loads `kylin_audio` at runtime:
-
-1. `KYLINAUDIO_LIB` — file, or a directory containing the platform library.
-2. The platform loader path (bare library name used otherwise).
-
-`ABI-04` uses `NativeLibrary.getFunction` for all 32 exported symbols.
+Every sample resolves the native module from the app-owned bundle: the staged
+`build/<platform>/<config>/{bin,stage/lib,lib}/` tree, or the native file copied
+beside the executable or into `lib/`. No module-location environment variable is
+required or read. Python and JS-Lite additionally accept an explicit call-site
+path with `--library`; a wrong path is exclusive and fails ABI-01 instead of
+falling back. A missing or wrong-architecture module fails with an actionable
+diagnostic; there is no system-library fallback.
 
 ## Output
 

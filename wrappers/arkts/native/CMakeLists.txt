@@ -13,15 +13,14 @@ if(NOT DEFINED OHOS_ARCH)
 endif()
 
 # libkylin_audio.so for the device ABI. In the published bundle it lives next to
-# the wrapper under vendor/; pass -DKYLINAUDIO_LIB=... when building from a tree.
-set(KYLINAUDIO_LIB "" CACHE FILEPATH "libkylin_audio.so for ${OHOS_ARCH}")
-if(NOT KYLINAUDIO_LIB)
-    set(KYLINAUDIO_LIB
-        "${CMAKE_CURRENT_SOURCE_DIR}/../../../vendor/ohos-${OHOS_ARCH}/libkylin_audio.so")
-endif()
-if(NOT EXISTS "${KYLINAUDIO_LIB}")
+# the wrapper under vendor/; this is a build-time bundle path, not an environment
+# locator.
+set(KYLIN_AUDIO_BUNDLE_MODULE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../vendor/ohos-${OHOS_ARCH}/libkylin_audio.so")
+if(NOT EXISTS "${KYLIN_AUDIO_BUNDLE_MODULE}")
     message(FATAL_ERROR
-        "KYLINAUDIO_LIB not found: '${KYLINAUDIO_LIB}'. Pass -DKYLINAUDIO_LIB=<path to libkylin_audio.so>.")
+        "app-owned native module not found: '${KYLIN_AUDIO_BUNDLE_MODULE}'. "
+        "Stage it in the OHOS vendor bundle before building.")
 endif()
 
 add_library(kylin_native_asr SHARED kylin_napi.cpp)
@@ -36,7 +35,7 @@ if(OHOS_NDK)
 endif()
 
 target_link_libraries(kylin_native_asr PUBLIC
-    "${KYLINAUDIO_LIB}"
+    "${KYLIN_AUDIO_BUNDLE_MODULE}"
     ace_napi.z)
 
 set_target_properties(kylin_native_asr PROPERTIES
