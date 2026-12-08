@@ -323,7 +323,7 @@ private func func05(_ pcm: [Int16]) throws -> String {
         "\"segments\":[\(payload.joined(separator: ","))],\"count\":\(count)}"
 }
 
-private func finalizeText(_ stream: UnsafeMutablePointer<KylinAsrStreamHandle>)
+private func finalizeText(_ stream: UnsafeMutablePointer<KylinAudioAsrStreamHandle>)
     throws -> (text: String, count: Int) {
     var language = [CChar](repeating: 0, count: 64)
     var durationms: Int64 = 0

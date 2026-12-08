@@ -76,44 +76,44 @@ KA_TRAMPOLINE(vad_stream_feed, int,
 	(void *fn, KylinVadStreamHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
 	 long long *out_starts, long long *out_ends, int max_events),
 	(h, pcm, num_samples, sample_rate, out_starts, out_ends, max_events))
-KA_TRAMPOLINE(asr_create, KylinAsrHandle *, (const char *, const char *),
+KA_TRAMPOLINE(asr_create, KylinAudioAsrHandle *, (const char *, const char *),
 	(void *fn, const char *model_path, const char *config_json), (model_path, config_json))
-KA_TRAMPOLINE(asr_destroy, void, (KylinAsrHandle *),
-	(void *fn, KylinAsrHandle *h), (h))
+KA_TRAMPOLINE(asr_destroy, void, (KylinAudioAsrHandle *),
+	(void *fn, KylinAudioAsrHandle *h), (h))
 KA_TRAMPOLINE(asr_recognize, int,
-	(KylinAsrHandle *, const int16_t *, int, int, char *, int, float *),
-	(void *fn, KylinAsrHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
+	(KylinAudioAsrHandle *, const int16_t *, int, int, char *, int, float *),
+	(void *fn, KylinAudioAsrHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
 	 char *out_text, int text_capacity, float *out_conf),
 	(h, pcm, num_samples, sample_rate, out_text, text_capacity, out_conf))
 KA_TRAMPOLINE(asr_recognize_stream, int,
-	(KylinAsrHandle *, const int16_t *, int, int, char *, int, long long *, int, float *),
-	(void *fn, KylinAsrHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
+	(KylinAudioAsrHandle *, const int16_t *, int, int, char *, int, long long *, int, float *),
+	(void *fn, KylinAudioAsrHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
 	 char *out_text, int text_capacity, long long *timestamps_ms, int max_segments, float *out_conf),
 	(h, pcm, num_samples, sample_rate, out_text, text_capacity, timestamps_ms, max_segments, out_conf))
 KA_TRAMPOLINE(asr_probe, int, (int),
 	(void *fn, int backend), (backend))
 KA_TRAMPOLINE(asr_recognize_v2, int,
-	(KylinAsrHandle *, const int16_t *, int, int, char *, int, long long *, KylinSegment *, int),
-	(void *fn, KylinAsrHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
+	(KylinAudioAsrHandle *, const int16_t *, int, int, char *, int, long long *, KylinSegment *, int),
+	(void *fn, KylinAudioAsrHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
 	 char *out_language, int language_capacity, long long *out_duration_ms,
 	 KylinSegment *segments, int max_segments),
 	(h, pcm, num_samples, sample_rate, out_language, language_capacity, out_duration_ms,
 	 segments, max_segments))
-KA_TRAMPOLINE(asr_stream_create, KylinAsrStreamHandle *, (const char *, const char *),
+KA_TRAMPOLINE(asr_stream_create, KylinAudioAsrStreamHandle *, (const char *, const char *),
 	(void *fn, const char *model_path, const char *config_json), (model_path, config_json))
-KA_TRAMPOLINE(asr_stream_destroy, void, (KylinAsrStreamHandle *),
-	(void *fn, KylinAsrStreamHandle *h), (h))
+KA_TRAMPOLINE(asr_stream_destroy, void, (KylinAudioAsrStreamHandle *),
+	(void *fn, KylinAudioAsrStreamHandle *h), (h))
 KA_TRAMPOLINE(asr_stream_feed, int,
-	(KylinAsrStreamHandle *, const int16_t *, int, int, char *, int),
-	(void *fn, KylinAsrStreamHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
+	(KylinAudioAsrStreamHandle *, const int16_t *, int, int, char *, int),
+	(void *fn, KylinAudioAsrStreamHandle *h, const int16_t *pcm, int num_samples, int sample_rate,
 	 char *out_text, int text_capacity),
 	(h, pcm, num_samples, sample_rate, out_text, text_capacity))
-KA_TRAMPOLINE(asr_stream_partial, int, (KylinAsrStreamHandle *, char *, int),
-	(void *fn, KylinAsrStreamHandle *h, char *out_text, int text_capacity),
+KA_TRAMPOLINE(asr_stream_partial, int, (KylinAudioAsrStreamHandle *, char *, int),
+	(void *fn, KylinAudioAsrStreamHandle *h, char *out_text, int text_capacity),
 	(h, out_text, text_capacity))
 KA_TRAMPOLINE(asr_stream_finalize, int,
-	(KylinAsrStreamHandle *, char *, int, long long *, KylinSegment *, int),
-	(void *fn, KylinAsrStreamHandle *h, char *out_language, int language_capacity,
+	(KylinAudioAsrStreamHandle *, char *, int, long long *, KylinSegment *, int),
+	(void *fn, KylinAudioAsrStreamHandle *h, char *out_language, int language_capacity,
 	 long long *out_duration_ms, KylinSegment *segments, int max_segments),
 	(h, out_language, language_capacity, out_duration_ms, segments, max_segments))
 KA_TRAMPOLINE(last_error, int, (char *, int),
@@ -184,19 +184,19 @@ type vadDetectFn func(*C.KylinVadHandle, *C.int16_t, C.int, C.int, *C.longlong, 
 type vadStreamCreateFn func(*C.char) *C.KylinVadStreamHandle
 type vadStreamDestroyFn func(*C.KylinVadStreamHandle)
 type vadStreamFeedFn func(*C.KylinVadStreamHandle, *C.int16_t, C.int, C.int, *C.longlong, *C.longlong, C.int) C.int
-type asrCreateFn func(*C.char, *C.char) *C.KylinAsrHandle
-type asrDestroyFn func(*C.KylinAsrHandle)
-type asrRecognizeFn func(*C.KylinAsrHandle, *C.int16_t, C.int, C.int, *C.char, C.int, *C.float) C.int
-type asrRecognizeStreamFn func(*C.KylinAsrHandle, *C.int16_t, C.int, C.int, *C.char, C.int,
+type asrCreateFn func(*C.char, *C.char) *C.KylinAudioAsrHandle
+type asrDestroyFn func(*C.KylinAudioAsrHandle)
+type asrRecognizeFn func(*C.KylinAudioAsrHandle, *C.int16_t, C.int, C.int, *C.char, C.int, *C.float) C.int
+type asrRecognizeStreamFn func(*C.KylinAudioAsrHandle, *C.int16_t, C.int, C.int, *C.char, C.int,
 	*C.longlong, C.int, *C.float) C.int
 type asrProbeFn func(C.int) C.int
-type asrRecognizeV2Fn func(*C.KylinAsrHandle, *C.int16_t, C.int, C.int, *C.char, C.int,
+type asrRecognizeV2Fn func(*C.KylinAudioAsrHandle, *C.int16_t, C.int, C.int, *C.char, C.int,
 	*C.longlong, *C.KylinSegment, C.int) C.int
-type asrStreamCreateFn func(*C.char, *C.char) *C.KylinAsrStreamHandle
-type asrStreamDestroyFn func(*C.KylinAsrStreamHandle)
-type asrStreamFeedFn func(*C.KylinAsrStreamHandle, *C.int16_t, C.int, C.int, *C.char, C.int) C.int
-type asrStreamPartialFn func(*C.KylinAsrStreamHandle, *C.char, C.int) C.int
-type asrStreamFinalizeFn func(*C.KylinAsrStreamHandle, *C.char, C.int, *C.longlong,
+type asrStreamCreateFn func(*C.char, *C.char) *C.KylinAudioAsrStreamHandle
+type asrStreamDestroyFn func(*C.KylinAudioAsrStreamHandle)
+type asrStreamFeedFn func(*C.KylinAudioAsrStreamHandle, *C.int16_t, C.int, C.int, *C.char, C.int) C.int
+type asrStreamPartialFn func(*C.KylinAudioAsrStreamHandle, *C.char, C.int) C.int
+type asrStreamFinalizeFn func(*C.KylinAudioAsrStreamHandle, *C.char, C.int, *C.longlong,
 	*C.KylinSegment, C.int) C.int
 type lastErrorFn func(*C.char, C.int) C.int
 
@@ -312,47 +312,47 @@ func (a *api) bind(name string, address unsafe.Pointer) {
 			return C.ka_vad_stream_feed(address, h, pcm, num, rate, starts, ends, max)
 		}
 	case "kylin_audio_asr_create":
-		a.asrCreate = func(model, config *C.char) *C.KylinAsrHandle {
+		a.asrCreate = func(model, config *C.char) *C.KylinAudioAsrHandle {
 			return C.ka_asr_create(address, model, config)
 		}
 	case "kylin_audio_asr_destroy":
-		a.asrDestroy = func(h *C.KylinAsrHandle) { C.ka_asr_destroy(address, h) }
+		a.asrDestroy = func(h *C.KylinAudioAsrHandle) { C.ka_asr_destroy(address, h) }
 	case "kylin_audio_asr_recognize":
-		a.asrRecognize = func(h *C.KylinAsrHandle, pcm *C.int16_t, num, rate C.int,
+		a.asrRecognize = func(h *C.KylinAudioAsrHandle, pcm *C.int16_t, num, rate C.int,
 			text *C.char, cap C.int, conf *C.float) C.int {
 			return C.ka_asr_recognize(address, h, pcm, num, rate, text, cap, conf)
 		}
 	case "kylin_audio_asr_recognize_stream":
-		a.asrRecognizeStream = func(h *C.KylinAsrHandle, pcm *C.int16_t, num, rate C.int,
+		a.asrRecognizeStream = func(h *C.KylinAudioAsrHandle, pcm *C.int16_t, num, rate C.int,
 			text *C.char, cap C.int, stamps *C.longlong, max C.int, conf *C.float) C.int {
 			return C.ka_asr_recognize_stream(address, h, pcm, num, rate, text, cap, stamps, max, conf)
 		}
 	case "kylin_audio_asr_probe":
 		a.asrProbe = func(backend C.int) C.int { return C.ka_asr_probe(address, backend) }
 	case "kylin_audio_asr_recognize_v2":
-		a.asrRecognizeV2 = func(h *C.KylinAsrHandle, pcm *C.int16_t, num, rate C.int,
+		a.asrRecognizeV2 = func(h *C.KylinAudioAsrHandle, pcm *C.int16_t, num, rate C.int,
 			language *C.char, cap C.int, duration *C.longlong,
 			segments *C.KylinSegment, max C.int) C.int {
 			return C.ka_asr_recognize_v2(address, h, pcm, num, rate, language, cap,
 				duration, segments, max)
 		}
 	case "kylin_audio_asr_stream_create":
-		a.asrStreamCreate = func(model, config *C.char) *C.KylinAsrStreamHandle {
+		a.asrStreamCreate = func(model, config *C.char) *C.KylinAudioAsrStreamHandle {
 			return C.ka_asr_stream_create(address, model, config)
 		}
 	case "kylin_audio_asr_stream_destroy":
-		a.asrStreamDestroy = func(h *C.KylinAsrStreamHandle) { C.ka_asr_stream_destroy(address, h) }
+		a.asrStreamDestroy = func(h *C.KylinAudioAsrStreamHandle) { C.ka_asr_stream_destroy(address, h) }
 	case "kylin_audio_asr_stream_feed":
-		a.asrStreamFeed = func(h *C.KylinAsrStreamHandle, pcm *C.int16_t, num, rate C.int,
+		a.asrStreamFeed = func(h *C.KylinAudioAsrStreamHandle, pcm *C.int16_t, num, rate C.int,
 			text *C.char, cap C.int) C.int {
 			return C.ka_asr_stream_feed(address, h, pcm, num, rate, text, cap)
 		}
 	case "kylin_audio_asr_stream_partial":
-		a.asrStreamPartial = func(h *C.KylinAsrStreamHandle, text *C.char, cap C.int) C.int {
+		a.asrStreamPartial = func(h *C.KylinAudioAsrStreamHandle, text *C.char, cap C.int) C.int {
 			return C.ka_asr_stream_partial(address, h, text, cap)
 		}
 	case "kylin_audio_asr_stream_finalize":
-		a.asrStreamFinalize = func(h *C.KylinAsrStreamHandle, language *C.char, cap C.int,
+		a.asrStreamFinalize = func(h *C.KylinAudioAsrStreamHandle, language *C.char, cap C.int,
 			duration *C.longlong, segments *C.KylinSegment, max C.int) C.int {
 			return C.ka_asr_stream_finalize(address, h, language, cap, duration, segments, max)
 		}

@@ -780,7 +780,7 @@ napi_value AsrDestroy(napi_env env, napi_callback_info info) {
     if (argc > 0) {
         GetHandle(env, argv[0], &handle);
     }
-    kylin_audio_asr_destroy(reinterpret_cast<KylinAsrHandle*>(handle));
+    kylin_audio_asr_destroy(reinterpret_cast<KylinAudioAsrHandle*>(handle));
     napi_value undefined;
     napi_get_undefined(env, &undefined);
     return undefined;
@@ -806,7 +806,7 @@ napi_value AsrRecognize(napi_env env, napi_callback_info info) {
     }
     std::vector<char> text(static_cast<size_t>(capacity) + 1, '\0');
     float confidence = 0.0f;
-    int rc = kylin_audio_asr_recognize(reinterpret_cast<KylinAsrHandle*>(handle), pcm,
+    int rc = kylin_audio_asr_recognize(reinterpret_cast<KylinAudioAsrHandle*>(handle), pcm,
                                        static_cast<int>(count), sample_rate, text.data(),
                                        capacity, &confidence);
     napi_value object;
@@ -843,7 +843,7 @@ napi_value AsrRecognizeStream(napi_env env, napi_callback_info info) {
     std::vector<long long> timestamps(static_cast<size_t>(max_segments), 0);
     float confidence = 0.0f;
     int rc = kylin_audio_asr_recognize_stream(
-        reinterpret_cast<KylinAsrHandle*>(handle), pcm, static_cast<int>(count),
+        reinterpret_cast<KylinAudioAsrHandle*>(handle), pcm, static_cast<int>(count),
         sample_rate, text.data(), capacity, timestamps.data(), max_segments, &confidence);
 
     napi_value object;
@@ -892,7 +892,7 @@ napi_value AsrRecognizeV2(napi_env env, napi_callback_info info) {
         segments.resize(static_cast<size_t>(max_segments));
     }
     int rc = kylin_audio_asr_recognize_v2(
-        reinterpret_cast<KylinAsrHandle*>(handle), pcm, static_cast<int>(count),
+        reinterpret_cast<KylinAudioAsrHandle*>(handle), pcm, static_cast<int>(count),
         sample_rate, language.data(), static_cast<int>(language.size()), &duration_ms,
         max_segments > 0 ? segments.data() : nullptr, max_segments);
     napi_value object;
@@ -927,7 +927,7 @@ napi_value AsrStreamDestroy(napi_env env, napi_callback_info info) {
     if (argc > 0) {
         GetHandle(env, argv[0], &stream);
     }
-    kylin_audio_asr_stream_destroy(reinterpret_cast<KylinAsrStreamHandle*>(stream));
+    kylin_audio_asr_stream_destroy(reinterpret_cast<KylinAudioAsrStreamHandle*>(stream));
     napi_value undefined;
     napi_get_undefined(env, &undefined);
     return undefined;
@@ -952,7 +952,7 @@ napi_value AsrStreamFeed(napi_env env, napi_callback_info info) {
         capacity = 4096;
     }
     std::vector<char> text(static_cast<size_t>(capacity) + 1, '\0');
-    int rc = kylin_audio_asr_stream_feed(reinterpret_cast<KylinAsrStreamHandle*>(stream), pcm,
+    int rc = kylin_audio_asr_stream_feed(reinterpret_cast<KylinAudioAsrStreamHandle*>(stream), pcm,
                                          static_cast<int>(count), sample_rate, text.data(),
                                          capacity);
     napi_value object;
@@ -975,7 +975,7 @@ napi_value AsrStreamPartial(napi_env env, napi_callback_info info) {
         capacity = 4096;
     }
     std::vector<char> text(static_cast<size_t>(capacity) + 1, '\0');
-    int rc = kylin_audio_asr_stream_partial(reinterpret_cast<KylinAsrStreamHandle*>(stream),
+    int rc = kylin_audio_asr_stream_partial(reinterpret_cast<KylinAudioAsrStreamHandle*>(stream),
                                             text.data(), capacity);
     napi_value object;
     napi_create_object(env, &object);
@@ -1000,7 +1000,7 @@ napi_value AsrStreamFinalize(napi_env env, napi_callback_info info) {
     long long duration_ms = 0;
     std::vector<KylinSegment> segments(static_cast<size_t>(max_segments));
     int rc = kylin_audio_asr_stream_finalize(
-        reinterpret_cast<KylinAsrStreamHandle*>(stream), language.data(),
+        reinterpret_cast<KylinAudioAsrStreamHandle*>(stream), language.data(),
         static_cast<int>(language.size()), &duration_ms, segments.data(), max_segments);
     napi_value object;
     napi_create_object(env, &object);

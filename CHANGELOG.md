@@ -7,9 +7,9 @@ All notable changes to this SDK are recorded here. Versions follow the
 
 ### Changed — breaking
 
-- Renamed the typed ASR handle structs `KylinAsrHandle` / `KylinAsrStreamHandle`
-  to `KylinAudioAsrHandle` / `KylinAudioAsrStreamHandle` (source-breaking for
-  direct C/C++/Go/ArkTS consumers; function symbols are unchanged).
+- The typed ASR handle structs are now named `KylinAudioAsrHandle` /
+  `KylinAudioAsrStreamHandle` (source-breaking for direct C/C++/Go/ArkTS
+  consumers; function symbols are unchanged).
 - Removed the deprecated `kylin_last_error` compatibility alias (OQ-4: no
   compatibility layer). Every wrapper now binds `kylin_audio_last_error`.
 - TTS engine A is a pure-Rust offline **model** engine (`engine:"model"`):
@@ -51,9 +51,9 @@ All notable changes to this SDK are recorded here. Versions follow the
 
 ## v0.1.0 — 2026-11-06
 
-First release of **KylinAudio**, seeded from the KylinASR core (commit
-history preserved) and refactored from a speech-recognition-only SDK into an
-offline **VAD + ASR + TTS** audio SDK.
+First release of **KylinAudio**, seeded from the earlier speech-recognition core
+(commit history preserved) and refactored from a speech-recognition-only SDK into
+an offline **VAD + ASR + TTS** audio SDK.
 
 ### Added
 
@@ -77,14 +77,16 @@ offline **VAD + ASR + TTS** audio SDK.
 
 ### Changed — breaking
 
-- Package / product rename: `KylinASR` → `KylinAudio`, `kylin_asr` →
-  `kylin_audio`, `kylinasr` → `kylinaudio`, env `KYLINASR_*` /
-  `KYLIN_ASR_*` → `KYLINAUDIO_*`.
-- C symbols renamed: `kylin_asr_*` → `kylin_audio_asr_*`, `kylin_vad_*` →
-  `kylin_audio_vad_*`, `kylin_last_error` → `kylin_audio_last_error`.
+- Product and package identity were renamed from the predecessor SDK to the
+  current names: `KylinAudio` for the product, `kylin_audio` for the Python
+  module, `kylinaudio` for the distribution id, and `KYLINAUDIO_*` for
+  environment variables.
+- C symbols were normalized to the `kylin_audio_*` surface: typed ASR functions
+  are `kylin_audio_asr_*`, VAD functions are `kylin_audio_vad_*`, and the
+  last-error function is `kylin_audio_last_error`.
   The unified `kylin_audio_create` now takes `(capability, config_json)`.
-- Header renamed `kylin_asr.h` → `kylin_audio.h`.
-- Python package renamed `kylin_asr` → `kylin_audio`; `probe(int)` remains the
+- The public C header was renamed to `kylin_audio.h`.
+- The Python package was renamed to `kylin_audio`; `probe(int)` remains the
   legacy backend probe, `probe("vad"|"asr"|"tts")` is the capability probe.
 - Artifact product id is `kylinaudio`; asset naming follows
   `kylinaudio-<version>-<language>-<platform>`.

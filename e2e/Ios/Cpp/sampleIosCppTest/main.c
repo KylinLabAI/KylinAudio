@@ -513,7 +513,7 @@ static int case_func02(Str* out) {
 }
 
 static int case_func03(Str* out) {
-    KylinAsrHandle* handle = kylin_audio_asr_create("", "{\"language\":\"zh\"}");
+    KylinAudioAsrHandle* handle = kylin_audio_asr_create("", "{\"language\":\"zh\"}");
     CHECK(handle != NULL, "kylin_audio_asr_create failed");
     char text[4096];
     memset(text, 0, sizeof(text));
@@ -530,7 +530,7 @@ static int case_func03(Str* out) {
 }
 
 static int case_func04(Str* out) {
-    KylinAsrHandle* handle = kylin_audio_asr_create("", "{\"language\":\"zh\"}");
+    KylinAudioAsrHandle* handle = kylin_audio_asr_create("", "{\"language\":\"zh\"}");
     CHECK(handle != NULL, "kylin_audio_asr_create failed");
     char text[4096];
     memset(text, 0, sizeof(text));
@@ -566,7 +566,7 @@ static int case_func04(Str* out) {
 }
 
 static int case_func05(Str* out) {
-    KylinAsrHandle* handle = kylin_audio_asr_create("", "");
+    KylinAudioAsrHandle* handle = kylin_audio_asr_create("", "");
     CHECK(handle != NULL, "kylin_audio_asr_create failed");
     char language[64];
     memset(language, 0, sizeof(language));
@@ -610,7 +610,7 @@ static int case_func05(Str* out) {
     return 1;
 }
 
-static int finalize_text(KylinAsrStreamHandle* stream, Str* out, int* count) {
+static int finalize_text(KylinAudioAsrStreamHandle* stream, Str* out, int* count) {
     char language[64];
     memset(language, 0, sizeof(language));
     long long duration_ms = 0;
@@ -634,7 +634,7 @@ static int finalize_text(KylinAsrStreamHandle* stream, Str* out, int* count) {
 }
 
 static int case_func06(Str* out) {
-    KylinAsrStreamHandle* stream = kylin_audio_asr_stream_create("", "");
+    KylinAudioAsrStreamHandle* stream = kylin_audio_asr_stream_create("", "");
     CHECK(stream != NULL, "kylin_audio_asr_stream_create failed");
 
     /* The out_text buffer is mandatory (write_cstr returns -2 for NULL), so the
@@ -875,7 +875,7 @@ static int case_err02(Str* out) {
     int null_rc = kylin_audio_process(handle, NULL, &ignored);
     kylin_audio_result_free(&ignored);
 
-    KylinAsrHandle* asr = kylin_audio_asr_create("", "{\"language\":\"zh\"}");
+    KylinAudioAsrHandle* asr = kylin_audio_asr_create("", "{\"language\":\"zh\"}");
     CHECK(asr != NULL, "kylin_audio_asr_create failed");
     char language[64];
     memset(language, 0, sizeof(language));

@@ -503,7 +503,7 @@ std::string case_func02(const Api& api, const std::vector<int16_t>& pcm) {
 }
 
 std::string case_func03(const Api& api, const std::vector<int16_t>& pcm) {
-    KylinAsrHandle* handle = api.kylin_audio_asr_create(nullptr, "{\"language\":\"zh\"}");
+    KylinAudioAsrHandle* handle = api.kylin_audio_asr_create(nullptr, "{\"language\":\"zh\"}");
     require(handle != nullptr, "kylin_audio_asr_create failed");
     char text[4096];
     std::memset(text, 0, sizeof(text));
@@ -521,7 +521,7 @@ std::string case_func03(const Api& api, const std::vector<int16_t>& pcm) {
 }
 
 std::string case_func04(const Api& api, const std::vector<int16_t>& pcm) {
-    KylinAsrHandle* handle = api.kylin_audio_asr_create(nullptr, "{\"language\":\"zh\"}");
+    KylinAudioAsrHandle* handle = api.kylin_audio_asr_create(nullptr, "{\"language\":\"zh\"}");
     require(handle != nullptr, "kylin_audio_asr_create failed");
     char text[16384];
     std::memset(text, 0, sizeof(text));
@@ -553,7 +553,7 @@ std::string case_func04(const Api& api, const std::vector<int16_t>& pcm) {
 }
 
 std::string case_func05(const Api& api, const std::vector<int16_t>& pcm) {
-    KylinAsrHandle* handle = api.kylin_audio_asr_create(nullptr, nullptr);
+    KylinAudioAsrHandle* handle = api.kylin_audio_asr_create(nullptr, nullptr);
     require(handle != nullptr, "kylin_audio_asr_create failed");
     char language[64];
     std::memset(language, 0, sizeof(language));
@@ -591,7 +591,7 @@ std::string case_func05(const Api& api, const std::vector<int16_t>& pcm) {
 }
 
 std::string case_func06(const Api& api, const std::vector<int16_t>& pcm) {
-    KylinAsrStreamHandle* stream = api.kylin_audio_asr_stream_create(nullptr, nullptr);
+    KylinAudioAsrStreamHandle* stream = api.kylin_audio_asr_stream_create(nullptr, nullptr);
     require(stream != nullptr, "kylin_audio_asr_stream_create failed");
     char scratch[4096];
     std::memset(scratch, 0, sizeof(scratch));
@@ -840,7 +840,7 @@ std::string case_err02(const Api& api, const std::vector<int16_t>& pcm) {
     // The plan says capacity 0; the shipped core treats 0 as "write no segments"
     // and returns 0, so a negative capacity is used to assert the -2 contract.
     // recognize_v2 takes a typed ASR handle, not the unified handle.
-    KylinAsrHandle* asr = api.kylin_audio_asr_create(nullptr, "{\"language\":\"zh\"}");
+    KylinAudioAsrHandle* asr = api.kylin_audio_asr_create(nullptr, "{\"language\":\"zh\"}");
     require(asr != nullptr, "asr create failed");
     char language[64];
     std::memset(language, 0, sizeof(language));
