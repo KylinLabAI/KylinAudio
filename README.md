@@ -172,6 +172,15 @@ artifact-cli install --frozen                                 # committed lock (
 python3 scripts/build.py test --e2e --app sampleWinGoTest --version v0.1.0 --strict
 ```
 
+The E2E entry is non-interactive by default. It first verifies the committed lock
+against the local KylinArtifacts store and vendor link; when the tree is already
+ready it prints `==> deps already satisfy test/e2e/kylinartifacts.lock; skip kyart install`
+and invokes neither KyArt nor Git. An unproven tree restores with a process-scoped
+empty Git credential helper. `--force-install` restores a ready tree,
+`--skip-install` is a hard no-restore override, and `KYLIN_ALLOW_GUI_CRED=1` is
+the explicit opt-out for a private mirror that needs configured helper auth.
+See `scripts/README.md` for the shared best-practice link.
+
 `test/e2e/` holds the committed `kylinartifacts.json` + `kylinartifacts.lock`, the
 eleven-app N+M matrix, the shared C01–C09 case set with reviewed goldens, and the
 `run.py` / `compare.py` helpers that `scripts/build.py test --e2e` drives. See

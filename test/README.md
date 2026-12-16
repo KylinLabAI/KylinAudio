@@ -7,7 +7,7 @@ SDK-specific strict-external-consumer rule for `test/e2e/`.
 
 | Suite | Layer / purpose | Runner entry | Needs |
 |---|---|---|---|
-| `test/unit/` | Unit: the SDK contract helpers, case set, golden payload, C ABI header contract, build-entry options and the asset-size guard. Fully isolated, no I/O. | `python -m pytest test/unit -q` | Python 3.8+ |
+| `test/unit/` | Unit: the SDK contract helpers, case set, golden payload, C ABI header contract, build-entry options, asset-size guard and the TODO-027 non-interactive dependency gate. Hermetic; temp-dir I/O only, no network. | `python -m pytest test/unit -q` | Python 3.8+ |
 | `test/integration/` | Integration: strict external-consumer isolation, committed declaration + lock, producer→consumer manifest round-trip and fail-closed sha256 verification. | `python -m pytest test/integration -q` | Python 3.8+ |
 | `test/e2e/` | **E2E**: strict external consumer of the **published** SDK, driven through the single build entry. Eleven-app N+M matrix, shared C01–C09 case set, byte-identical conformance. | `python scripts/build.py test --e2e --version <v> --strict` | published `kylinaudio` bytes, `kyart`, simulator/emulator/device for mobile cells |
 | `test/conformance/` | Cross-language conformance of the locally built wrappers (offline, no artifact store). | `python test/conformance/run.py --lang all` | local native lib, per-language toolchains |

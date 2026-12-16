@@ -126,7 +126,7 @@ steps:
       - export GIT_CONFIG_VALUE_2="https://gitee.com/"
       # /tmp survives between workflows on the local backend, so drop a stale checkout first
       - rm -rf "$KYLINARTIFACTS_DIR"
-      - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" "$KYLINARTIFACTS_REPO" "$KYLINARTIFACTS_DIR"
+      - python3 scripts/with_git_env.py git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" "$KYLINARTIFACTS_REPO" "$KYLINARTIFACTS_DIR"
       - "python3 scripts/pull-kylinaudio.py || echo 'notice kylinaudio not materialized (published package not present yet) - the build uses the tree it just built'"
       # Smoke tests for every language this agent hosts. `--lang` is EXPLICIT: the script
       # defaults to `all`, and under `--strict` an absent toolchain is FATAL, not a skip —

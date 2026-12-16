@@ -103,6 +103,28 @@ network fetch — that is why an air-gapped runner should set one of the first t
 **not** a package-manager install. Missing CLI or missing assets ⇒ **hard failure** (an
 unfilled publish must never report green).
 
+#### Non-interactive dependency bootstrap (TODO-027)
+
+KyArt install/pull and tooling Git clones inherit no GUI credential helper from
+this repo. Every such subprocess runs with `GIT_TERMINAL_PROMPT=0` and a
+process-scoped highest-priority empty `credential.helper`, so an ambient macOS
+`osxkeychain` entry cannot open a keychain dialog. Existing `GIT_CONFIG_*`
+pairs are preserved and the empty helper is appended at the next free index;
+`KYLIN_ALLOW_GUI_CRED=1` is the explicit private-mirror opt-out and removes the
+static empty helper. No token is ever placed on an argv, in a file or in a log.
+
+The consumer E2E gate first proves the committed `test/e2e/kylinartifacts.lock`
+against the local store (manifest/lock agreement, host proof, `.kyart-store.json`
+slot index, sha256, real slot bytes and vendor-link provenance). A proven ready
+tree prints `==> deps already satisfy test/e2e/kylinartifacts.lock; skip kyart install`
+and makes no KyArt or Git invocation. `--force-install` restores even when ready,
+`--skip-install` is a hard no-restore override, and the two flags together fail
+closed. `pull-kylinaudio.py` applies the same proven-ready skip before resolving
+KyArt or Git: it requires the root manifest to agree with the committed E2E lock
+and proves the vendor tree against that lock. A fresh checkout without a proven
+vendor tree is unproven and restores normally. See the shared
+[non-interactive dependency bootstrap best practice](../../../../KylinLab.OPC/KylinLab.OPC.Engineering/best_practice/non-interactive-dependency-bootstrap-keychain-popups.md).
+
 `publish` is also the one subcommand that may have to BUILD first (ScriptContract §2.5:
 build + package → artifact CLI). When `build/dist/` is already populated — the CI case, where
 the builders hand the staged assets over — it publishes them as-is and never rebuilds.

@@ -155,7 +155,7 @@ steps:
       # resolves the CLI from $KYLINARTIFACTS_DIR/scripts/kyart.py and HARD-FAILS when it
       # is absent. /tmp survives between workflows, so drop a stale checkout first.
       - rm -rf "$KYLINARTIFACTS_DIR"
-      - git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" "$KYLINARTIFACTS_REPO" "$KYLINARTIFACTS_DIR"
+      - python3 scripts/with_git_env.py git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" "$KYLINARTIFACTS_REPO" "$KYLINARTIFACTS_DIR"
       - export GITHUB_TOKEN="$GH_CI_PUBLIC_TOKEN"
       # Thin caller: the script owns publish + release-type; the caller NEVER passes
       # --release-type (Engine §4.4 / PackageConfig §8). The store tooling creates the
@@ -172,7 +172,7 @@ steps:
       # warns and still publishes (the description must never block the artifacts), and
       # the remedy is `build.py publish --notes-file <path>`.
       - |
-        if ! git fetch --tags --force origin 'refs/tags/*:refs/tags/*'; then
+        if ! python3 scripts/with_git_env.py git fetch --tags --force origin 'refs/tags/*:refs/tags/*'; then
           echo "WARNING: could not fetch tags into this workspace — the store release body"
           echo "         may carry no changelog; pass --notes-file to publish if $TAG is"
           echo "         not reachable here."
