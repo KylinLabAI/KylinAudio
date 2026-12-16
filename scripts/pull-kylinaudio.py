@@ -25,12 +25,19 @@ re-implements it. Deterministic and cross-platform (Python 3 stdlib only).
 Run from the repo root.
 """
 import argparse
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+from with_git_env import non_interactive_git_env, redact_process_output  # noqa: E402
 
 # GitHub-hosted CI runners reach GitHub reliably; gitee can be blocked there.
 # Mirror the publish job's `KYLINARTIFACTS_REPO` default (KylinLabAI/KylinArtifacts).
@@ -48,6 +55,53 @@ LINK_DIR = Path("vendor") / "kylinaudio"  # DEFAULT_LINK_DIR in kyart is "vendor
 
 def log(msg):
     print("[pull-kylinaudio] " + str(msg), file=sys.stderr)
+
+
+def dependency_readiness(repo_root):
+    """Prove readiness from the committed E2E lock, not the local generated lock.
+
+    KyArt writes a root `kylinartifacts.lock` that is gitignored and does not
+    carry the readiness proof fields. The committed E2E lock is the auditable
+    pin; the root manifest must agree with it before a warm tree may skip.
+    """
+    root = Path(repo_root)
+    runner_path = root / "test" / "e2e" / "scripts" / "run.py"
+    if not runner_path.is_file():
+        return False, "E2E dependency gate unavailable"
+    manifest_path = root / "kylinartifacts.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        declared = [d for d in manifest.get("dependencies") or [] if isinstance(d, dict)]
+        pinned = {str(d.get("product")): str(d.get("version") or "")
+                  for d in declared if d.get("product")}
+    except (OSError, ValueError, AttributeError):
+        return False, "root kylinartifacts.json is missing or unreadable"
+    expected = pinned.get(PRODUCT, "")
+    if not expected:
+        return False, "the root manifest does not declare %s" % PRODUCT
+    e2e_lock_path = runner_path.parent.parent / "kylinartifacts.lock"
+    try:
+        e2e_lock = json.loads(e2e_lock_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False, "the committed E2E lock is missing or unreadable"
+    if str(e2e_lock.get("product") or "") != PRODUCT:
+        return False, "the committed E2E lock is for %r, not %s" % (
+            e2e_lock.get("product"), PRODUCT)
+    if str(e2e_lock.get("version") or "") != expected:
+        return False, "root manifest pins %s but the committed E2E lock pins %s" % (
+            expected, e2e_lock.get("version"))
+    proof_entries = [d for d in e2e_lock.get("dependencies") or []
+                     if isinstance(d, dict)]
+    if not any(str(d.get("product")) == PRODUCT and str(d.get("version")) == expected
+               for d in proof_entries):
+        return False, "the committed E2E lock has no proof for %s %s" % (
+            PRODUCT, expected)
+    spec = importlib.util.spec_from_file_location("kylinaudio_e2e_gate", runner_path)
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    return runner.dependency_readiness(suite=runner_path.parent.parent,
+                                       host_platform=runner.HOST_PLATFORM,
+                                       store=None, repo_root=root)
 
 
 def resolve_kyart(explicit_dir):
@@ -76,9 +130,9 @@ def resolve_kyart(explicit_dir):
     log("provisioning KylinArtifacts tooling -> %s" % dest)
     r = subprocess.run(
         ["git", "clone", "--depth", "1", KYLINARTIFACTS_REPO, str(dest)],
-        capture_output=True, text=True, check=False)
+        capture_output=True, text=True, check=False, env=non_interactive_git_env())
     if r.returncode != 0:
-        log("git clone failed: " + (r.stderr or "").strip())
+        log("git clone failed: " + redact_process_output(r.stderr or "").strip())
         return None
     return cli if cli.is_file() else None
 
@@ -130,9 +184,28 @@ def main():
     ap.add_argument("--kylinartifacts-dir")
     ap.add_argument("--frozen", action="store_true",
                     help="CI: run `kyart install --frozen` (strict, lock-pinned)")
+    ap.add_argument("--force-install", action="store_true",
+                    help="restore explicitly even when a local vendor tree is present")
+    ap.add_argument("--skip-install", action="store_true",
+                    help="hard override: never restore, no readiness gate")
     args = ap.parse_args()
 
+    if args.force_install and args.skip_install:
+        log("ERROR: --force-install and --skip-install are mutually exclusive")
+        return 2
+    if args.skip_install:
+        log("kyart install skipped by explicit override (no readiness gate)")
+        print(str(Path(LINK_DIR).resolve()))
+        return 0
+
     repo_root = Path.cwd()
+    if not args.force_install:
+        ready, reason = dependency_readiness(repo_root)
+        if ready:
+            log("deps already satisfy test/e2e/kylinartifacts.lock; skip kyart install (%s)"
+                % reason)
+            print(str((repo_root / LINK_DIR).resolve()))
+            return 0
     kyart = resolve_kyart(args.kylinartifacts_dir)
     if kyart is None:
         log("ERROR: KylinArtifacts CLI (kyart) not found. Set --kylinartifacts-dir, "
@@ -152,9 +225,21 @@ def main():
     else:
         cmd = [sys.executable, str(kyart), "install"]
     log("running: " + " ".join(cmd))
-    r = subprocess.run(cmd, check=False)
+    log("git credential helper scoped to this process (KYLIN_ALLOW_GUI_CRED=1 opts out)")
+    r = subprocess.run(cmd, check=False, env=non_interactive_git_env(),
+                       capture_output=True, text=True)
+    output = redact_process_output(
+        "\n".join(part for part in (r.stderr, r.stdout) if part), limit=1000000)
+    log_path = (Path(tempfile.gettempdir()) / "kylinaudio-bootstrap-logs"
+                / "pull-kylinaudio-install.log")
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.write_text(output, encoding="utf-8")
+    if output:
+        sys.stderr.write(output + "\n")
+        sys.stderr.flush()
     if r.returncode != 0:
-        log("ERROR: kyart failed (exit %d)" % r.returncode)
+        log("ERROR: kyart failed (exit %d); sanitized diagnostic: %s"
+            % (r.returncode, log_path))
         return r.returncode
 
     link = Path(LINK_DIR)

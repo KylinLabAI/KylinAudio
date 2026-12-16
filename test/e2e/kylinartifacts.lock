@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "2.0.0",
   "product": "kylinaudio",
   "version": "v0.1.0",
   "git_tag": "kylinaudio-v0.1.0",
@@ -15,6 +15,46 @@
       "platform": "windows-x64",
       "layer": "core",
       "sha256": "f9e9603f71475bc27ade30f3d2f60b0a21f7002bbdb5985263808aa76d9b08ab"
+    }
+  ],
+  "dependencies": [
+    {
+      "product": "kylinaudio",
+      "version": "v0.1.0",
+      "link": "vendor/kylinaudio",
+      "link_mode": "softlink",
+      "store_entry": "store/kylinaudio/v0.1.0",
+      "platforms": {
+        "darwin-arm64": {
+          "proof_slot": "python-any",
+          "sha256": "074075d9c0dba98999f7b18b50f6ed877ad669f04caac67b9eb013bdfabcc5b8",
+          "slots": [
+            "python-any"
+          ]
+        },
+        "darwin-x64": {
+          "proof_slot": "python-any",
+          "sha256": "074075d9c0dba98999f7b18b50f6ed877ad669f04caac67b9eb013bdfabcc5b8",
+          "slots": [
+            "python-any"
+          ]
+        },
+        "linux-x64": {
+          "proof_slot": "python-any",
+          "sha256": "074075d9c0dba98999f7b18b50f6ed877ad669f04caac67b9eb013bdfabcc5b8",
+          "slots": [
+            "python-any"
+          ]
+        },
+        "windows-x64": {
+          "proof_slot": "windows-x64",
+          "sha256": "f9e9603f71475bc27ade30f3d2f60b0a21f7002bbdb5985263808aa76d9b08ab",
+          "slots": [
+            "python-any",
+            "windows-x64"
+          ]
+        }
+      }
     }
   ]
 }

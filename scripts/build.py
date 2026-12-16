@@ -22,6 +22,7 @@ import re
 import shutil
 import socket
 import tarfile
+import tempfile
 import time
 import subprocess
 import sys
@@ -37,6 +38,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 import module_contract as modules  # noqa: E402
+from with_git_env import non_interactive_git_env, redact_process_output  # noqa: E402
 
 # ScriptContract §3.1: full set of --lang values (kylin-sdk-architecture §4 — the
 # rust core plus ten language wrappers: python, swift, cpp, dart, go, node,
@@ -313,6 +315,13 @@ def copy2(src, dst):
     shutil.copy2(str(src), str(dst))
 
 
+def _kyart_log_path(name):
+    """System-temp location for a sanitized KyArt failure artifact."""
+    path = Path(tempfile.gettempdir()) / "kylinaudio-bootstrap-logs" / (name + ".log")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def run(cmd, cwd=None, check=True, env=None, display=None, capture=False,
         replace_env=False):
     """Execute a command and stream its output. Command strings are written only in this script; YAML never inlines them.
@@ -338,6 +347,14 @@ def run(cmd, cwd=None, check=True, env=None, display=None, capture=False,
     caller only gets the exit code.
     """
     argv = list(cmd)
+    # A KyArt subcommand can refresh its own tooling with Git. Scope the empty
+    # credential helper to that child only; ordinary build commands keep the
+    # exact environment they already received. KyArt output is captured so a
+    # failed auth/TLS diagnostic can be redacted before it reaches CI output.
+    kyart_call = (any(os.fspath(part).endswith("kyart.py") for part in argv)
+                  and any(part in argv for part in ("install", "pull", "guard", "publish")))
+    if kyart_call:
+        env = non_interactive_git_env(dict(os.environ, **(env or {})))
     # Resolve the executable (Windows: npm/npx are .cmd wrappers; subprocess
     # won't append the extension without a shell). An unresolvable token is a
     # missing-toolchain condition — report it as such instead of letting
@@ -359,17 +376,31 @@ def run(cmd, cwd=None, check=True, env=None, display=None, capture=False,
     log("  $ " + " ".join(shown))
     if DRY_RUN:
         return 0
-    if capture:
+    if capture or kyart_call:
         result = subprocess.run(argv, cwd=str(cwd) if cwd else None,
                                 env=child_env, check=False, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, errors="replace")
-        if result.stdout:
-            sys.stdout.write(result.stdout)
+        output = result.stdout or ""
+        if kyart_call:
+            safe_output = redact_process_output(output, limit=1000000)
+            subcommand = next((part for part in argv
+                               if part in ("install", "pull", "guard", "publish")),
+                              "command")
+            log_path = _kyart_log_path("kyart-" + subcommand)
+            log_path.write_text(safe_output, encoding="utf-8")
+            replay = safe_output
+        else:
+            replay = output
+        if replay:
+            sys.stdout.write(replay)
             sys.stdout.flush()
+        if check and result.returncode != 0 and kyart_call:
+            fail("command failed with exit code %d: %s (sanitized diagnostic: %s)"
+                 % (result.returncode, " ".join(shown), log_path))
     else:
         result = subprocess.run(argv, cwd=str(cwd) if cwd else None,
                                 env=child_env, check=False)
-    if check and result.returncode != 0:
+    if check and result.returncode != 0 and not kyart_call:
         fail("command failed with exit code %d: %s"
              % (result.returncode, " ".join(shown)))
     return result if capture else result.returncode
@@ -1881,6 +1912,10 @@ def run_e2e(args, build_only=False):
         cmd += ["--version", args.version]
     if args.strict:
         cmd.append("--strict")
+    if getattr(args, "force_install", False):
+        cmd.append("--force-install")
+    if getattr(args, "skip_install", False):
+        cmd.append("--skip-install")
     if build_only or DRY_RUN:
         cmd.append("--dry-run")
         run(cmd, cwd=REPO_ROOT)
@@ -2027,6 +2062,12 @@ def cmd_test(args):
     root = ensure_layout(platform_slug, args.config)
     version = resolve_version(args.version)
     log("test %s %s %s (%s)" % (PRODUCT, version, platform_slug, args.config))
+    # TODO-027: the dependency-bootstrap contract is part of the single test
+    # entry, not an optional file a reviewer has to remember to run separately.
+    unit_gate = REPO_ROOT / "test" / "unit" / "test_non_interactive_git_env.py"
+    if not unit_gate.is_file():
+        fail("TODO-027 unit gate missing: %s (restore the full test tree)" % unit_gate)
+    run([sys.executable, str(unit_gate)], cwd=REPO_ROOT)
     for lang in langs:
         run_step(lang, "test", root / "test", platform_slug, args.config, version)
     # The consistency gate only makes sense when the whole language set is exercised
@@ -2490,7 +2531,8 @@ def provision_kyart():
         result = subprocess.run(
             ["git", "clone", "--depth", "1", "--branch", KYLINARTIFACTS_VERSION,
              KYLINARTIFACTS_REPO, str(base)],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+            env=non_interactive_git_env())
     except OSError as exc:
         log("  notice: could not run git (%s) — set KYLINARTIFACTS_DIR to an existing "
             "KylinArtifacts checkout" % exc)
@@ -2499,7 +2541,7 @@ def provision_kyart():
         # Surface git's own LAST diagnostic line: "could not read Username" (private
         # repo, no credentials), "Remote branch not found", a proxy/TLS failure — the
         # actionable part that a bare exit code throws away.
-        detail = (result.stderr or result.stdout or "").strip().splitlines()
+        detail = redact_process_output(result.stderr or result.stdout or "").strip().splitlines()
         tail = detail[-1] if detail else "no diagnostic"
         log("  notice: clone failed (exit %d): %s" % (result.returncode, tail.strip()))
         log("  notice: set KYLINARTIFACTS_DIR to an existing KylinArtifacts checkout")
@@ -2512,7 +2554,8 @@ def _git(args):
     try:
         result = subprocess.run(["git"] + list(args), cwd=str(REPO_ROOT),
                                 capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", check=False)
+                                encoding="utf-8", errors="replace", check=False,
+                                env=non_interactive_git_env())
     except OSError:
         return 1, ""
     return result.returncode, result.stdout
@@ -3035,6 +3078,10 @@ def main():
                               "(does not run them); pair with --app/--platform/--lang")
     p_build.add_argument("--app", default="", metavar="NAME",
                          help="canonical E2E cell name; used only with --e2e")
+    p_build.add_argument("--force-install", action="store_true",
+                         help="restore pinned E2E bytes even when the lock-verified gate says ready")
+    p_build.add_argument("--skip-install", action="store_true",
+                         help="hard override: never restore pinned E2E bytes, no readiness gate")
     p_test = subparsers.add_parser("test", help="smoke + conformance (ScriptContract §2.2)")
     add_common(p_test)
     p_test.add_argument("--no-conformance", action="store_true",
@@ -3048,6 +3095,10 @@ def main():
                              "byte-identical conformance compare (matrix doc §7.1)")
     p_test.add_argument("--app", default="", metavar="NAME",
                         help="canonical E2E cell name; used only with --e2e")
+    p_test.add_argument("--force-install", action="store_true",
+                        help="restore pinned E2E bytes even when the lock-verified gate says ready")
+    p_test.add_argument("--skip-install", action="store_true",
+                        help="hard override: never restore pinned E2E bytes, no readiness gate")
     p_clean = subparsers.add_parser("clean", help="graded cleanup (ScriptContract §2.3)")
     p_clean.add_argument("level", nargs="?", default="default",
                          help="artifact | obj | cache | all (default: clears build/<p>/<c>, does not clear .cache)")
@@ -3096,6 +3147,9 @@ def main():
         return 1
     global DRY_RUN
     DRY_RUN = getattr(args, "dry_run", False)
+    if (getattr(args, "force_install", False)
+            and getattr(args, "skip_install", False)):
+        parser.error("--force-install and --skip-install are mutually exclusive")
     handlers = {
         "build": cmd_build,
         "test": cmd_test,

@@ -128,7 +128,7 @@ jobs:
           REF="${{ vars.KYLINARTIFACTS_VERSION || 'master' }}"
           # No per-step `export`: the GIT_CONFIG_* rewrite is inherited from the job
           # env above. The token is never interpolated onto a command line.
-          git clone --depth 1 --branch "$REF" \
+          python3 scripts/with_git_env.py git clone --depth 1 --branch "$REF" \
             https://gitee.com/KylinLab/KylinArtifacts.git "$KA_DIR"
       - name: Prune old non-official releases (product-scoped, index-synced)
         shell: bash

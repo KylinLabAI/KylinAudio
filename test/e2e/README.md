@@ -14,10 +14,20 @@ python scripts/build.py test --e2e --cell sampleWinGoTest --version v0.1.0 --str
 `kylinartifacts.json` (intent) and `kylinartifacts.lock` (pin) are both committed.
 The lock carries the real sha256 of the published `kylinaudio v0.1.0` assets; a
 missing, malformed or mismatched digest is a hard failure. At run time `run.py`
-uses this same standard entry: CI (`--strict`) requires a prior
-`artifact-cli install --frozen`, while a local run restores it itself and then
-sha256-verifies every restored asset against the lock **fail-closed** before any
-case executes. No producer source,
+first applies a lock-verified readiness gate over the committed lock and local
+bytes: manifest/lock
+agreement, host proof, `.kyart-store.json` slots, sha256, real slot bytes and
+vendor-link provenance. A proven tree prints
+`==> deps already satisfy test/e2e/kylinartifacts.lock; skip kyart install` and
+invokes neither KyArt nor Git. An unproven tree restores through the same
+standard entry with `GIT_TERMINAL_PROMPT=0` plus a process-scoped empty
+`credential.helper`; `KYLIN_ALLOW_GUI_CRED=1` is the private-mirror opt-out.
+`--force-install` restores even when ready, `--skip-install` is a hard
+no-restore override, and the conflicting pair fails before app selection.
+CI (`--strict`) still requires a prior `artifact-cli install --frozen`: if the
+gate says restore, strict mode fails closed instead of silently repairing the
+runner. Every restored asset is then sha256-verified against the lock
+**fail-closed** before any case executes. No producer source,
 internal header, wrapper source, build output, private library-path override or
 committed binary may be referenced here. A missing native core is a **hard error**,
 never a cue for a pure-language fallback.

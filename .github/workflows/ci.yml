@@ -328,6 +328,12 @@ jobs:
     needs: build-test-package
     runs-on: ${{ matrix.os }}
     if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    # Python's tempfile and the failure-artifact upload must resolve to the
+    # same directory on every runner OS.
+    env:
+      TMPDIR: ${{ runner.temp }}
+      TEMP: ${{ runner.temp }}
+      TMP: ${{ runner.temp }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -381,7 +387,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: e2e-gate-${{ matrix.artifact_suffix }}
-          path: build/e2e/**
+          path: |
+            build/e2e/**
+            ${{ runner.temp }}/kylinaudio-e2e/logs/kyart-install.log
           retention-days: 7
           if-no-files-found: warn
     strategy:
@@ -822,7 +830,7 @@ jobs:
           set -euo pipefail
           # Auth comes from the job-level GIT_CONFIG_* env-config (see the env: block
           # above) — the token is never on a command line and nothing is written to disk.
-          git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" \
+          python3 scripts/with_git_env.py git clone --depth 1 --branch "$KYLINARTIFACTS_VERSION" \
             https://gitee.com/KylinLab/KylinArtifacts.git "$RUNNER_TEMP/kylinartifacts"
           echo "KYLINARTIFACTS_DIR=$RUNNER_TEMP/kylinartifacts" >> "$GITHUB_ENV"
       - name: Publish to KylinArtifacts (script-owned)
