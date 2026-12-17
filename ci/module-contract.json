@@ -1,7 +1,6 @@
 {
   "schema_version": "1.0.0",
   "product": "kylinaudio",
-  "version": "v0.1.0",
   "environment_policy": {
     "forbidden_module_locators": [
       "KYLINAUDIO_DIR",
@@ -16,7 +15,6 @@
   "modules": [
     {
       "id": "kylinaudio-core",
-      "version_pin": "v0.1.0",
       "kind": "published-native-module",
       "platform_slices": [
         "windows-x64",

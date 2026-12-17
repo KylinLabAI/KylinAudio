@@ -252,7 +252,7 @@ def test_module_contract_is_complete_and_env_free():
     spec.loader.exec_module(modules)
     doc = modules.load_contract()
     required = [
-        "id", "version_pin", "platform_slices", "binding", "native_file",
+        "id", "platform_slices", "binding", "native_file",
         "dev_materialization_path", "build_stage_path", "install_path",
         "runtime_resolver", "integrity_proof",
     ]
@@ -267,3 +267,18 @@ def test_module_contract_is_complete_and_env_free():
     assert {"KYLINAUDIO_DIR", "KYLINAUDIO_LIB", "KYLINAUDIO_LIB_DIR",
             "DYLD_LIBRARY_PATH", "LD_LIBRARY_PATH", "NODE_PATH"} <= set(
         doc["environment_policy"]["forbidden_module_locators"])
+    # Dependency facts live only in kylinartifacts.json / kylinartifacts.lock.
+    declared_versions = {
+        str(dep.get("version", "")).strip()
+        for dep in _load(REPO_ROOT / "kylinartifacts.json").get("dependencies", [])
+        if isinstance(dep, dict)
+    }
+    assert "version" not in doc
+    for entry in doc["modules"]:
+        for field in ("version_pin", "version", "artifact_version"):
+            assert str(entry.get(field, "")).strip() not in declared_versions, \
+                (entry.get("id"), field)
+    version = modules.declared_version()
+    assert version in declared_versions
+    assert any(version in candidate.parts for candidate in
+               modules.bundle_candidates(root=REPO_ROOT, platform_slug="windows-x64"))

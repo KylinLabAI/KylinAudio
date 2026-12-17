@@ -235,6 +235,15 @@ def test_module_locator_env_is_ignored_and_explicit_path_is_exclusive(monkeypatc
     assert str(missing) in str(exc.value)
 
 
+def test_declared_version_comes_from_manifest_not_a_contract_copy(tmp_path, monkeypatch):
+    monkeypatch.setattr(modules, "REPO_ROOT", tmp_path)
+    (tmp_path / "kylinartifacts.json").write_text(
+        json.dumps({"dependencies": [{"product": "kylinaudio", "version": "v9.9.9"}]}),
+        encoding="utf-8")
+    assert modules.declared_version("kylinaudio") == "v9.9.9"
+    assert "version" not in modules.load_contract()
+
+
 def test_e2e_app_rpath_covers_resolved_staged_and_adjacent_layouts():
     source = (REPO_ROOT / "examples" / "e2e_app" / "build.rs").read_text(encoding="utf-8")
     assert "let dir = lib.parent()" in source
