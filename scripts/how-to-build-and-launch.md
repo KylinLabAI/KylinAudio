@@ -145,7 +145,7 @@ python3 scripts/mobile_bench.py --runs 10 --json <tmp-dir>/mobile_bench.json
 python3 scripts/mobile_bench.py --model models/whisper/ggml-tiny.bin --runs 10
 ```
 
-On-device numbers are still pending human verification (`docs/mobile-deployment.md` §5 baseline table is empty).
+On-device numbers are still pending human verification (`docs/production/mobile-deployment.md` §5 baseline table is empty).
 
 ---
 

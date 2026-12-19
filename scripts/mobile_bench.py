@@ -9,7 +9,7 @@ hardware. On a desktop host this reuses the Python wrapper's ctypes binding
 store slot ``<version>/lib/<slug>/`` -> the app-owned vendor bundle ->
 vendor/kylinaudio -> build/<platform>/<config>/{bin,lib,stage/lib}). On
 Android/iOS a thin native
-host must take the same measurements (see docs/mobile-deployment.md) — the
+host must take the same measurements (see docs/production/mobile-deployment.md) — the
 metric definitions below are the contract.
 
 Measured per run set (N recognitions of one 16 kHz mono WAV):
