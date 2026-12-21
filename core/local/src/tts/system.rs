@@ -336,8 +336,13 @@ mod windows {
         out_path: &Path,
         voice: Option<&str>,
     ) -> Result<(), AudioError> {
+        // Windows PowerShell 5.1 does not load `System.Runtime.WindowsRuntime` by
+        // default, so the WinRT interop types below (`WindowsRuntimeSystemExtensions`
+        // for `AsTask`, `WindowsRuntimeStreamExtensions` for `AsStreamForRead`) are
+        // reported as "Unable to find type" unless the assembly is imported first.
         let mut script = String::from(
             "$ErrorActionPreference='Stop'; \
+             Add-Type -AssemblyName System.Runtime.WindowsRuntime; \
              $text=[IO.File]::ReadAllText($env:KYLIN_TTS_TEXT,[Text.Encoding]::UTF8); \
              $s=[Windows.Media.SpeechSynthesis.SpeechSynthesizer,Windows.Media,ContentType=WindowsRuntime]; \
              $synth=New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer; ",
