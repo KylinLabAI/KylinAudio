@@ -71,7 +71,10 @@ WORKFLOW_ROWS = {
     # DevEco SDK is Windows-only). `linux-x64` is built in WSL2, where the host key is
     # `linux`, so it is a linux row, not a windows one.
     "windows": ["windows-x64", "ohos-arm64"],
-    "linux": ["linux-x64"],
+    # ci-hub.yaml / release-hub.yaml plus the `.github` e2e-android-kotlin and
+    # e2e-android-dart jobs (ubuntu-latest): linux-x64 native + android-x64 (the
+    # x86_64 emulator ABI those jobs compile the core for).
+    "linux": ["linux-x64", "android-x64"],
 }
 
 
@@ -105,7 +108,7 @@ class HostMatrixTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             resolve("windows", "windows-x64", "linux-x64", allow_cross=True)
 
-    def test_only_build_stage_slugs_lack_a_cargo_triple(self):
+    def test_build_stage_slugs_without_a_triple_fail_fast(self):
         # Engine §3 is a CAPABILITY envelope; this repo's PRODUCIBLE set is the subset it
         # can actually reach. The honest invariant is therefore two-sided, and it is
         # asserted here rather than by naming one slug:
@@ -113,27 +116,27 @@ class HostMatrixTest(unittest.TestCase):
         #     the workflows ask for with `--lang rust` and no triple dies in
         #     cargo_triple(), before cargo is ever invoked, instead of mid-build at a
         #     missing linker;
-        #   * the only matrix slugs WITHOUT a triple are the BUILD_STAGE_ONLY ones
-        #     (`wasm32`, `ios-sim-*`), which are build-time directories that never enter
-        #     an asset name and are therefore never built with `--lang rust` for delivery.
-        # This previously asserted only `ohos-arm64 not in CARGO_TARGETS`, i.e. it
-        # ENFORCED the gap — while `test_every_rust_target_has_a_triple` could not see
-        # the bug because the workflow rows omitted ohos. Both halves now guard it.
+        #   * a BUILD_STAGE_ONLY slug that has no triple (`ios-sim-*`) must fail FAST
+        #     when asked for with `--lang rust`, instead of dying mid-build at a missing
+        #     linker or, worse, silently building the host triple.
+        # `wasm32` is BUILD_STAGE_ONLY (it never enters an asset name) but DOES carry a
+        # registered emscripten triple since G-15 compiles the core for js-lite, so it
+        # belongs to the publishable/triple-bearing side of the check.
         for host, slugs in build.HOST_MATRIX.items():
             for slug in slugs:
                 with self.subTest(host=host, slug=slug):
-                    if slug in build.BUILD_STAGE_ONLY:
-                        self.assertNotIn(slug, build.CARGO_TARGETS)
-                        # ...and asking for one with --lang rust must still fail FAST,
-                        # with the one-line "no cargo target triple registered" reason,
-                        # instead of dying mid-build at a missing linker or, worse,
-                        # silently building the host triple.
+                    if slug in build.BUILD_STAGE_ONLY and slug not in build.CARGO_TARGETS:
                         with self.assertRaises(SystemExit):
                             build.cargo_triple(slug)
                     else:
                         self.assertIn(slug, build.CARGO_TARGETS)
                         self.assertEqual(build.cargo_triple(slug),
                                          build.CARGO_TARGETS[slug])
+        # A build-stage slug never enters an asset name, with or without a triple.
+        for slug in build.BUILD_STAGE_ONLY:
+            with self.subTest(build_stage=slug):
+                with self.assertRaises(SystemExit):
+                    build.asset_name("v0.2.0", slug, ".zip")
 
     def test_unknown_slug_errors(self):
         with self.assertRaises(SystemExit):
@@ -254,20 +257,42 @@ class WorkflowPlatformTest(unittest.TestCase):
     """
 
     @staticmethod
-    def _matrix_slugs(path):
-        """Literal `platform:` / `artifact_suffix:` values a matrix feeds into the flag."""
+    def _job_lines(path, lineno):
+        """Lines of the job block containing `lineno` (1-based).
+
+        GitHub workflow jobs are the two-space-indented keys under `jobs:`. Scope a
+        matrix lookup to its own job so an unrelated job with a same-named matrix key
+        cannot leak into the guard: ci.yml's conformance job has a `platform:` matrix
+        with `linux` / `mac` / `win`, but those values feed `test/conformance/run.py`,
+        not a build.py `--platform` flag.
+        """
         import re as _re
-        # MULTILINE is a COMPILE flag here — passing it to finditer() would set `pos`
-        # instead, and `^` would then only ever match at offset 0 (an empty result that
-        # looks like "this workflow has no matrix").
-        keyed = _re.compile(
-            r"^\s*(?:platform|artifact_suffix):\s*\"?([A-Za-z0-9_.-]+)\"?\s*$",
-            _re.MULTILINE)
-        return set(keyed.findall(path.read_text(encoding="utf-8", errors="replace")))
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        header = _re.compile(r"^  [A-Za-z0-9_.-]+:\s*$")
+        start = 0
+        for i in range(min(lineno, len(lines)) - 1, -1, -1):
+            if header.match(lines[i]):
+                start = i
+                break
+        end = len(lines)
+        for i in range(start + 1, len(lines)):
+            if header.match(lines[i]):
+                end = i
+                break
+        return lines[start:end]
+
+    @classmethod
+    def _matrix_slugs(cls, path, lineno, key):
+        """Literal values of `key` in the matrix of the job that contains `lineno`."""
+        import re as _re
+        keyed = _re.compile(r"^\s*%s:\s*\"?([A-Za-z0-9_.-]+)\"?\s*$" % _re.escape(key),
+                            _re.MULTILINE)
+        return set(keyed.findall("\n".join(cls._job_lines(path, lineno))))
 
     def test_every_platform_a_workflow_asks_for_is_reachable(self):
         import re as _re
-        flag = _re.compile(r"""--platform[= ]+["']?([A-Za-z0-9_.$*{}-]+)["']?""")
+        flag = _re.compile(
+            r"""--platform(?:=|\s+)["']?(?:\$\{\{\s*matrix\.([A-Za-z0-9_]+)\s*\}\}|([A-Za-z0-9_.-]+))["']?""")
         tabled = {slug for slugs in WORKFLOW_ROWS.values() for slug in slugs}
         self.assertTrue(tabled, "WORKFLOW_ROWS is empty — the guard is vacuous")
         seen = 0
@@ -278,16 +303,18 @@ class WorkflowPlatformTest(unittest.TestCase):
                 # `linux` — without this the row looks like a Windows host asking for a
                 # linux target, which the matrix check would (correctly) reject.
                 host = "linux"
-            for raw in flag.findall(code):
-                if "${{" in raw or "$(" in raw:
-                    # matrix-driven: every literal the file's matrix can produce is in scope
-                    slugs = self._matrix_slugs(path)
+            for matrix_key, literal in flag.findall(code):
+                if matrix_key:
+                    # matrix-driven: every literal the job's matrix can produce for that
+                    # key is in scope
+                    slugs = self._matrix_slugs(path, lineno, matrix_key)
                     self.assertTrue(
-                        slugs, "%s:%d passes a matrix --platform but no literal matrix "
-                               "value was found — extend this guard instead of leaving "
-                               "the row unchecked" % (path.name, lineno))
+                        slugs, "%s:%d passes --platform from matrix.%s but no literal "
+                               "%s: value was found in that job's matrix — extend this "
+                               "guard instead of leaving the row unchecked"
+                               % (path.name, lineno, matrix_key, matrix_key))
                 else:
-                    slugs = {raw}
+                    slugs = {literal}
                 for slug in slugs:
                     seen += 1
                     with self.subTest(workflow=path.name, line=lineno, slug=slug):
@@ -1182,11 +1209,15 @@ class CrossToolchainFlagTest(unittest.TestCase):
                 bindir = base / sub
                 bindir.mkdir(parents=True)
                 (bindir.parent / "sysroot").mkdir()
+                # host_key is mocked to "windows" below, so both SDK layouts come from
+                # the Windows toolchains: `.cmd` wrappers plus `llvm-ar.exe` on android
+                # (the NDK's extension-less script is not a CreateProcess image), and the
+                # `.cmd` wrappers of the DevEco SDK on ohos.
                 names = (("aarch64-unknown-linux-ohos-clang.cmd",
                           "aarch64-unknown-linux-ohos-clang++.cmd", "llvm-ar.exe")
                          if "ohos" in triple else
-                         ("aarch64-linux-android35-clang",
-                          "aarch64-linux-android35-clang++", "llvm-ar"))
+                         ("aarch64-linux-android35-clang.cmd",
+                          "aarch64-linux-android35-clang++.cmd", "llvm-ar.exe"))
                 for name in names:
                     (bindir / name).write_text("")
 

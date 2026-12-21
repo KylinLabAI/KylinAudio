@@ -10,8 +10,9 @@ All notable changes to this SDK are recorded here. Versions follow the
 - The typed ASR handle structs are now named `KylinAudioAsrHandle` /
   `KylinAudioAsrStreamHandle` (source-breaking for direct C/C++/Go/ArkTS
   consumers; function symbols are unchanged).
-- Removed the deprecated `kylin_last_error` compatibility alias (OQ-4: no
-  compatibility layer). Every wrapper now binds `kylin_audio_last_error`.
+- `kylin_last_error` stays exported and declared as a deprecated compatibility
+  alias of `kylin_audio_last_error`: the C ABI is the stable contract, so
+  published consumers that bind the original spelling keep resolving.
 - TTS engine A is a pure-Rust offline **model** engine (`engine:"model"`):
   a compact phoneme/formant synthesizer with no external weights. The
   deterministic `tone` engine is now only a test fixture.

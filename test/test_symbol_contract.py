@@ -92,11 +92,13 @@ def test_wrappers_bind_only_exported_symbols():
     )
 
 
-def test_legacy_last_error_alias_is_removed():
-    """OQ-4: no deprecated compatibility layer — only `kylin_audio_last_error`."""
+def test_last_error_keeps_the_legacy_compatibility_alias():
+    """The C ABI is the stable contract: `kylin_last_error` stays exported and
+    declared as a deprecated alias of `kylin_audio_last_error` so published
+    consumers that bind the original spelling keep resolving (commit 523b14b)."""
     exports = exported_symbols()
     header = header_symbols()
     assert "kylin_audio_last_error" in exports
     assert "kylin_audio_last_error" in header
-    assert "kylin_last_error" not in exports
-    assert "kylin_last_error" not in header
+    assert "kylin_last_error" in exports
+    assert "kylin_last_error" in header

@@ -417,9 +417,10 @@ depends on:
 3. A slug inside the matrix that is not host-native requires `--allow-cross`.
 4. `any` is host-independent and never needs `--allow-cross`.
 5. Every platform slug the workflows ask a host for is inside that host's row, is a registered
-   slug, and has a cargo triple — and the only matrix slugs *without* a triple are the
-   `BUILD_STAGE_ONLY` ones (`wasm32`, `ios-sim-*`), which never enter an asset name. (This
-   guard previously *enforced* the missing `ohos-arm64` triple instead of catching it.)
+   slug, and has a cargo triple — the `BUILD_STAGE_ONLY` slugs (`wasm32`, `ios-sim-*`) never
+   enter an asset name; `wasm32` carries the emscripten triple (G-15, the js-lite core), while a
+   build-stage slug without a registered triple (`ios-sim-*`) fails fast in `cargo_triple()`.
+   (This guard previously *enforced* the missing `ohos-arm64` triple instead of catching it.)
 6. Store slots: a language binding publishes under the composite `<language>-<platform>` slot,
    the native core under its bare platform slot, `cpp`'s token is `cplusplus` (never `c++`),
    every declared token is a legal slot, and an AppleDouble `._<asset>` sidecar is not an asset.
