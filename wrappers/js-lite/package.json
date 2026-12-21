@@ -1,6 +1,6 @@
 {
   "name": "@kylin/asr-js-lite",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "WASM (browser/edge) thin binding for libkylin_audio (KylinAudio C ABI)",
   "type": "module",
   "main": "index.mjs",

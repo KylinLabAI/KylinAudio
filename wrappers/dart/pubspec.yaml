@@ -1,6 +1,6 @@
 name: kylin_audio
 description: KylinAudio — Dart/Flutter adapter. Thin wrapper that delegates to the KylinAudio C core (whisper.cpp local via dart:ffi), with pluggable provider chain (system via Platform Channel spot, cloud via HTTP).
-version: 0.1.0
+version: 0.2.0
 
 environment:
   sdk: ^3.5.0

@@ -1,6 +1,6 @@
 {
   "name": "@kylin/asr-arkts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "OHOS ArkTS thin binding for libkylin_audio (KylinAudio C ABI)",
   "main": "src/main/ets/kylinaudio/KylinAudio.ets",
   "kylin": {
