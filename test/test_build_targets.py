@@ -63,10 +63,13 @@ HOSTS = {
 # has_a_triple` only ever checked the slugs listed here, so the coverage gap and the bug
 # hid each other. Keep this table and the workflow rows in lockstep.
 WORKFLOW_ROWS = {
-    # ci-macos.yaml / release-macos.yaml: three Apple core slices + android-arm64 (NDK,
-    # crossed from the Intel macOS agent) + platform `any` for the python wheel. `any` is
-    # host-independent, so it is deliberately not here.
-    "darwin": ["darwin-arm64", "darwin-x64", "ios-arm64", "android-arm64"],
+    # ci-macos.yaml / release-macos.yaml: three Apple core slices + the two iOS
+    # simulator CI slices (Engine §3.2 — real cross builds, packaged into
+    # build/dist/slices/, never publish assets) + android-arm64 (NDK, crossed
+    # from the Intel macOS agent) + platform `any` for the python wheel. `any`
+    # is host-independent, so it is deliberately not here.
+    "darwin": ["darwin-arm64", "darwin-x64", "ios-arm64", "ios-sim-arm64",
+               "ios-sim-x64", "android-arm64"],
     # ci-windows.yaml / release-windows.yaml: windows-x64 native + ohos-arm64 (the
     # DevEco SDK is Windows-only). `linux-x64` is built in WSL2, where the host key is
     # `linux`, so it is a linux row, not a windows one.

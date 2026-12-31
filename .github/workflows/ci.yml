@@ -19,12 +19,14 @@ name: CI — Internal Test Environment
 # has no forge webhook — a pre-release there is started manually with RELEASE_TAG. The two
 # tracks are COMPLEMENTARY, not identical, and the split is deliberate:
 #   * `.github` (this file) — linux-x64, darwin-x64, darwin-arm64, windows-x64,
-#     ios-arm64, python-any.
-#     It cannot build `android-arm64` (needs the agent NDK, absent on a GitHub runner) or
-#     `ohos-arm64` (the DevEco native SDK is Windows-only), and it does not stage the
-#     thin wrappers (one of those, `dart`, needs `flutter`).
-#   * `.woodpecker/ci-*.yaml` — the full matrix INCLUDING android-arm64, ohos-arm64 and
-#     the seven `<token>-any` thin wrappers. That is the complete track.
+#     ios-arm64, python-any, the nine thin-wrapper bindings, and the three CI
+#     slices (ios-sim-arm64 / ios-sim-x64 / android-x64, packaged into
+#     build/dist/slices/ — verification artifacts, never publish assets).
+#     It cannot build `android-arm64` (needs the agent NDK, absent on a GitHub
+#     runner) or `ohos-arm64` (the DevEco native SDK is Windows-only).
+#   * `.woodpecker/ci-*.yaml` — the full matrix INCLUDING android-arm64 and
+#     ohos-arm64 plus the same thin wrappers and CI slices. That is the
+#     complete track.
 # Both publish to the same KylinArtifacts product+version, and each derives release-type
 # and the release note through `build.py publish`, so a version republished by the other
 # track lands in the same slots and repairs the same release body.
@@ -749,6 +751,153 @@ jobs:
           if-no-files-found: error
 
   # ------------------------------------------------------------------
+  # Thin-wrapper bindings — one build row + one `package --lang <l>` row per
+  # binding (Shape contract, enforced by audit_shape_coverage.py). The thin
+  # wrappers are SOURCE-COPY builds (SOURCE_COPY_ONLY_LANGS): swift, go, node,
+  # js-lite, java, kotlin and arkts stage their `<token>-any` bundle with no
+  # compiler; cpp compiles examples/c_example against the core (cc + cargo);
+  # dart resolves + analyzes the Flutter package (flutter pub get / analyze).
+  # `package` re-collects build/linux-x64/release/pkg -> build/dist/ (an
+  # idempotent overwrite) and assert_complete fails when a declared language
+  # staged nothing (ScriptContract §3.4) — so each per-language row is a real
+  # completeness gate, not audit-appeasing prose.
+  # ------------------------------------------------------------------
+  build-bindings:
+    name: Build language bindings (linux-x64)
+    runs-on: ubuntu-latest
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+          channel: stable
+          cache: true
+      - name: Build + package bindings (script-owned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/build.py build --lang cpp,dart,go,node,js-lite,java,kotlin,arkts,swift \
+            --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang cpp     --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang dart    --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang go      --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang node    --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang js-lite --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang java    --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang kotlin  --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang arkts   --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang swift   --platform linux-x64 --version "$TAG" --strict
+      - name: List staged assets (debug)
+        run: ls -la build/dist/ || echo "  (no matching files found)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kylinaudio-${{ github.event.inputs.RELEASE_TAG }}-bindings
+          # Whole staging root (Rule 15), not a per-language filter: the binding
+          # bundles share one pkg/ dir and every package row above re-staged
+          # all of them.
+          path: build/dist/*
+          retention-days: 1
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # CI slices (Engine §3.2 / Shape contract §4): ios-sim-arm64, ios-sim-x64 and
+  # android-x64 are real build targets, each with its own build row and a real
+  # `package --slices --allow-cross --strict` step. The archive lands in
+  # build/dist/slices/ (+ .sha256 sidecar) — a consumable verification artifact
+  # that is NEVER a publish asset (publish reads only top-level files in
+  # build/dist/). android-x64 is the x86_64 Android emulator slice: the emulator
+  # system image follows the host CPU, so the arm64-v8a device library cannot
+  # serve it.
+  # ------------------------------------------------------------------
+  ci-slices:
+    name: CI slice (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build + package CI slice (script-owned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/build.py build --lang rust \
+            --platform "${{ matrix.platform }}" --version "$TAG" \
+            --allow-cross --strict
+          # One physical line for the slice package call: the shape gate reads
+          # the platform and --slices as one command shape.
+          python3 scripts/build.py package --platform "${{ matrix.platform }}" --slices --allow-cross --strict --version "$TAG"
+      - name: Upload slice archive (verification artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          # NOT a `kylinaudio-*` name: the publish job merges the `kylinaudio-*`
+          # artifacts into build/dist/, and a slice must never reach it.
+          name: ci-slice-${{ matrix.platform }}
+          path: build/dist/slices/*
+          retention-days: 7
+          if-no-files-found: error
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: ios-sim-arm64
+            target: aarch64-apple-ios-sim
+          - os: macos-latest
+            platform: ios-sim-x64
+            target: x86_64-apple-ios-sim
+          - os: ubuntu-latest
+            platform: android-x64
+            target: x86_64-linux-android
+
+  # ------------------------------------------------------------------
+  # Shape gate + binding audit (fail-closed; app-ci-workflow-creator /
+  # app-release-build-script-creator). Clones the KylinAgents release skills
+  # OUTSIDE the worktree and proves every detected binding has its
+  # `package --lang <l>` row, every CI slice its build/--slices rows, and that
+  # the committed shape record still matches live discovery (`--repo .`).
+  # audit_binding_coverage.py keeps the build script's own binding contract
+  # (LANGS / SOURCE_ONLY_LANGS) green.
+  # ------------------------------------------------------------------
+  skill-audits:
+    name: Shape gate (bindings + CI slices)
+    runs-on: ubuntu-latest
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Clone KylinAgents release skills
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/kylinagents
+          git clone --depth 1 https://gitee.com/KylinLab/KylinAgents.git /tmp/kylinagents
+      - name: Shape coverage gate + binding audit (fail-closed)
+        run: |
+          set -euo pipefail
+          SKILLS=/tmp/kylinagents/agents/qa-release-manager/skills
+          python3 "$SKILLS/app-ci-workflow-creator/scripts/audit_shape_coverage.py" \
+            --shape ci/repo-shape.json \
+            --generated-dir .github/workflows \
+            --build-py scripts/build.py \
+            --require-ci-slices --repo .
+          python3 "$SKILLS/app-release-build-script-creator/scripts/audit_binding_coverage.py" \
+            scripts/build.py
+
+  # ------------------------------------------------------------------
   # Publish INTERNAL TEST packages to KylinArtifacts (NOT the source repo).
   # build.py publish is the single publish endpoint; it parses each asset by
   # its own name and derives release-type from the -rcN suffix.
@@ -763,6 +912,7 @@ jobs:
       - build-test-package
       - apple-package
       - build-python-wheel
+      - build-bindings
       - e2e-sample-matrix
       - e2e-android-kotlin
       - e2e-android-dart

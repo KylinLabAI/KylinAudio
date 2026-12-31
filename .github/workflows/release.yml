@@ -13,11 +13,13 @@ name: Release
 # and this fleet has no forge webhook — a release there is started manually with
 # RELEASE_TAG. The tracks are COMPLEMENTARY:
 #   * this file — linux-x64, darwin-x64, darwin-arm64, windows-x64, ios-arm64
-#     (build-apple), python-any. No `android-arm64` (needs the agent NDK) and no
-#     `ohos-arm64` (the DevEco native SDK is Windows-only); none of the seven
-#     `<token>-any` thin wrappers.
-#   * `.woodpecker/release-*.yaml` — the same set PLUS android-arm64, ohos-arm64 and the
-#     seven `<token>-any` wrappers. That is the complete track.
+#     (build-apple), python-any, the nine thin-wrapper bindings, and the three
+#     CI slices (ios-sim-arm64 / ios-sim-x64 / android-x64 — verification
+#     artifacts in build/dist/slices/, never publish assets). No `android-arm64`
+#     (needs the agent NDK) and no `ohos-arm64` (the DevEco native SDK is
+#     Windows-only).
+#   * `.woodpecker/release-*.yaml` — the same set PLUS android-arm64 and
+#     ohos-arm64. That is the complete track.
 # Both publish to the same KylinArtifacts product+version and both derive release-type
 # and the release note through `build.py publish`.
 
@@ -195,10 +197,150 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # ------------------------------------------------------------------
+  # Thin-wrapper bindings — one build row + one `package --lang <l>` row per
+  # binding (Shape contract, enforced by audit_shape_coverage.py). The thin
+  # wrappers are SOURCE-COPY builds (SOURCE_COPY_ONLY_LANGS): swift, go, node,
+  # js-lite, java, kotlin and arkts stage their `<token>-any` bundle with no
+  # compiler; cpp compiles examples/c_example against the core (cc + cargo);
+  # dart resolves + analyzes the Flutter package. Each per-language package row
+  # is also a real completeness gate (assert_complete, ScriptContract §3.4).
+  # ------------------------------------------------------------------
+  build-bindings:
+    name: Build language bindings (linux-x64)
+    needs: verify-version
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+          channel: stable
+          cache: true
+      - name: Build + package bindings (script-owned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/build.py build --lang cpp,dart,go,node,js-lite,java,kotlin,arkts,swift \
+            --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang cpp     --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang dart    --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang go      --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang node    --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang js-lite --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang java    --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang kotlin  --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang arkts   --platform linux-x64 --version "$TAG" --strict
+          python3 scripts/build.py package --lang swift   --platform linux-x64 --version "$TAG" --strict
+      - name: List staged assets (debug)
+        run: ls -la build/dist/ || echo "  (no matching files found)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kylinaudio-${{ github.event.inputs.RELEASE_TAG }}-bindings
+          # Whole staging root (Rule 15), not a per-language filter.
+          path: build/dist/*
+          retention-days: 1
+          if-no-files-found: error
+
+  # ------------------------------------------------------------------
+  # CI slices (Engine §3.2 / Shape contract §4): ios-sim-arm64, ios-sim-x64 and
+  # android-x64 are real build targets, each with its own build row and a real
+  # `package --slices --allow-cross --strict` step into build/dist/slices/ (+
+  # .sha256). A slice is a consumable verification artifact, NEVER a publish
+  # asset — publish reads only top-level files in build/dist/, and this job's
+  # upload deliberately does NOT use a `kylinaudio-*` artifact name.
+  # ------------------------------------------------------------------
+  ci-slices:
+    name: CI slice (${{ matrix.platform }})
+    needs: verify-version
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event.inputs.RELEASE_TAG }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build + package CI slice (script-owned)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/build.py build --lang rust \
+            --platform "${{ matrix.platform }}" --version "$TAG" \
+            --allow-cross --strict
+          # One physical line for the slice package call: the shape gate reads
+          # the platform and --slices as one command shape.
+          python3 scripts/build.py package --platform "${{ matrix.platform }}" --slices --allow-cross --strict --version "$TAG"
+      - name: Upload slice archive (verification artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-slice-${{ matrix.platform }}
+          path: build/dist/slices/*
+          retention-days: 7
+          if-no-files-found: error
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: ios-sim-arm64
+            target: aarch64-apple-ios-sim
+          - os: macos-latest
+            platform: ios-sim-x64
+            target: x86_64-apple-ios-sim
+          - os: ubuntu-latest
+            platform: android-x64
+            target: x86_64-linux-android
+
+  # ------------------------------------------------------------------
+  # Shape gate + binding audit (fail-closed; app-ci-workflow-creator /
+  # app-release-build-script-creator). Clones the KylinAgents release skills
+  # OUTSIDE the worktree and proves every detected binding has its
+  # `package --lang <l>` row, every CI slice its build/--slices rows, and that
+  # the committed shape record still matches live discovery (`--repo .`).
+  # ------------------------------------------------------------------
+  skill-audits:
+    name: Shape gate (bindings + CI slices)
+    needs: verify-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Clone KylinAgents release skills
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/kylinagents
+          git clone --depth 1 https://gitee.com/KylinLab/KylinAgents.git /tmp/kylinagents
+      - name: Shape coverage gate + binding audit (fail-closed)
+        run: |
+          set -euo pipefail
+          SKILLS=/tmp/kylinagents/agents/qa-release-manager/skills
+          python3 "$SKILLS/app-ci-workflow-creator/scripts/audit_shape_coverage.py" \
+            --shape ci/repo-shape.json \
+            --generated-dir .github/workflows \
+            --build-py scripts/build.py \
+            --require-ci-slices --repo .
+          python3 "$SKILLS/app-release-build-script-creator/scripts/audit_binding_coverage.py" \
+            scripts/build.py
+
   # ─── Publish to KylinArtifacts (official) ────────────────────────────────
   publish-kylinartifacts:
     name: Publish to KylinArtifacts
-    needs: [build-libs, build-apple, build-wheel]
+    needs: [build-libs, build-apple, build-wheel, build-bindings]
     if: startsWith(github.event.inputs.RELEASE_TAG, 'v') && !contains(github.event.inputs.RELEASE_TAG, '-rc')
     runs-on: ubuntu-latest
     env:
