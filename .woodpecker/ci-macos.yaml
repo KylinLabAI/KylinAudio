@@ -28,8 +28,11 @@
 # This host produces (see the coverage note above for how the two tracks divide):
 #   kylinaudio-<v>-darwin-x64.zip,  kylinaudio-<v>-darwin-arm64.zip,
 #   kylinaudio-<v>-ios-arm64.zip,   kylinaudio-<v>-android-arm64.zip,
-#   kylinaudio-<v>-python-any.whl,  and the seven thin wrappers
-#   (cplusplus/dart/go/ts/wasm/kotlin/arkts -any.tar.gz)
+#   kylinaudio-<v>-python-any.whl,  the nine thin wrappers
+#   (cplusplus/dart/go/ts/wasm/java/kotlin/swift/arkts -any.tar.gz), and the
+#   three CI-slice archives under build/dist/slices/
+#   (ios-sim-arm64 / ios-sim-x64 / android-x64 .slices.tar.gz — verification
+#   artifacts, never publish assets).
 # `linux-x64`, `windows-x64` and `ohos-arm64` come from ci-windows.yaml.
 # There is NO `wasm32` row: `wasm32` is a BUILD-STAGE-ONLY slug that never enters an
 # asset name (Engine §3) — the `wasm-any` deliverable is the js-lite wrapper staged
@@ -195,45 +198,77 @@ steps:
       # `test/conformance/run.py --lang all` directly.
       - python3 "$SCRIPT" test --lang rust,python,cpp --version "$TAG" --strict
       # darwin-arm64 (cross on this Intel agent) — the native core only.
+      # `--lang rust` is on the package row too: it arms assert_complete for the
+      # core slice AND gives the shape gate its `package --lang rust` row.
       - python3 "$SCRIPT" build --platform darwin-arm64 --lang rust --version "$TAG" --allow-cross --strict
-      - python3 "$SCRIPT" package --platform darwin-arm64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --lang rust --platform darwin-arm64 --version "$TAG" --allow-cross --strict
       # darwin-x64 (host native).
       - python3 "$SCRIPT" build --platform darwin-x64 --lang rust --version "$TAG" --allow-cross --strict
-      - python3 "$SCRIPT" package --platform darwin-x64 --version "$TAG" --allow-cross --strict
-      # Thin wrappers: source-only bundles (no compiler required), so ONE row stages
-      # them all. Before this only `python` produced a wrapper asset, so 9 of the
-      # declared languages shipped nothing.
-      # The matching `package` call is REQUIRED, not implied: `package` only collects
-      # build/<p>/<c>/pkg -> build/dist (ScriptContract §2.4), so without it the seven
-      # `<token>-any` bundles stayed in build/darwin-x64/release/pkg, were never pushed
-      # to the bridge, and were never published — while the run stayed green. This row
-      # re-collects that dir, which also re-copies the darwin-x64 core zip already
-      # staged above (same canonical name, so it is an idempotent overwrite).
-      # `--allow-cross` is carried on BOTH rows to match the sibling darwin-x64 `rust`
-      # rows above: this agent is `darwin/amd64` (Intel), so darwin-x64 is host-native
-      # and the flag is a no-op today — but if the agent ever becomes Apple Silicon,
-      # host-native flips to darwin-arm64 and the rows WITHOUT it would be the only ones
-      # rejected for the same platform.
-      - python3 "$SCRIPT" build --platform darwin-x64 --lang cpp,dart,go,node,js-lite,kotlin,arkts --version "$TAG" --allow-cross --strict
-      - python3 "$SCRIPT" package --platform darwin-x64 --lang cpp,dart,go,node,js-lite,kotlin,arkts --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --lang rust --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      # Thin wrappers: source-only bundles (no compiler required), so ONE build
+      # row stages them all — now including the JVM pair (java/kotlin: pure
+      # source-copy bundles, no gradle needed by build.py) and swift (SwiftPM
+      # source package, also source-copy). Before this only `python` produced a
+      # wrapper asset, so most of the declared languages shipped nothing.
+      # The matching `package` calls are REQUIRED, not implied: `package` only
+      # collects build/<p>/<c>/pkg -> build/dist (ScriptContract §2.4), so
+      # without them the `<token>-any` bundles stayed in
+      # build/darwin-x64/release/pkg, were never pushed to the bridge, and were
+      # never published — while the run stayed green. ONE `package --lang
+      # <token>` row PER BINDING (Shape contract, audit_shape_coverage.py):
+      # each re-collects that pkg dir (an idempotent overwrite of the same
+      # canonical names) and assert_complete fails when THAT language staged
+      # nothing (ScriptContract §3.4) — a real completeness gate per row.
+      # `--allow-cross` is carried on ALL rows to match the sibling darwin-x64
+      # `rust` rows above: this agent is `darwin/amd64` (Intel), so darwin-x64
+      # is host-native and the flag is a no-op today — but if the agent ever
+      # becomes Apple Silicon, host-native flips to darwin-arm64 and the rows
+      # WITHOUT it would be the only ones rejected for the same platform.
+      - python3 "$SCRIPT" build --platform darwin-x64 --lang cpp,dart,go,node,js-lite,java,kotlin,arkts,swift --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --lang cpp     --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --lang dart    --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --lang go      --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --lang node    --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --lang js-lite --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --lang java    --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --lang kotlin  --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --lang arkts   --platform darwin-x64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --lang swift   --platform darwin-x64 --version "$TAG" --allow-cross --strict
       # ios-arm64 — `rust_build` additionally runs scripts/package_apple.sh and zips the
       # KylinAudio.xcframework, which IS the iOS deliverable (the repo's own apple-package job).
       - python3 "$SCRIPT" build --platform ios-arm64 --lang rust --version "$TAG" --allow-cross --strict
-      - python3 "$SCRIPT" package --platform ios-arm64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --lang rust --platform ios-arm64 --version "$TAG" --allow-cross --strict
+      # CI slices (Engine §3.2 / Shape contract §4): the two iOS simulator
+      # slices are real cross builds with their own build + `package --slices
+      # --allow-cross --strict` rows, archived into build/dist/slices/ (+
+      # .sha256) — consumable verification artifacts, NEVER publish assets
+      # (publish reads only top-level files in build/dist/, and the bridge
+      # push below carries the slices/ dir as a subdirectory).
+      - rustup target add aarch64-apple-ios-sim x86_64-apple-ios-sim
+      - python3 "$SCRIPT" build --platform ios-sim-arm64 --lang rust --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform ios-sim-arm64 --slices --allow-cross --strict --version "$TAG"
+      - python3 "$SCRIPT" build --platform ios-sim-x64 --lang rust --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform ios-sim-x64 --slices --allow-cross --strict --version "$TAG"
       # android-arm64 (NDK): build.py HARD-FAILS without cargo-ndk + ANDROID_NDK_HOME,
       # so provision both. ANDROID_NDK_HOME comes from `environment:` — never a ~/$HOME
       # lookup, the local backend repoints HOME for a step (woodpecker-info §3).
       - cargo ndk --version >/dev/null 2>&1 || cargo install cargo-ndk
       - rustup target add aarch64-linux-android
       - python3 "$SCRIPT" build --platform android-arm64 --lang rust --version "$TAG" --allow-cross --strict
-      - python3 "$SCRIPT" package --platform android-arm64 --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --lang rust --platform android-arm64 --version "$TAG" --allow-cross --strict
+      # android-x64 is the x86_64 emulator slice (Engine §3.2: the emulator
+      # system image follows the host CPU, so the arm64-v8a device library
+      # cannot serve it). Its own build + --slices rows, never a publish row.
+      - rustup target add x86_64-linux-android
+      - python3 "$SCRIPT" build --platform android-x64 --lang rust --version "$TAG" --allow-cross --strict
+      - python3 "$SCRIPT" package --platform android-x64 --slices --allow-cross --strict --version "$TAG"
       # The Python wheel is built exactly ONCE (platform `any` — a language binding is
       # platform-independent by definition, PackageConfig §4), and HERE rather than on the
       # hub: the hub has python3 but no `pip`, and the fleet rule is that it never compiles.
       # `--platform any` short-circuits the host→target matrix (ScriptContract §4), so no
       # `--allow-cross` is needed or allowed as a reason to skip it.
       - python3 "$SCRIPT" build --platform any --lang python --version "$TAG" --strict
-      - python3 "$SCRIPT" package --platform any --version "$TAG" --strict
+      - python3 "$SCRIPT" package --lang python --platform any --version "$TAG" --strict
       # Phase 5 / G-16: the cross-language E2E release-gate input for this builder.
       # `--lang all` on macOS is PLATFORM_SAMPLE_LANGS["mac"] = the eight desktop
       # languages + Swift (js-lite is an explicit documented skip and has no cell

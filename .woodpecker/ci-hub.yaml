@@ -220,6 +220,23 @@ steps:
           echo "         \"<product> <version> for <first platform>\" with no changelog."
           echo "         Annotate the tag or override with --notes-file <path>."
         fi
+      # Shape gate + binding audit (fail-closed; app-ci-workflow-creator /
+      # app-release-build-script-creator). Clones the KylinAgents release skills
+      # OUTSIDE the worktree and proves, for THIS pre-release track, that every
+      # detected binding has its `package --lang <l>` row, every CI slice its
+      # build/--slices rows, and that the committed shape record still matches
+      # live discovery (`--repo .`). audit_binding_coverage.py keeps the build
+      # script's own binding contract (LANGS / SOURCE_ONLY_LANGS) green. The
+      # clone inherits the GIT_CONFIG_* env-config set above (proxy emptied +
+      # Gitee insteadOf rewrite); /tmp survives between workflows, so drop a
+      # stale checkout first.
+      - |
+        set -e
+        rm -rf /tmp/kylinagents
+        git clone --depth 1 https://gitee.com/KylinLab/KylinAgents.git /tmp/kylinagents
+        SKILLS=/tmp/kylinagents/agents/qa-release-manager/skills
+        python3 "$SKILLS/app-ci-workflow-creator/scripts/audit_shape_coverage.py" --shape ci/repo-shape.json --generated-dir .woodpecker --build-py scripts/build.py --repo . --require-ci-slices
+        python3 "$SKILLS/app-release-build-script-creator/scripts/audit_binding_coverage.py" scripts/build.py
       # Phase 5 release gate (G-16): THIS track now runs the desktop cells it owns —
       # ci-macos executes mac (+Swift), ci-windows executes win and its WSL2 linux — and
       # both push their per-cell reports with the assets. The gate is therefore ENABLED:
