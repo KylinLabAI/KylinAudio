@@ -1,3 +1,4 @@
+# skill-contract: app-ci-workflow-creator/1
 name: CI — Internal Test Environment
 
 # Stage J (J-0) — INTERNAL TEST ENV.
@@ -62,6 +63,38 @@ env:
   TAG: ${{ github.event.inputs.RELEASE_TAG }}
 
 jobs:
+  # ------------------------------------------------------------------
+  # Skill-contract drift gate: the generated files must stay in step with
+  # the skill contract version. Any stale/hand-edited stamp, or any failing
+  # static audit (platform matrix, target architectures, shape coverage,
+  # binding coverage, channel targets, frozen deps, dev launch, toolchain
+  # wiring), fails CI before any build job spends minutes.
+  # ------------------------------------------------------------------
+  contract-drift:
+    name: Skill-contract drift
+    if: contains(github.event.inputs.RELEASE_TAG, '-rc')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.RELEASE_TAG }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Provision skill audits (KylinAgents checkout outside the worktree)
+        shell: bash
+        run: |
+          git clone --depth 1 \
+            "https://gitee.com/${KYLIN_AGENTS_REPO}.git" "${RUNNER_TEMP}/KylinAgents"
+        env:
+          # lint-allow-org-literal: retained built-in default repo variable fallback (overridable via vars.KYLIN_AGENTS_REPO)
+          KYLIN_AGENTS_REPO: ${{ vars.KYLIN_AGENTS_REPO || 'KylinLab/KylinAgents' }}
+      - name: Verify skill-contract stamp and run mandatory audits
+        shell: bash
+        run: |
+          python3 "${RUNNER_TEMP}/KylinAgents/agents/qa-release-manager/skills/app-release-artifact-gate/scripts/check_skill_contract_drift.py" \
+            --repo "$GITHUB_WORKSPACE" \
+            --skill-root "$RUNNER_TEMP/KylinAgents/agents/qa-release-manager/skills"
   # ------------------------------------------------------------------
   # Static checks + unit + integration + test-infra — one script call per OS.
   # build.py test owns fmt/clippy/cargo test (rust) and pytest/run_test
