@@ -1,3 +1,4 @@
+# skill-contract: app-ci-workflow-creator/1
 name: Release
 
 # Official release — v* tags only (vX.Y.Z-rcN stays in ci.yml as a test package).

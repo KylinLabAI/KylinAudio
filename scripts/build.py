@@ -30,6 +30,10 @@ import zipfile
 from pathlib import Path
 
 PRODUCT = "kylinaudio"
+# Skill-contract stamp (drift gate): identifies the generator contract version
+# this script was emitted from. check_skill_contract_drift.py verifies it in CI
+# and fails when a hand edit or stale generated file diverges from the skill.
+SKILL_CONTRACT = "app-release-build-script-creator/2"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_ROOT = REPO_ROOT / "build"
 CACHE_ROOT = BUILD_ROOT / ".cache"
@@ -126,6 +130,26 @@ SLICES_ROOT = DIST_ROOT / SLICES_SUBDIR
 # slices ARE packaged — into the isolated slices namespace (Shape contract §4).
 BUILD_TIME_ONLY = ("wasm32",)
 BUILD_STAGE_ONLY = BUILD_TIME_ONLY + CI_SLICE_SLUGS
+
+# Engine §3.2 (D-ABI-007): the Android emulator system-image ABI follows the HOST
+# CPU. The single published `android-arm64` AAR therefore carries BOTH JNI ABI
+# directories; `android-x64` is the CI slice that produces the x86_64 library and
+# is folded into that AAR at aggregation. It is never a publish-time asset, never
+# a release-asset <platform> and never a KylinArtifacts slot.
+ANDROID_ABI_DIRS = {"android-arm64": "arm64-v8a", "android-x64": "x86_64"}
+AAR_ABI_DIRS = ("arm64-v8a", "x86_64")
+
+# ── Per-ABI cross-toolchain wiring (ScriptContract §3.5) ─────────────────────────
+# The NDK is a toolchain SOURCE, not a wiring. Every Android row in the matrix
+# must reach its OWN linker/compiler variables through this per-target set form.
+# A single-triple equality gate, or a helper that returns an empty environment
+# when its anchor is absent, silently falls back to the host compiler and is a
+# contract violation — there is no degraded mode.
+ANDROID_PLATFORM_TRIPLES = {
+    "android-arm64": "aarch64-linux-android",
+    "android-x64": "x86_64-linux-android",   # CI slice, still needs its own wiring
+}
+ANDROID_TRIPLES = tuple(ANDROID_PLATFORM_TRIPLES.values())
 
 # Engine §3: host → target matrix (the SOLE authoritative matrix — "if any document
 # disagrees with the set of buildable targets given here, this table wins"). Keep the
@@ -998,15 +1022,15 @@ def _cross_c_toolchain(triple):
         return env
 
     # Android triples differ only by ABI/clang prefix; the rest of the NDK
-    # wiring is identical, so one table drives all registered Android targets
-    # instead of a per-arch copy (a missing entry is a fail-closed lookup).
-    android_abis = {
-        "aarch64-linux-android": ("arm64-v8a", "aarch64-linux-android"),
-        "x86_64-linux-android": ("x86_64", "x86_64-linux-android"),
-    }
-
-    if triple in android_abis:
-        abi, clang_prefix = android_abis[triple]
+    # wiring is identical, so the per-target set (ANDROID_PLATFORM_TRIPLES /
+    # ANDROID_ABI_DIRS — Engine §3.2 / ScriptContract §3.5) drives every
+    # registered Android target instead of a per-arch copy (a missing entry is
+    # a fail-closed lookup).
+    if triple in ANDROID_TRIPLES:
+        abi = ANDROID_ABI_DIRS[next(
+            slug for slug, wired in ANDROID_PLATFORM_TRIPLES.items()
+            if wired == triple)]
+        clang_prefix = triple
         ndk = os.environ.get("ANDROID_NDK_HOME")
         if not ndk:
             fail("android build needs ANDROID_NDK_HOME (absolute NDK root). "
